@@ -1,3 +1,4 @@
+import { walkGraphClient } from "../services/walkGraphClient.ts";
 import { captureCityData, StaleCityDataError } from "../services/cityData.ts";
 import { effectiveExcludedModes } from "./settingsStore.ts";
 import { excludedRouteIdsForCity } from "../services/routeGroups.ts";
@@ -111,6 +112,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
 
     set({ loading: true, error: null, engineError: null, engineFailureKind: null, results: [] });
 
+    const releaseWalkGraph = walkGraphClient.retainForSearch();
     try {
       const allStops = await data.gtfsStops.toArray();
       const backendAssist = get().backendAssist;
@@ -220,6 +222,8 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         // main effect, which surfaces the bare message.
         set({ error: err instanceof Error ? err.message : String(err), loading: false });
       }
+    } finally {
+      releaseWalkGraph();
     }
   },
 
