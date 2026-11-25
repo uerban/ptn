@@ -119,7 +119,8 @@ export function applyRtOverlay(
       const current = shiftedLegs[i];
       const next = shiftedLegs[i + 1];
       if (current.type !== "transit" || next.type !== "transit") continue;
-      if (next.departSecs < current.arriveSecs + minTransferSecs) {
+      const floor = next.inSeat ? 0 : minTransferSecs;
+      if (next.departSecs < current.arriveSecs + floor) {
         brokenByDelay = true;
         break;
       }
