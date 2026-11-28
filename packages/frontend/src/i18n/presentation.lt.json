@@ -139,6 +139,7 @@
   "notices.eventOn": "Įvykis transporto priemonėje, {date}",
   "notices.listTitle": "Šio sezono specialiosios linijos",
   "notices.source": "Pranešimas",
+  "notices.hide": "Slėpti specialiąsias linijas",
   "notices.legNotice": "Linija {line}: {notice}",
   "notices.catchIt": "Pasinaudokite šia transporto priemone",
   "notices.catchItIntro": "Šias keliones vykdo viena transporto priemonė. Į ją galite įlipti bet kurioje stotelėje maršruto metu.",

@@ -38,8 +38,25 @@ test.describe("Service notices @mock-api", () => {
     const list = page.getByTestId("special-services");
     await expect(list).toBeVisible({ timeout: 20_000 });
     await expect(list).toContainText("Special lines this season");
+    await expect(list).not.toContainText("Free rides on the city's day");
+    await list.getByTestId("special-services-toggle").click();
     await expect(list).toContainText("Free rides on the city's day");
     await expect(list.getByRole("link", { name: /Announcement/ })).toHaveAttribute("href", "https://operator.example/free");
+  });
+
+  test("hiding the list keeps it hidden after a reload", async ({ page }) => {
+    await mockApi(page, { notices: NOTICES });
+    await page.goto("/");
+    const list = page.getByTestId("special-services");
+    await expect(list).toBeVisible({ timeout: 20_000 });
+    await list.getByTestId("special-services-hide").click();
+    await expect(list).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("ptn-hidden-notices"))).toBe('{"vilnius":["vilnius-free-day"]}');
+    await page.reload();
+    await expect(page.getByRole("link", { name: "Map" })).toBeVisible({ timeout: 20_000 });
+    // Notices load from cache or network after the shell; give them time to show.
+    await page.waitForTimeout(2_000);
+    await expect(page.getByTestId("special-services")).toHaveCount(0);
   });
 
   test("no notices header, no request and no badge", async ({ page }) => {

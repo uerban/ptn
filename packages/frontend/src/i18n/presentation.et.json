@@ -139,6 +139,7 @@
   "notices.eventOn": "Sündmus sõiduki pardal, {date}",
   "notices.listTitle": "Selle hooaja eriliinid",
   "notices.source": "Teadaanne",
+  "notices.hide": "Peida eriliinid",
   "notices.legNotice": "Liin {line}: {notice}",
   "notices.catchIt": "Võta see sõiduk",
   "notices.catchItIntro": "Neid sõite teostab üks sõiduk. Sellele saab siseneda mis tahes peatuses marsruudil.",

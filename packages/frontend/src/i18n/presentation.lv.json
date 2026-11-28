@@ -139,6 +139,7 @@
   "notices.eventOn": "Notikums transportlīdzeklī, {date}",
   "notices.listTitle": "Šīs sezonas īpašās līnijas",
   "notices.source": "Paziņojums",
+  "notices.hide": "Paslēpt īpašās līnijas",
   "notices.legNotice": "Līnija {line}: {notice}",
   "notices.catchIt": "Iekāpiet šajā transportlīdzeklī",
   "notices.catchItIntro": "Šos maršrutus apkalpo viens transportlīdzeklis. Jūs varat iekāpt tajā jebkurā pieturā pa ceļam.",

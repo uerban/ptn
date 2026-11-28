@@ -139,6 +139,7 @@
   "notices.eventOn": "Event on board the vehicle, {date}",
   "notices.listTitle": "Special lines this season",
   "notices.source": "Announcement",
+  "notices.hide": "Hide special lines",
   "notices.legNotice": "Line {line}: {notice}",
   "notices.catchIt": "Catch this vehicle",
   "notices.catchItIntro": "One vehicle runs these trips. You can board it at any stop on the way.",

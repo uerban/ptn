@@ -139,6 +139,7 @@
   "notices.eventOn": "Händelse ombord på fordonet, {date}",
   "notices.listTitle": "Särskilda linjer denna säsong",
   "notices.source": "Meddelande",
+  "notices.hide": "Dölj särskilda linjer",
   "notices.legNotice": "Linje {line}: linje {notice}",
   "notices.catchIt": "Ta detta fordon",
   "notices.catchItIntro": "Dessa resor utförs av ett enda fordon. Du kan stiga på vid valfri hållplats längs vägen.",
