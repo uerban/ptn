@@ -174,8 +174,10 @@ header clears the stored notices. Matching uses the scheduled boarding time
 against half-open windows: a route notice marks legs and departures of its
 routes, a city notice marks every transit leg, and a trip-level notice marks
 only the trips whose first-stop departure matches a listed start. Active
-notices also appear in a "Special this season" list with the trips to catch.
-An optional reminder asks for notification permission only when tapped, is
+notices also appear in a "Special lines this season" row on the home screen
+that opens to the list with the trips to catch. Its close button hides the
+notices shown at that moment on this device (`ptn-hidden-notices`); the row
+returns when a notice starts that was not hidden. An optional reminder asks for notification permission only when tapped, is
 hidden where notifications are unsupported, and is scheduled on the device;
 there is no server push.
 

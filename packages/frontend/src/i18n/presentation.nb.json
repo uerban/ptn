@@ -139,6 +139,7 @@
   "notices.eventOn": "Hendelse om bord i kjøretøyet, {date}",
   "notices.listTitle": "Spesielle linjer denne sesongen",
   "notices.source": "Kunngjøring",
+  "notices.hide": "Skjul spesielle linjer",
   "notices.legNotice": "Linje {line}: {notice}",
   "notices.catchIt": "Ta dette kjøretøyet",
   "notices.catchItIntro": "Disse turene kjøres av ett kjøretøy. Du kan stige på ved hvilken som helst holdeplass underveis.",

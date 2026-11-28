@@ -7,6 +7,7 @@ import { useServiceNoticesStore } from "../../services/serviceNoticesStore.ts";
 import { useCityDataStore } from "../../services/cityData.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useNoticeReminders } from "../../services/noticeReminders.ts";
+import { HIDDEN_NOTICES_KEY, useHiddenNotices } from "../../services/hiddenNotices.ts";
 import { SpecialServicesList } from "./SpecialServicesList.tsx";
 
 function Wrapper({ children }: { children: ReactNode }) {
@@ -51,6 +52,13 @@ const wire = {
 
 const at = (iso: string) => Date.parse(iso);
 
+/** The list starts collapsed to one row; open it like a rider would. */
+function renderOpen(nowMs: number) {
+  const view = render(<SpecialServicesList nowMs={nowMs} />, { wrapper: Wrapper });
+  fireEvent.click(screen.getByTestId("special-services-toggle"));
+  return view;
+}
+
 describe("SpecialServicesList", () => {
   beforeEach(() => {
     const city = useCityStore.getState().activeCity;
@@ -58,10 +66,56 @@ describe("SpecialServicesList", () => {
     useServiceNoticesStore.setState({ byCity: { vilnius: [xmas, freeDay, choir] } });
     useCityDataStore.setState({ active: { wire } as never });
     useNoticeReminders.setState({ byId: {} });
+    useHiddenNotices.setState({ byCity: {} });
+    localStorage.removeItem(HIDDEN_NOTICES_KEY);
   });
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("starts as one row with the icons and the count, the list closed", () => {
+    render(<SpecialServicesList nowMs={at("2026-12-05T08:00:00Z")} />, { wrapper: Wrapper });
+    const toggle = screen.getByTestId("special-services-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("Special lines this season");
+    expect(toggle.textContent).toContain("2");
+    expect(toggle.textContent).toContain("🎄");
+    expect(screen.queryByTestId("special-service")).toBeNull();
+  });
+
+  it("opens and closes on tap", () => {
+    render(<SpecialServicesList nowMs={at("2026-12-10T10:00:00Z")} />, { wrapper: Wrapper });
+    const toggle = screen.getByTestId("special-services-toggle");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("special-service").dataset.notice).toBe("xmas");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("special-service")).toBeNull();
+  });
+
+  it("hiding keeps the shown notices out of the way until a new one starts", () => {
+    const view = render(<SpecialServicesList nowMs={at("2026-12-10T10:00:00Z")} />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByLabelText("Hide special lines"));
+    expect(screen.queryByTestId("special-services")).toBeNull();
+    expect(JSON.parse(localStorage.getItem(HIDDEN_NOTICES_KEY) ?? "{}")).toEqual({ vilnius: ["xmas"] });
+    // A reload reads the stored choice.
+    view.unmount();
+    useHiddenNotices.setState({ byCity: {} });
+    useHiddenNotices.getState().load();
+    render(<SpecialServicesList nowMs={at("2026-12-10T10:00:00Z")} />, { wrapper: Wrapper });
+    expect(screen.queryByTestId("special-services")).toBeNull();
+    // The free day starts: the row is back, with both.
+    cleanup();
+    render(<SpecialServicesList nowMs={at("2026-12-05T08:00:00Z")} />, { wrapper: Wrapper });
+    expect(screen.getByTestId("special-services-toggle").textContent).toContain("2");
+  });
+
+  it("hiding in one city leaves another city's notices alone", () => {
+    useHiddenNotices.getState().hide("riga", ["xmas"]);
+    render(<SpecialServicesList nowMs={at("2026-12-10T10:00:00Z")} />, { wrapper: Wrapper });
+    expect(screen.getByTestId("special-services")).toBeTruthy();
   });
 
   it("is hidden when nothing is active", () => {
@@ -71,7 +125,7 @@ describe("SpecialServicesList", () => {
   });
 
   it("shows the Christmas bus during its window, with the source", () => {
-    render(<SpecialServicesList nowMs={at("2026-12-10T10:00:00Z")} />, { wrapper: Wrapper });
+    renderOpen(at("2026-12-10T10:00:00Z"));
     const card = screen.getByTestId("special-service");
     expect(card.dataset.notice).toBe("xmas");
     expect(card.textContent).toContain("Line 201: Special line, runs until 31 December");
@@ -82,19 +136,19 @@ describe("SpecialServicesList", () => {
   it("names no line until the city's routes are loaded, never a raw route id", () => {
     useServiceNoticesStore.setState({ byCity: { vilnius: [{ ...xmas, routeIds: ["vilnius_bus_201"] }] } });
     useCityDataStore.setState({ active: null as never });
-    render(<SpecialServicesList nowMs={at("2026-12-10T10:00:00Z")} />, { wrapper: Wrapper });
+    renderOpen(at("2026-12-10T10:00:00Z"));
     const heading = screen.getByTestId("special-service").querySelector("h3")?.textContent ?? "";
     expect(heading).not.toContain("vilnius_bus_201");
     expect(heading).toContain("Special line, runs until 31 December");
   });
 
   it("shows a free day from the day before", () => {
-    render(<SpecialServicesList nowMs={at("2026-12-05T08:00:00Z")} />, { wrapper: Wrapper });
+    renderOpen(at("2026-12-05T08:00:00Z"));
     expect(screen.getAllByTestId("special-service").map((c) => c.dataset.notice)).toEqual(["xmas", "free-day"]);
   });
 
   it("the catch-it card lists each trip with its stop times", () => {
-    render(<SpecialServicesList nowMs={at("2026-12-03T08:00:00Z")} />, { wrapper: Wrapper });
+    renderOpen(at("2026-12-03T08:00:00Z"));
     const trips = screen.getAllByTestId("notice-trip");
     expect(trips.map((t) => t.querySelector("summary")?.textContent)).toEqual(["Leaves Stotis at 18:00", "Leaves Katedra at 18:45"]);
     expect(trips[0]!.textContent).toContain("18:10 Katedra");
@@ -103,7 +157,7 @@ describe("SpecialServicesList", () => {
 
   it("a city-wide free day without text says it is free, not a special line", () => {
     useServiceNoticesStore.setState({ byCity: { vilnius: [{ ...freeDay, text: undefined }] } });
-    render(<SpecialServicesList nowMs={at("2026-12-05T08:00:00Z")} />, { wrapper: Wrapper });
+    renderOpen(at("2026-12-05T08:00:00Z"));
     const card = screen.getByTestId("special-service");
     expect(card.querySelector("h3")?.textContent).toContain("Free ride");
     expect(card.textContent).not.toContain("Special line");
@@ -112,7 +166,7 @@ describe("SpecialServicesList", () => {
 
   it("hides Remind me without notification support", () => {
     vi.stubGlobal("Notification", undefined);
-    render(<SpecialServicesList nowMs={at("2026-12-03T08:00:00Z")} />, { wrapper: Wrapper });
+    renderOpen(at("2026-12-03T08:00:00Z"));
     expect(screen.getByTestId("notice-catch-it")).toBeTruthy();
     expect(screen.queryByTestId("notice-remind")).toBeNull();
   });
@@ -120,7 +174,7 @@ describe("SpecialServicesList", () => {
   it("asks for permission only on tap and shows the reminder time", async () => {
     const requestPermission = vi.fn(async (): Promise<NotificationPermission> => "granted");
     vi.stubGlobal("Notification", Object.assign(function () {}, { permission: "default", requestPermission }));
-    render(<SpecialServicesList nowMs={at("2026-12-03T08:00:00Z")} />, { wrapper: Wrapper });
+    renderOpen(at("2026-12-03T08:00:00Z"));
     expect(requestPermission).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("notice-remind"));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Reminder set for 17:30"));

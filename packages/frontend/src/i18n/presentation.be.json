@@ -139,6 +139,7 @@
   "notices.eventOn": "Падзея ў салоне транспартнага сродку, {date}",
   "notices.listTitle": "Спецыяльныя лініі ў гэтым сезоне",
   "notices.source": "Аб'ява",
+  "notices.hide": "Схаваць спецыяльныя лініі",
   "notices.legNotice": "Радок {line}: {notice}",
   "notices.catchIt": "Злаві гэты транспарт",
   "notices.catchItIntro": "Адна транспартная адзінка выконвае гэтыя рэйсы. Вы можаце сесці на яе на любой прыпынцы па дарозе.",
