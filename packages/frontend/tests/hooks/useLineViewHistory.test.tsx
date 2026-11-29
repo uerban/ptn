@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 vi.mock("../../src/utils/buildLinePatterns.ts", () => ({ buildLinePatterns: vi.fn() }));
 vi.mock("../../src/services/cityData.ts", () => ({
@@ -136,6 +136,21 @@ describe("useLineViewHistory", () => {
     act(() => navigateRef("/updates"));
     act(() => useLineViewStore.getState().hideLine());
     expect(url()).toBe("/updates");
+  });
+
+  it("browser back hides the line from the popstate itself, not the router's render", async () => {
+    window.history.replaceState(null, "", "/");
+    render(
+      <BrowserRouter>
+        <Routes><Route path="/" element={<MapPage />} /></Routes>
+      </BrowserRouter>,
+    );
+    act(() => useLineViewStore.getState().showLine("R1", "201", null, PATTERNS));
+    expect(window.location.search).toBe("?line=R1&dir=0");
+    // The entry changes under the app; only the browser event says so.
+    window.history.replaceState(null, "", "/");
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate", { state: null })); });
+    expect(useLineViewStore.getState().isVisible).toBe(false);
   });
 
   it("lineViewHref names the line and direction", () => {
