@@ -186,5 +186,12 @@
   "updates.operatorPage": "Strona operatora",
   "updates.alertsOff": "Utrudnienia w {city} pojawią się tutaj po włączeniu powiadomień serwisowych.",
   "updates.turnOnAlerts": "Włącz powiadomienia serwisowe",
-  "updates.all": "Wszystkie aktualności miejskie"
+  "updates.all": "Wszystkie aktualności miejskie",
+  "lineDepartures.title": "Odjazdy z przystanku {stop}",
+  "lineDepartures.first": "Pierwszy {time}",
+  "lineDepartures.last": "Ostatni {time}",
+  "lineDepartures.next": "Następne",
+  "lineDepartures.noService": "Dziś nie kursuje",
+  "lineDepartures.none": "Brak odjazdów w rozkładzie",
+  "lineDepartures.scheduled": "Godziny z rozkładu, bez opóźnień na żywo."
 }

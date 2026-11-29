@@ -186,5 +186,12 @@
   "updates.operatorPage": "Operatörssida",
   "updates.alertsOff": "Störningar i {city} visas här när tjänstevarningar är på.",
   "updates.turnOnAlerts": "Aktivera tjänstevarningar",
-  "updates.all": "Alla stadsnyheter"
+  "updates.all": "Alla stadsnyheter",
+  "lineDepartures.title": "Avgångar från hållplatsen {stop}",
+  "lineDepartures.first": "Första {time}",
+  "lineDepartures.last": "Sista {time}",
+  "lineDepartures.next": "Nästa",
+  "lineDepartures.noService": "Ingen trafik i dag",
+  "lineDepartures.none": "Inga avgångar i tidtabellen",
+  "lineDepartures.scheduled": "Tider enligt tidtabellen, utan förseningar i realtid."
 }

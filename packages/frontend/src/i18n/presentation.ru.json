@@ -186,5 +186,12 @@
   "updates.operatorPage": "Страница оператора",
   "updates.alertsOff": "Сбои в {city} появятся здесь, когда включены оповещения о сервисах.",
   "updates.turnOnAlerts": "Включить оповещения о сервисах",
-  "updates.all": "Все новости города"
+  "updates.all": "Все новости города",
+  "lineDepartures.title": "Отправления от остановки {stop}",
+  "lineDepartures.first": "Первое {time}",
+  "lineDepartures.last": "Последнее {time}",
+  "lineDepartures.next": "Следующие",
+  "lineDepartures.noService": "Сегодня не курсирует",
+  "lineDepartures.none": "В расписании нет отправлений",
+  "lineDepartures.scheduled": "Время по расписанию, без учёта текущих опозданий."
 }

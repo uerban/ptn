@@ -186,5 +186,12 @@
   "updates.operatorPage": "Liikennöitsijän sivu",
   "updates.alertsOff": "Häiriöt ({city}) näkyvät tässä, kun palveluilmoitukset ovat käytössä.",
   "updates.turnOnAlerts": "Ota palveluilmoitukset käyttöön",
-  "updates.all": "Kaikki kaupungin tiedotteet"
+  "updates.all": "Kaikki kaupungin tiedotteet",
+  "lineDepartures.title": "Lähdöt pysäkiltä {stop}",
+  "lineDepartures.first": "Ensimmäinen {time}",
+  "lineDepartures.last": "Viimeinen {time}",
+  "lineDepartures.next": "Seuraavat",
+  "lineDepartures.noService": "Ei liikennöi tänään",
+  "lineDepartures.none": "Aikataulussa ei ole lähtöjä",
+  "lineDepartures.scheduled": "Aikataulun mukaiset ajat ilman reaaliaikaisia viivästyksiä."
 }

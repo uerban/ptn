@@ -61,7 +61,8 @@ export function noticeText(notice: ServiceNotice, locale: string): string | unde
   return text[locale] ?? text[locale.split("-")[0]!] ?? Object.values(text)[0];
 }
 
-function serviceActive(service: RoutingBundleService, ymd: number): boolean {
+/** Whether `service` runs on service date `ymd` (calendar days, range and exceptions). */
+export function serviceActive(service: RoutingBundleService, ymd: number): boolean {
   const key = String(ymd);
   const exception = service.exceptions[key];
   if (exception === 1) return true;
@@ -71,9 +72,14 @@ function serviceActive(service: RoutingBundleService, ymd: number): boolean {
   return service.days[(day + 6) % 7] === true;
 }
 
-function previousDay(ymd: number): number {
-  const d = new Date(Date.UTC(Math.floor(ymd / 10000), Math.floor(ymd / 100) % 100 - 1, ymd % 100 - 1));
+/** The service date `days` after `ymd` (negative for before). */
+export function addServiceDays(ymd: number, days: number): number {
+  const d = new Date(Date.UTC(Math.floor(ymd / 10000), Math.floor(ymd / 100) % 100 - 1, ymd % 100 + days));
   return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+}
+
+function previousDay(ymd: number): number {
+  return addServiceDays(ymd, -1);
 }
 
 /** One scheduled run of a trip a notice names: its trip, service date and first-stop instant. */

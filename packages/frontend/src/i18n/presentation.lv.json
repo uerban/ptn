@@ -186,5 +186,12 @@
   "updates.operatorPage": "Operatora lapa",
   "updates.alertsOff": "Traucējumi {city} tiek rādīti šeit, kad ieslēgti pakalpojuma brīdinājumi.",
   "updates.turnOnAlerts": "Ieslēgt pakalpojuma brīdinājumus",
-  "updates.all": "Visi pilsētas jaunumi"
+  "updates.all": "Visi pilsētas jaunumi",
+  "lineDepartures.title": "Atiešanas no pieturas {stop}",
+  "lineDepartures.first": "Pirmā {time}",
+  "lineDepartures.last": "Pēdējā {time}",
+  "lineDepartures.next": "Nākamās",
+  "lineDepartures.noService": "Šodien nekursē",
+  "lineDepartures.none": "Sarakstā nav atiešanu",
+  "lineDepartures.scheduled": "Saraksta laiki bez tiešsaistes kavējumiem."
 }

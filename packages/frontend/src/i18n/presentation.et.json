@@ -186,5 +186,12 @@
   "updates.operatorPage": "Operaatori leht",
   "updates.alertsOff": "Häired linnas {city} kuvatakse siin, kui teenuse teated on sisse lülitatud.",
   "updates.turnOnAlerts": "Lülita teenuse teated sisse",
-  "updates.all": "Kõik linna uudised"
+  "updates.all": "Kõik linna uudised",
+  "lineDepartures.title": "Väljumised peatusest {stop}",
+  "lineDepartures.first": "Esimene {time}",
+  "lineDepartures.last": "Viimane {time}",
+  "lineDepartures.next": "Järgmised",
+  "lineDepartures.noService": "Täna ei sõida",
+  "lineDepartures.none": "Sõiduplaanis väljumisi pole",
+  "lineDepartures.scheduled": "Sõiduplaani ajad, ilma reaalajas hilinemisteta."
 }

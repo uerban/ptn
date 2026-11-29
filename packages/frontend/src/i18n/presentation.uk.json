@@ -186,5 +186,12 @@
   "updates.operatorPage": "Сторінка оператора",
   "updates.alertsOff": "Збої в місті {city} з'являться тут, коли увімкнено повідомлення про сервіс.",
   "updates.turnOnAlerts": "Увімкнути повідомлення про сервіс",
-  "updates.all": "Усі новини міста"
+  "updates.all": "Усі новини міста",
+  "lineDepartures.title": "Відправлення із зупинки {stop}",
+  "lineDepartures.first": "Перше {time}",
+  "lineDepartures.last": "Останнє {time}",
+  "lineDepartures.next": "Наступні",
+  "lineDepartures.noService": "Сьогодні не курсує",
+  "lineDepartures.none": "У розкладі немає відправлень",
+  "lineDepartures.scheduled": "Час за розкладом, без поточних затримок."
 }
