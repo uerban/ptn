@@ -186,5 +186,12 @@
   "updates.operatorPage": "Старонка аператара",
   "updates.alertsOff": "Збоі ў {city} з'явяцца тут, калі ўключаны абвесткі сэрвісу.",
   "updates.turnOnAlerts": "Уключыць абвесткі сэрвісу",
-  "updates.all": "Усе навіны горада"
+  "updates.all": "Усе навіны горада",
+  "lineDepartures.title": "Адпраўленні з прыпынку {stop}",
+  "lineDepartures.first": "Першае {time}",
+  "lineDepartures.last": "Апошняе {time}",
+  "lineDepartures.next": "Наступныя",
+  "lineDepartures.noService": "Сёння не курсуе",
+  "lineDepartures.none": "У раскладзе няма адпраўленняў",
+  "lineDepartures.scheduled": "Час па раскладзе, без бягучых спазненняў."
 }

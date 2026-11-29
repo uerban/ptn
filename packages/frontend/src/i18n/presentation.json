@@ -186,5 +186,12 @@
   "updates.operatorPage": "Operator page",
   "updates.alertsOff": "Disruptions in {city} appear here once service alerts are on.",
   "updates.turnOnAlerts": "Turn on service alerts",
-  "updates.all": "All city updates"
+  "updates.all": "All city updates",
+  "lineDepartures.title": "Departures from {stop}",
+  "lineDepartures.first": "First {time}",
+  "lineDepartures.last": "Last {time}",
+  "lineDepartures.next": "Next",
+  "lineDepartures.noService": "No service today",
+  "lineDepartures.none": "No departures in the timetable",
+  "lineDepartures.scheduled": "Timetable times, without live delays."
 }

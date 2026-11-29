@@ -12,6 +12,7 @@ import { useTranslation } from "../i18n/index.ts";
 import { LineBadge } from "../components/RouteResults/shared/LineBadge.tsx";
 import { LiveBadge } from "../components/RouteResults/shared/LiveBadge.tsx";
 import { NoticeBadge } from "../components/ServiceNotices/NoticeBadge.tsx";
+import { LineDepartures } from "../components/LineDepartures/LineDepartures.tsx";
 import { useRouteNotices } from "../services/useNotices.ts";
 import { useCityStore } from "../stores/cityStore.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
@@ -29,6 +30,7 @@ interface RouteMeta {
 
 /**
  * Line preview page — displays a single transit route with its two directions,
+ * the first, last and next departures from the direction's first stop, the
  * ordered stop list, and realtime vehicle position (via RT store when present).
  *
  * Visual treatment follows the selected routeSearchVariant:
@@ -116,7 +118,9 @@ export function LinePreviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeId, t]);
+    // Rerun once the city's timetable is loaded: opened straight from a link
+    // or a reload, the page mounts before it is.
+  }, [routeId, t, raptorIndex]);
 
   // Peak delay across active trips on this route — feeds the header LiveBadge.
   // RT updates are per-trip (no per-stop breakdown), so we take the largest
@@ -227,6 +231,7 @@ export function LinePreviewPage() {
       )}
 
       <div className="flex-1 overflow-y-auto">
+        {currentDir && <LineDepartures routeId={meta.id} pattern={currentDir} />}
         <ServiceAlertsPanel
           cityId={cityId}
           cityName={cityName}

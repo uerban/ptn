@@ -186,5 +186,12 @@
   "updates.operatorPage": "Operatoriaus puslapis",
   "updates.alertsOff": "{city} sutrikimai rodomi čia, kai įjungti paslaugų įspėjimai.",
   "updates.turnOnAlerts": "Įjungti paslaugų įspėjimus",
-  "updates.all": "Visos miesto naujienos"
+  "updates.all": "Visos miesto naujienos",
+  "lineDepartures.title": "Išvykimai iš stotelės {stop}",
+  "lineDepartures.first": "Pirmas {time}",
+  "lineDepartures.last": "Paskutinis {time}",
+  "lineDepartures.next": "Kiti",
+  "lineDepartures.noService": "Šiandien nevažiuoja",
+  "lineDepartures.none": "Tvarkaraštyje išvykimų nėra",
+  "lineDepartures.scheduled": "Tvarkaraščio laikai, be tiesioginių vėlavimų."
 }

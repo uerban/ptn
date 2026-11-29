@@ -184,7 +184,9 @@ or "All buses except …" when that is shorter, else a button per line (six,
 then "+N more") that opens the line on the map. A line with a running route
 notice carries its label in the line view, on `/line/:id` and on its stop
 popup card. The home row has in-app actions only; the operator's
-page is linked from City updates.
+page is linked from City updates. An optional reminder asks for notification
+permission only when tapped, is hidden where notifications are unsupported,
+and is scheduled on the device; there is no server push.
 
 **City updates** (`/updates`, from the top of Settings) lists the active
 city's notices and, when the rider has turned service alerts on, its live
@@ -197,9 +199,13 @@ empty and no server keeps a history. Each item says what it covers as above
 buses"), offers the line on the map or its `/line/:id` page, the stops an
 alert names, the trips to catch, and then the operator's page. With alerts
 off, one row offers to turn them on. Settings shows the entry only when the
-city has notices, an alerts source or updates this device has shown. An optional reminder asks for notification permission only when tapped, is
-hidden where notifications are unsupported, and is scheduled on the device;
-there is no server push.
+city has notices, an alerts source or updates this device has shown.
+
+A line's page (`/line/:id`) shows, for the direction shown, the first and last
+departure of today's service day from its first stop and the next few, read
+from the loaded timetable (live delays not applied). After the day's last
+departure the next ones come from the next day the line runs, named by
+weekday; it is not a full timetable.
 
 ## Deployment requirements
 
