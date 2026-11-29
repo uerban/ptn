@@ -1,4 +1,5 @@
 import { db, TABLE_KIND, type PtnTableName } from "../db/index.ts";
+import { useCityUpdatesSeen } from "./cityUpdatesSeen.ts";
 import { useBadgeActivityStore } from "../stores/badgeActivityStore.ts";
 import { useColorConfigStore } from "../stores/colorConfigStore.ts";
 import { useDelayReportStore } from "../stores/delayReportStore.ts";
@@ -187,6 +188,7 @@ export async function clearDownloadedData(
   clearTransferArtifactMemory();
   clearCityArtifactMemory();
   useServiceNoticesStore.setState({ byCity: {} });
+  useCityUpdatesSeen.getState().clear();
   const stopRuntime =
     opts.stopDownloadedRuntime ??
     (async () => {
