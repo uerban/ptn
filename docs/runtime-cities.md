@@ -175,14 +175,29 @@ against half-open windows: a route notice marks legs and departures of its
 routes, a city notice marks every transit leg, and a trip-level notice marks
 only the trips whose first-stop departure matches a listed start. Active
 notices also appear in a "Special lines this season" row on the home screen
-that opens to the list with the trips to catch. Its close button hides the
-notices shown at that moment on this device (`ptn-hidden-notices`); the row
-returns when a notice starts that was not hidden. Each entry says what it
+that opens to the list with the trips to catch and ends with a link to City
+updates. Its close button hides the notices shown at that moment on this
+device (`ptn-hidden-notices`); the row returns when a notice starts that was
+not hidden. Each entry says what it
 covers against the loaded lines: "All lines" for a city notice, "All buses"
 or "All buses except …" when that is shorter, else a button per line (six,
 then "+N more") that opens the line on the map. A line with a running route
 notice carries its label in the line view, on `/line/:id` and on its stop
-popup card. An optional reminder asks for notification permission only when tapped, is
+popup card. The home row has in-app actions only; the operator's
+page is linked from City updates.
+
+**City updates** (`/updates`, from the top of Settings) lists the active
+city's notices and, when the rider has turned service alerts on, its live
+alerts, in three groups: Now (disruptions first, then the rest, newest
+first), Upcoming, and Earlier. Earlier holds only what this device has shown,
+kept on the device for 30 days after it ended (`ptn-city-updates-seen`,
+operator text only, cleared with downloaded data); a fresh install starts
+empty and no server keeps a history. Each item says what it covers as above
+(alerts too: an agency-wide or mode-wide alert reads "All lines" or "All
+buses"), offers the line on the map or its `/line/:id` page, the stops an
+alert names, the trips to catch, and then the operator's page. With alerts
+off, one row offers to turn them on. Settings shows the entry only when the
+city has notices, an alerts source or updates this device has shown. An optional reminder asks for notification permission only when tapped, is
 hidden where notifications are unsupported, and is scheduled on the device;
 there is no server push.
 

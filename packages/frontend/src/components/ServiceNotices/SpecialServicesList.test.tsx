@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import type { RoutingBundleData, ServiceNotice } from "@pt/shared";
 import { I18nContext } from "../../i18n/index.ts";
 import { useServiceNoticesStore } from "../../services/serviceNoticesStore.ts";
@@ -8,6 +9,7 @@ import { useCityDataStore } from "../../services/cityData.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useNoticeReminders } from "../../services/noticeReminders.ts";
 import { HIDDEN_NOTICES_KEY, useHiddenNotices } from "../../services/hiddenNotices.ts";
+import { useCityUpdatesSeen } from "../../services/cityUpdatesSeen.ts";
 const openLine = vi.fn(async () => true);
 vi.mock("../../hooks/useLineClick.ts", () => ({ useLineClick: () => ({ openLine, cancel: () => {} }) }));
 import { SpecialServicesList } from "./SpecialServicesList.tsx";
@@ -15,7 +17,7 @@ import { SpecialServicesList } from "./SpecialServicesList.tsx";
 function Wrapper({ children }: { children: ReactNode }) {
   return (
     <I18nContext.Provider value={{ locale: "en", formattingLocale: "en-GB", t: (k, f) => f ?? k, privacyReady: true, ensurePrivacyNamespace: () => {} }}>
-      {children}
+      <MemoryRouter>{children}</MemoryRouter>
     </I18nContext.Provider>
   );
 }
@@ -70,6 +72,7 @@ describe("SpecialServicesList", () => {
     useNoticeReminders.setState({ byId: {} });
     useHiddenNotices.setState({ byCity: {} });
     localStorage.removeItem(HIDDEN_NOTICES_KEY);
+    useCityUpdatesSeen.getState().clear();
   });
   afterEach(() => {
     cleanup();
@@ -127,13 +130,20 @@ describe("SpecialServicesList", () => {
     expect(screen.queryByTestId("special-services")).toBeNull();
   });
 
-  it("shows the Christmas bus during its window, with the source", () => {
+  it("shows the Christmas bus during its window, with in-app actions only", () => {
     renderOpen(at("2026-12-10T10:00:00Z"));
     const card = screen.getByTestId("special-service");
     expect(card.dataset.notice).toBe("xmas");
     expect(card.textContent).toContain("Line 201: Special line, runs until 31 December");
     expect(card.textContent).toContain("Free ride");
-    expect(card.querySelector("a")?.getAttribute("href")).toBe("https://example.org/xmas");
+    // The operator's page lives in City updates, linked at the end of the list.
+    expect(card.querySelector("a")).toBeNull();
+    expect(screen.getByTestId("special-services-all").getAttribute("href")).toBe("/updates");
+  });
+
+  it("counts what it shows as seen, for City updates' Earlier list", () => {
+    renderOpen(at("2026-12-10T10:00:00Z"));
+    expect(useCityUpdatesSeen.getState().byCity.vilnius?.map((e) => e.key)).toEqual(["notice:xmas"]);
   });
 
   it("a one-line notice offers that line on the map", () => {

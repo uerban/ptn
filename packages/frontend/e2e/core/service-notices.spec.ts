@@ -32,7 +32,7 @@ test.describe("Service notices @mock-api", () => {
     for (const url of calls) expect(new URL(url).search).toBe("");
   });
 
-  test("the home screen lists the special service with its source", async ({ page }) => {
+  test("the home screen lists the special service, the operator's page in City updates", async ({ page }) => {
     await mockApi(page, { notices: NOTICES });
     await page.goto("/");
     const list = page.getByTestId("special-services");
@@ -41,7 +41,51 @@ test.describe("Service notices @mock-api", () => {
     await expect(list).not.toContainText("Free rides on the city's day");
     await list.getByTestId("special-services-toggle").click();
     await expect(list).toContainText("Free rides on the city's day");
-    await expect(list.getByRole("link", { name: /Announcement/ })).toHaveAttribute("href", "https://operator.example/free");
+    await expect(list.getByRole("link", { name: /Operator page/ })).toHaveCount(0);
+
+    await list.getByRole("link", { name: "All city updates" }).click();
+    await expect(page).toHaveURL(/\/updates$/);
+    const item = page.getByTestId("city-update").filter({ hasText: "Free rides on the city's day" });
+    await expect(item).toContainText("Free ride");
+    await expect(item.getByRole("link", { name: /Operator page/ })).toHaveAttribute("href", "https://operator.example/free");
+  });
+
+  test("Settings → City updates → a line on the map → back returns to City updates", async ({ page }) => {
+    await mockApi(page, {
+      notices: {
+        schemaVersion: 1,
+        notices: [{
+          id: "vilnius-xmas", routeIds: ["3G"], kind: "seasonal", free: false,
+          windows: [{ start: "2020-01-01T00:00:00Z", end: "2035-01-01T00:00:00Z" }],
+          displayUntil: "2034-12-31", icon: "🎄", source: "https://operator.example/xmas", text: { en: "Christmas bus" },
+        }],
+      },
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("special-services")).toBeVisible({ timeout: 20_000 });
+
+    await page.getByRole("link", { name: "Settings" }).first().click();
+    const entry = page.getByTestId("city-updates-entry");
+    await expect(entry).toContainText("City updates · Vilnius");
+    await expect(entry).toContainText("Ongoing: 1");
+    await entry.click();
+
+    const updates = page.getByTestId("city-updates");
+    await expect(updates.getByTestId("city-updates-now")).toContainText("Line 3G: Christmas bus");
+    await expect(updates.getByTestId("city-update-route")).toHaveAttribute("href", "/line/3G");
+    await updates.getByTestId("city-update-show-line").click();
+
+    await expect(page.getByTestId("line-view-close")).toBeVisible({ timeout: 10_000 });
+    await expect(page).toHaveURL(/[?&]line=3G/);
+    await page.getByTestId("line-view-close").click();
+    await expect(page).toHaveURL(/\/updates$/);
+    await expect(page.getByTestId("city-updates-now")).toContainText("Christmas bus");
+
+    // System back from the line view lands on City updates too.
+    await page.getByTestId("city-update-show-line").click();
+    await expect(page.getByTestId("line-view-close")).toBeVisible({ timeout: 10_000 });
+    await page.goBack();
+    await expect(page).toHaveURL(/\/updates$/);
   });
 
   test("a special line opens on the map, labelled, and closing it returns to the list", async ({ page }) => {

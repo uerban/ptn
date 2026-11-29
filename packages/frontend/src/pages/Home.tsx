@@ -64,8 +64,8 @@ export interface HomePageProps {
   onBackToText?: () => void;
   /** Set with `onBackToText`: makes Map mode the starting view. */
   onSwitchToMap?: () => void;
-  /** The stop Text mode was showing: the map opens centred on it, with its
-   * departures. */
+  /** The stop Text mode was showing, or one another page opened home on
+   * (City updates): the map opens centred on it, with its departures. */
   contextStop?: Stop | null;
 }
 
