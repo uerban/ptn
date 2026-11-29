@@ -401,7 +401,8 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
         </MapObstacle>
         {/* Map mode only: a temporary map leaves What's new to Text mode. */}
         {!onBackToText && <WhatsNewCard placement="overlay" />}
-        {!onBackToText && <SpecialServicesList placement="overlay" />}
+        {/* Kept mounted under a line opened from it, so back finds it as left. */}
+        {!onBackToText && <div hidden={lineViewVisible}><SpecialServicesList placement="overlay" /></div>}
       </div>
 
       {/* Map */}

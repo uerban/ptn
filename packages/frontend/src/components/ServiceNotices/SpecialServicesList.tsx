@@ -1,11 +1,13 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { useLineClick } from "../../hooks/useLineClick.ts";
 import type { RoutingBundleData, ServiceNotice } from "@pt/shared";
 import { serviceDayToUnix } from "@pt/shared";
 import { useTranslation } from "../../i18n/index.ts";
 import { usePresentationText, type PresentationText } from "../../i18n/presentationStrings.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useCityDataStore } from "../../services/cityData.ts";
-import { useActiveNotices } from "../../services/useNotices.ts";
+import { useActiveNotices, useNoticeClock } from "../../services/useNotices.ts";
+import { describeCoverage, singleLine, type Coverage, type CoverageLine } from "../../services/coverage.ts";
 import { activeNotices, noticeText, resolveNoticeTripRuns, type NoticeTripRun } from "../../services/notices.ts";
 import {
   cancelNoticeReminder,
@@ -18,31 +20,21 @@ import { useHiddenNotices } from "../../services/hiddenNotices.ts";
 import { Icon } from "../Icon.tsx";
 import { safeAlertUrl } from "../ServiceAlerts/ServiceAlertItem.tsx";
 import { noticeIcon } from "./NoticeBadge.tsx";
-
-const MINUTE = 60_000;
-
-function useNow(nowMs?: number): number {
-  const [now, setNow] = useState(() => nowMs ?? Date.now());
-  useEffect(() => {
-    if (nowMs !== undefined) return;
-    const id = setInterval(() => setNow(Date.now()), MINUTE);
-    return () => clearInterval(id);
-  }, [nowMs]);
-  return nowMs ?? now;
-}
+import { NoticeCoverage } from "./NoticeCoverage.tsx";
 
 interface Formatters {
   time: (unixSec: number) => string;
   day: (ymd: string) => string;
 }
 
-function lineNames(notice: ServiceNotice, wire: RoutingBundleData | undefined): string {
-  if (notice.city || !notice.routeIds) return "";
-  // Route ids are feed-internal: name only the lines the loaded bundle knows.
-  return notice.routeIds
-    .map((id) => wire?.routes.find((r) => r.id === id)?.shortName)
-    .filter(Boolean)
-    .join(", ");
+/**
+ * What the notice covers against the loaded lines. Route ids are
+ * feed-internal: only lines the loaded bundle knows are named.
+ */
+function noticeCoverage(notice: ServiceNotice, wire: RoutingBundleData | undefined): Coverage | null {
+  if (notice.city) return { kind: "all" };
+  if (!notice.routeIds || !wire) return null;
+  return describeCoverage(notice.routeIds, wire.routes);
 }
 
 function describe(notice: ServiceNotice, locale: string, text: PresentationText, fmt: Formatters): string {
@@ -161,7 +153,8 @@ export function SpecialServicesList({ placement = "inline", nowMs }: { placement
   const hidden = useHiddenNotices((s) => s.byCity[city.id]);
   const wire = useCityDataStore((s) => s.active?.wire);
   const { notices } = useActiveNotices();
-  const now = useNow(nowMs);
+  const now = useNoticeClock(nowMs);
+  const { openLine } = useLineClick();
   useEffect(() => restoreNoticeReminders(), []);
   const shown = useMemo(() => activeNotices(notices, now), [notices, now]);
   const runs = useMemo(
@@ -217,7 +210,13 @@ export function SpecialServicesList({ placement = "inline", nowMs }: { placement
         className={`list-none m-0 p-0 mt-1 flex flex-col gap-3${placement === "overlay" ? " max-h-[40vh] overflow-y-auto overscroll-contain" : ""}`}
       >
         {shown.map((notice) => {
-          const line = lineNames(notice, wire);
+          const coverage = noticeCoverage(notice, wire);
+          const only = singleLine(coverage);
+          const line = only?.shortName ?? "";
+          const show = (target: CoverageLine) => {
+            const color = wire?.routes.find((r) => r.id === target.id)?.color;
+            void openLine(target.id, target.shortName, color, "");
+          };
           const href = safeAlertUrl(notice.source);
           const own = runs.filter((run) => run.noticeId === notice.id);
           return (
@@ -229,6 +228,16 @@ export function SpecialServicesList({ placement = "inline", nowMs }: { placement
               {notice.free && !(notice.kind === "free" && !noticeText(notice, locale)) && (
                 <p className="text-sm text-success">{text("notices.free")}</p>
               )}
+              {only ? (
+                <button
+                  type="button"
+                  data-testid="notice-show-line"
+                  onClick={() => show(only)}
+                  className="mt-1 min-h-11 px-3 rounded-lg border border-divider text-sm"
+                >
+                  {text("coverage.showLine", { line: only.shortName })}
+                </button>
+              ) : coverage && <NoticeCoverage coverage={coverage} onLine={show} />}
               {href && (
                 <a href={href} target="_blank" rel="noopener noreferrer" className="text-xs underline">
                   {text("notices.source")} <span className="sr-only">{text("serviceAlerts.leavesApp")}</span>

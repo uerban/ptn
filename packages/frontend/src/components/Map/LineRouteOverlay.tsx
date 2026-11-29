@@ -7,6 +7,8 @@ import { type GtfsShapeRecord, type GtfsStopRecord } from "../../db/index.ts";
 import { buildTransitGeometry } from "../../services/legGeometry/buildTransitGeometry.ts";
 import type { LinePattern } from "../../stores/lineViewStore.ts";
 import { Icon } from "../Icon.tsx";
+import { NoticeBadge } from "../ServiceNotices/NoticeBadge.tsx";
+import { useRouteNotices } from "../../services/useNotices.ts";
 import { useRegisterMapObstacle } from "../../hooks/useRegisterMapObstacle.ts";
 import { labelFontstack } from "../../map/styleBuilder.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
@@ -91,6 +93,7 @@ export function LineRouteOverlay({ map }: LineRouteOverlayProps) {
   const toggleDirection = useLineViewStore((s) => s.toggleDirection);
   const closeLine = useCloseLineView();
   const activeRouteId = useLineViewStore((s) => s.activeRouteId);
+  const notices = useRouteNotices(activeRouteId);
   const cityId = useCityStore((s) => s.activeCity.id);
   const cityName = useCityStore((s) => s.activeCity.name);
   const raptorIndex = useGtfsDataStore((s) => s.raptorIndex);
@@ -427,6 +430,15 @@ export function LineRouteOverlay({ map }: LineRouteOverlayProps) {
             <Icon name="close" size={14} className="text-fg-muted" />
           </button>
         </div>
+        {/* A special line says so under its label: the notice's own words. */}
+        {notices.length > 0 && (
+          <div
+            data-testid="line-view-notices"
+            className="mt-2 w-fit max-w-[min(22rem,calc(100vw-1.5rem))] mx-auto px-3 py-1.5 rounded-full bg-surface-raised shadow-lg border border-divider"
+          >
+            <NoticeBadge notices={notices} />
+          </div>
+        )}
         {/* The line's service alerts, or the offer, under its label */}
         <div className="mt-2 w-[min(22rem,calc(100vw-1.5rem))] max-h-[40vh] overflow-y-auto rounded-xl bg-surface-raised shadow-lg empty:hidden">
           <ServiceAlertsPanel

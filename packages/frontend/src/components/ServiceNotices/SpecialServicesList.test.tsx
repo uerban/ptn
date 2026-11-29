@@ -8,6 +8,8 @@ import { useCityDataStore } from "../../services/cityData.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useNoticeReminders } from "../../services/noticeReminders.ts";
 import { HIDDEN_NOTICES_KEY, useHiddenNotices } from "../../services/hiddenNotices.ts";
+const openLine = vi.fn(async () => true);
+vi.mock("../../hooks/useLineClick.ts", () => ({ useLineClick: () => ({ openLine, cancel: () => {} }) }));
 import { SpecialServicesList } from "./SpecialServicesList.tsx";
 
 function Wrapper({ children }: { children: ReactNode }) {
@@ -71,6 +73,7 @@ describe("SpecialServicesList", () => {
   });
   afterEach(() => {
     cleanup();
+    openLine.mockClear();
     vi.unstubAllGlobals();
   });
 
@@ -131,6 +134,41 @@ describe("SpecialServicesList", () => {
     expect(card.textContent).toContain("Line 201: Special line, runs until 31 December");
     expect(card.textContent).toContain("Free ride");
     expect(card.querySelector("a")?.getAttribute("href")).toBe("https://example.org/xmas");
+  });
+
+  it("a one-line notice offers that line on the map", () => {
+    renderOpen(at("2026-12-10T10:00:00Z"));
+    fireEvent.click(screen.getByTestId("notice-show-line"));
+    expect(screen.getByTestId("notice-show-line").textContent).toBe("Show line 201 on the map");
+    expect(openLine).toHaveBeenCalledWith("201", "201", undefined, "");
+  });
+
+  it("a city-wide notice says All lines, with no line buttons", () => {
+    renderOpen(at("2026-12-05T08:00:00Z"));
+    const card = screen.getAllByTestId("special-service").find((c) => c.dataset.notice === "free-day")!;
+    expect(card.querySelector('[data-testid="notice-coverage"]')?.textContent).toBe("All lines");
+    expect(card.querySelector("button")).toBeNull();
+  });
+
+  it("names most of the buses as All buses except the rest", () => {
+    const routes = Array.from({ length: 10 }, (_, i) => ({ id: `b${i + 1}`, shortName: String(i + 1), mode: "BUS", stopIds: [], trips: [] }));
+    useCityDataStore.setState({ active: { wire: { ...wire, routes: [...routes, { id: "t1", shortName: "T1", mode: "TRAM", stopIds: [], trips: [] }] } } as never });
+    useServiceNoticesStore.setState({ byCity: { vilnius: [{ ...xmas, routeIds: routes.slice(0, 7).map((r) => r.id) }] } });
+    renderOpen(at("2026-12-10T10:00:00Z"));
+    expect(screen.getByTestId("notice-coverage").textContent).toBe("All buses except 8, 9, 10");
+    expect(screen.queryByTestId("notice-line")).toBeNull();
+  });
+
+  it("lists other lines as buttons, six then +N more, each opening its line", () => {
+    const routes = Array.from({ length: 20 }, (_, i) => ({ id: `b${i + 1}`, shortName: String(i + 1), mode: "BUS", color: "c0ffee", stopIds: [], trips: [] }));
+    useCityDataStore.setState({ active: { wire: { ...wire, routes } } as never });
+    useServiceNoticesStore.setState({ byCity: { vilnius: [{ ...xmas, routeIds: routes.slice(0, 8).map((r) => r.id) }] } });
+    renderOpen(at("2026-12-10T10:00:00Z"));
+    expect(screen.getAllByTestId("notice-line").map((b) => b.textContent)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    fireEvent.click(screen.getByText("+2 more"));
+    expect(screen.getAllByTestId("notice-line")).toHaveLength(8);
+    fireEvent.click(screen.getByLabelText("Show line 7 on the map"));
+    expect(openLine).toHaveBeenCalledWith("b7", "7", "c0ffee", "");
   });
 
   it("names no line until the city's routes are loaded, never a raw route id", () => {

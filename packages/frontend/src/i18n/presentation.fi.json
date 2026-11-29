@@ -149,5 +149,17 @@
   "notices.reminderSet": "Muistutus asetettu ajankohdaksi {time}",
   "notices.cancelReminder": "Peruuta muistutus",
   "notices.reminderTitle": "Linja {line} lähtee pian",
-  "notices.reminderBody": "{notice} lähtee {stop}:sta klo {time}."
+  "notices.reminderBody": "{notice} lähtee {stop}:sta klo {time}.",
+  "coverage.allLines": "Kaikki linjat",
+  "coverage.allMode.BUS": "Kaikki bussit",
+  "coverage.allMode.TROLLEYBUS": "Kaikki johdinautot",
+  "coverage.allMode.TRAM": "Kaikki raitiovaunut",
+  "coverage.allMode.METRO": "Kaikki metrolinjat",
+  "coverage.allMode.RAIL": "Kaikki junat",
+  "coverage.allMode.FERRY": "Kaikki lautat",
+  "coverage.allMode.OTHER": "Kaikki muut linjat",
+  "coverage.except": "{all} paitsi {lines}",
+  "coverage.lines": "Linjat",
+  "coverage.showLine": "Näytä linja {line} kartalla",
+  "coverage.more": "+ {count} lisää"
 }

@@ -44,6 +44,33 @@ test.describe("Service notices @mock-api", () => {
     await expect(list.getByRole("link", { name: /Announcement/ })).toHaveAttribute("href", "https://operator.example/free");
   });
 
+  test("a special line opens on the map, labelled, and closing it returns to the list", async ({ page }) => {
+    await mockApi(page, {
+      notices: {
+        schemaVersion: 1,
+        notices: [{
+          id: "vilnius-xmas", routeIds: ["3G"], kind: "seasonal", free: false,
+          windows: [{ start: "2020-01-01T00:00:00Z", end: "2035-01-01T00:00:00Z" }],
+          displayUntil: "2034-12-31", icon: "🎄", source: "https://operator.example/xmas", text: { en: "Christmas bus" },
+        }],
+      },
+    });
+    await page.goto("/");
+    const list = page.getByTestId("special-services");
+    await expect(list).toBeVisible({ timeout: 20_000 });
+    await list.getByTestId("special-services-toggle").click();
+    await list.getByRole("button", { name: "Show line 3G on the map" }).click();
+
+    await expect(page.getByTestId("line-view-close")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("line-view-notices")).toContainText("Christmas bus");
+    await expect(list).toBeHidden();
+
+    await page.getByTestId("line-view-close").click();
+    await expect(page.getByTestId("line-view-close")).toHaveCount(0);
+    await expect(list.getByTestId("special-services-toggle")).toHaveAttribute("aria-expanded", "true");
+    await expect(list).toContainText("Christmas bus");
+  });
+
   test("hiding the list keeps it hidden after a reload", async ({ page }) => {
     await mockApi(page, { notices: NOTICES });
     await page.goto("/");

@@ -149,5 +149,17 @@
   "notices.reminderSet": "Настроено напоминание на {time}",
   "notices.cancelReminder": "Отменить напоминание",
   "notices.reminderTitle": "Линия {line} отправляется в ближайшее время",
-  "notices.reminderBody": "{notice} отправляется от {stop} в {time}."
+  "notices.reminderBody": "{notice} отправляется от {stop} в {time}.",
+  "coverage.allLines": "Все линии",
+  "coverage.allMode.BUS": "Все автобусы",
+  "coverage.allMode.TROLLEYBUS": "Все троллейбусы",
+  "coverage.allMode.TRAM": "Все трамваи",
+  "coverage.allMode.METRO": "Все линии метро",
+  "coverage.allMode.RAIL": "Все поезда",
+  "coverage.allMode.FERRY": "Все паромы",
+  "coverage.allMode.OTHER": "Все остальные линии",
+  "coverage.except": "{all}, кроме {lines}",
+  "coverage.lines": "Линии",
+  "coverage.showLine": "Показать линию {line} на карте",
+  "coverage.more": "+ещё {count}"
 }
