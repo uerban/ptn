@@ -149,5 +149,17 @@
   "notices.reminderSet": "Reminder set for {time}",
   "notices.cancelReminder": "Cancel reminder",
   "notices.reminderTitle": "Line {line} leaves soon",
-  "notices.reminderBody": "{notice} leaves {stop} at {time}."
+  "notices.reminderBody": "{notice} leaves {stop} at {time}.",
+  "coverage.allLines": "All lines",
+  "coverage.allMode.BUS": "All buses",
+  "coverage.allMode.TROLLEYBUS": "All trolleybuses",
+  "coverage.allMode.TRAM": "All trams",
+  "coverage.allMode.METRO": "All metro lines",
+  "coverage.allMode.RAIL": "All trains",
+  "coverage.allMode.FERRY": "All ferries",
+  "coverage.allMode.OTHER": "All other lines",
+  "coverage.except": "{all} except {lines}",
+  "coverage.lines": "Lines",
+  "coverage.showLine": "Show line {line} on the map",
+  "coverage.more": "+{count} more"
 }

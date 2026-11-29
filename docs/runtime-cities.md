@@ -177,7 +177,12 @@ only the trips whose first-stop departure matches a listed start. Active
 notices also appear in a "Special lines this season" row on the home screen
 that opens to the list with the trips to catch. Its close button hides the
 notices shown at that moment on this device (`ptn-hidden-notices`); the row
-returns when a notice starts that was not hidden. An optional reminder asks for notification permission only when tapped, is
+returns when a notice starts that was not hidden. Each entry says what it
+covers against the loaded lines: "All lines" for a city notice, "All buses"
+or "All buses except …" when that is shorter, else a button per line (six,
+then "+N more") that opens the line on the map. A line with a running route
+notice carries its label in the line view, on `/line/:id` and on its stop
+popup card. An optional reminder asks for notification permission only when tapped, is
 hidden where notifications are unsupported, and is scheduled on the device;
 there is no server push.
 

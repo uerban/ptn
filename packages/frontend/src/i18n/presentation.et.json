@@ -149,5 +149,17 @@
   "notices.reminderSet": "Meeldetuletus seatud ajaks {time}",
   "notices.cancelReminder": "Tühista meeldetuletus",
   "notices.reminderTitle": "Liin {line} väljub varsti",
-  "notices.reminderBody": "{notice} lahkub {stop} kell {time}."
+  "notices.reminderBody": "{notice} lahkub {stop} kell {time}.",
+  "coverage.allLines": "Kõik liinid",
+  "coverage.allMode.BUS": "Kõik bussid",
+  "coverage.allMode.TROLLEYBUS": "Kõik trollibussid",
+  "coverage.allMode.TRAM": "Kõik trammid",
+  "coverage.allMode.METRO": "Kõik metrooliinid",
+  "coverage.allMode.RAIL": "Kõik rongid",
+  "coverage.allMode.FERRY": "Kõik praamid",
+  "coverage.allMode.OTHER": "Kõik muud liinid",
+  "coverage.except": "{all}, välja arvatud {lines}",
+  "coverage.lines": "Liinid",
+  "coverage.showLine": "Näita liini {line} kaardil",
+  "coverage.more": "+ veel {count}"
 }

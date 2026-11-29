@@ -149,5 +149,17 @@
   "notices.reminderSet": "Påminnelse inställd för {time}",
   "notices.cancelReminder": "Avbryt påminnelse",
   "notices.reminderTitle": "Linje {line} avgår snart",
-  "notices.reminderBody": "{notice} avgår från {stop} kl. {time}."
+  "notices.reminderBody": "{notice} avgår från {stop} kl. {time}.",
+  "coverage.allLines": "Alla linjer",
+  "coverage.allMode.BUS": "Alla bussar",
+  "coverage.allMode.TROLLEYBUS": "Alla trådbussar",
+  "coverage.allMode.TRAM": "Alla spårvagnar",
+  "coverage.allMode.METRO": "Alla tunnelbanelinjer",
+  "coverage.allMode.RAIL": "Alla tåg",
+  "coverage.allMode.FERRY": "Alla färjor",
+  "coverage.allMode.OTHER": "Alla övriga linjer",
+  "coverage.except": "{all} utom {lines}",
+  "coverage.lines": "Linjer",
+  "coverage.showLine": "Visa linje {line} på kartan",
+  "coverage.more": "+ {count} fler"
 }

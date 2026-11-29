@@ -149,5 +149,17 @@
   "notices.reminderSet": "Przypomnienie ustawione na {time}",
   "notices.cancelReminder": "Odwołaj przypomnienie",
   "notices.reminderTitle": "Linia {line} odjeżdża za chwilę",
-  "notices.reminderBody": "{notice} odjeżdża z {stop} o {time}."
+  "notices.reminderBody": "{notice} odjeżdża z {stop} o {time}.",
+  "coverage.allLines": "Wszystkie linie",
+  "coverage.allMode.BUS": "Wszystkie autobusy",
+  "coverage.allMode.TROLLEYBUS": "Wszystkie trolejbusy",
+  "coverage.allMode.TRAM": "Wszystkie tramwaje",
+  "coverage.allMode.METRO": "Wszystkie linie metra",
+  "coverage.allMode.RAIL": "Wszystkie pociągi",
+  "coverage.allMode.FERRY": "Wszystkie promy",
+  "coverage.allMode.OTHER": "Wszystkie pozostałe linie",
+  "coverage.except": "{all} z wyjątkiem {lines}",
+  "coverage.lines": "Linie",
+  "coverage.showLine": "Pokaż linię {line} na mapie",
+  "coverage.more": "+jeszcze {count}"
 }

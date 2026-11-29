@@ -149,5 +149,17 @@
   "notices.reminderSet": "Налаштовано нагадування на {time}",
   "notices.cancelReminder": "Скасувати нагадування",
   "notices.reminderTitle": "Лінія {line} незабаром відправляється",
-  "notices.reminderBody": "{notice} відправляється з {stop} о {time}."
+  "notices.reminderBody": "{notice} відправляється з {stop} о {time}.",
+  "coverage.allLines": "Усі лінії",
+  "coverage.allMode.BUS": "Усі автобуси",
+  "coverage.allMode.TROLLEYBUS": "Усі тролейбуси",
+  "coverage.allMode.TRAM": "Усі трамваї",
+  "coverage.allMode.METRO": "Усі лінії метро",
+  "coverage.allMode.RAIL": "Усі поїзди",
+  "coverage.allMode.FERRY": "Усі пороми",
+  "coverage.allMode.OTHER": "Усі інші лінії",
+  "coverage.except": "{all}, крім {lines}",
+  "coverage.lines": "Лінії",
+  "coverage.showLine": "Показати лінію {line} на карті",
+  "coverage.more": "+ ще {count}"
 }

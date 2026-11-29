@@ -149,5 +149,17 @@
   "notices.reminderSet": "Atgādinājums iestatīts uz {time}",
   "notices.cancelReminder": "Atcelts atgādinājums",
   "notices.reminderTitle": "Līnija {line} drīz atiet",
-  "notices.reminderBody": "{notice} izbrauc no {stop} plkst. {time}."
+  "notices.reminderBody": "{notice} izbrauc no {stop} plkst. {time}.",
+  "coverage.allLines": "Visas līnijas",
+  "coverage.allMode.BUS": "Visi autobusi",
+  "coverage.allMode.TROLLEYBUS": "Visi trolejbusi",
+  "coverage.allMode.TRAM": "Visi tramvaji",
+  "coverage.allMode.METRO": "Visas metro līnijas",
+  "coverage.allMode.RAIL": "Visi vilcieni",
+  "coverage.allMode.FERRY": "Visi prāmi",
+  "coverage.allMode.OTHER": "Visas pārējās līnijas",
+  "coverage.except": "{all}, izņemot {lines}",
+  "coverage.lines": "Līnijas",
+  "coverage.showLine": "Parādīt līniju {line} kartē",
+  "coverage.more": "+ vēl {count}"
 }

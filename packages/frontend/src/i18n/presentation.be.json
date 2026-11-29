@@ -140,7 +140,7 @@
   "notices.listTitle": "Спецыяльныя лініі ў гэтым сезоне",
   "notices.source": "Аб'ява",
   "notices.hide": "Схаваць спецыяльныя лініі",
-  "notices.legNotice": "Радок {line}: {notice}",
+  "notices.legNotice": "Лінія {line}: {notice}",
   "notices.catchIt": "Злаві гэты транспарт",
   "notices.catchItIntro": "Адна транспартная адзінка выконвае гэтыя рэйсы. Вы можаце сесці на яе на любой прыпынцы па дарозе.",
   "notices.tripAt": "Пакідае {stop} у {time}",
@@ -149,5 +149,17 @@
   "notices.reminderSet": "Нагадаць праз {time}",
   "notices.cancelReminder": "Скасаваць напамін",
   "notices.reminderTitle": "Лінія {line} хутка адправіцца",
-  "notices.reminderBody": "Аўтобус {notice}   прыпынак {stop}   у {time}."
+  "notices.reminderBody": "Аўтобус {notice}   прыпынак {stop}   у {time}.",
+  "coverage.allLines": "Усе лініі",
+  "coverage.allMode.BUS": "Усе аўтобусы",
+  "coverage.allMode.TROLLEYBUS": "Усе тралейбусы",
+  "coverage.allMode.TRAM": "Усе трамваі",
+  "coverage.allMode.METRO": "Усе лініі метро",
+  "coverage.allMode.RAIL": "Усе цягнікі",
+  "coverage.allMode.FERRY": "Усе паромы",
+  "coverage.allMode.OTHER": "Усе астатнія лініі",
+  "coverage.except": "{all}, за выключэннем {lines}",
+  "coverage.lines": "Лініі",
+  "coverage.showLine": "Паказаць лінію {line} на карце",
+  "coverage.more": "+ яшчэ {count}"
 }

@@ -11,6 +11,8 @@ import { reportError } from "../services/errorReporter.ts";
 import { useTranslation } from "../i18n/index.ts";
 import { LineBadge } from "../components/RouteResults/shared/LineBadge.tsx";
 import { LiveBadge } from "../components/RouteResults/shared/LiveBadge.tsx";
+import { NoticeBadge } from "../components/ServiceNotices/NoticeBadge.tsx";
+import { useRouteNotices } from "../services/useNotices.ts";
 import { useCityStore } from "../stores/cityStore.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
 import {
@@ -38,6 +40,7 @@ interface RouteMeta {
  */
 export function LinePreviewPage() {
   const { routeId = "" } = useParams<{ routeId: string }>();
+  const notices = useRouteNotices(routeId);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -207,6 +210,12 @@ export function LinePreviewPage() {
           <LiveBadge delaySeconds={peakDelaySecs} compact size={badgeSize} />
         )}
       </div>
+
+      {notices.length > 0 && (
+        <div data-testid="line-preview-notices" className="px-4 py-2 border-b border-divider">
+          <NoticeBadge notices={notices} />
+        </div>
+      )}
 
       {/* Direction swap */}
       {patterns.length >= 2 && (

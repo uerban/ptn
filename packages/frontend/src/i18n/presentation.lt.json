@@ -149,5 +149,17 @@
   "notices.reminderSet": "Nustatytas priminimas {time}",
   "notices.cancelReminder": "Atšaukti priminimą",
   "notices.reminderTitle": "Linija {line} išvyks netrukus",
-  "notices.reminderBody": "{notice} išvyksta iš {stop} {time}."
+  "notices.reminderBody": "{notice} išvyksta iš {stop} {time}.",
+  "coverage.allLines": "Visos linijos",
+  "coverage.allMode.BUS": "Visi autobusai",
+  "coverage.allMode.TROLLEYBUS": "Visi troleibusai",
+  "coverage.allMode.TRAM": "Visi tramvajai",
+  "coverage.allMode.METRO": "Visos metro linijos",
+  "coverage.allMode.RAIL": "Visi traukiniai",
+  "coverage.allMode.FERRY": "Visi keltai",
+  "coverage.allMode.OTHER": "Visos kitos linijos",
+  "coverage.except": "{all}, išskyrus {lines}",
+  "coverage.lines": "Linijos",
+  "coverage.showLine": "Rodyti liniją {line} žemėlapyje",
+  "coverage.more": "+ dar {count}"
 }
