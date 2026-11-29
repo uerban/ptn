@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useCityDataQuery } from "../../hooks/useCityDataQuery.ts";
 import maplibregl from "../../map/maplibre.ts";
 import { useLineViewStore } from "../../stores/lineViewStore.ts";
+import { useCloseLineView } from "../../hooks/useLineViewHistory.ts";
 import { type GtfsShapeRecord, type GtfsStopRecord } from "../../db/index.ts";
 import { buildTransitGeometry } from "../../services/legGeometry/buildTransitGeometry.ts";
 import type { LinePattern } from "../../stores/lineViewStore.ts";
@@ -88,7 +89,7 @@ export function LineRouteOverlay({ map }: LineRouteOverlayProps) {
   const activeRouteColor = useLineViewStore((s) => s.activeRouteColor);
   const activeRouteShortName = useLineViewStore((s) => s.activeRouteShortName);
   const toggleDirection = useLineViewStore((s) => s.toggleDirection);
-  const hideLine = useLineViewStore((s) => s.hideLine);
+  const closeLine = useCloseLineView();
   const activeRouteId = useLineViewStore((s) => s.activeRouteId);
   const cityId = useCityStore((s) => s.activeCity.id);
   const cityName = useCityStore((s) => s.activeCity.name);
@@ -98,6 +99,25 @@ export function LineRouteOverlay({ map }: LineRouteOverlayProps) {
     [activeRouteId, raptorIndex],
   );
   const layersAddedRef = useRef(false);
+
+  // The camera before the line fitted the map, restored when the line closes
+  // so the rider is back where they were. Kept across route and direction
+  // switches within one line view.
+  // A city change also hides the line; the old city's camera stays unused.
+  const cameraRef = useRef<{ cityId: string; camera: maplibregl.CameraOptions } | null>(null);
+  useEffect(() => {
+    if (!map) return;
+    if (isVisible) {
+      cameraRef.current ??= {
+        cityId,
+        camera: { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() },
+      };
+      return;
+    }
+    const saved = cameraRef.current;
+    cameraRef.current = null;
+    if (saved && saved.cityId === cityId) map.jumpTo(saved.camera);
+  }, [map, isVisible, cityId]);
 
   const pattern = patterns[activeDirection] ?? patterns[0] ?? null;
   const hasMultipleDirections = patterns.length > 1;
@@ -399,7 +419,7 @@ export function LineRouteOverlay({ map }: LineRouteOverlayProps) {
             {pattern.headsign}
           </span>
           <button
-            onClick={hideLine}
+            onClick={closeLine}
             className="ml-1 p-0.5 rounded-full hover:bg-surface-overlay"
             aria-label="Close line view"
             data-testid="line-view-close"

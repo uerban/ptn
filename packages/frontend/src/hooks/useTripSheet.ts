@@ -3,7 +3,6 @@ import type { Departure, StopWithLines } from "@pt/shared";
 import { useBikeShareStore } from "../stores/bikeShareStore.ts";
 import { useCityStore } from "../stores/cityStore.ts";
 import { useGuidanceStore } from "../stores/guidanceStore.ts";
-import { useLineViewStore } from "../stores/lineViewStore.ts";
 import { useMapTapStore } from "../stores/mapTapStore.ts";
 
 /** An ETA pill's departure, boarded at the pill's stop: what the trip sheet shows. */
@@ -52,11 +51,12 @@ export interface TripSheetState {
  * keyboard focus return and its two actions.
  *
  * It shares the bottom slot, so it closes whenever another surface takes it:
- * the line view showing (or switching route), guidance starting, a map
- * long-press pin, a bike-station selection, and a city change are handled
- * here; the caller's own surfaces (stop popup, departure sheet) call
- * `dismiss`. Every closing path but the line view's also cancels a pending
+ * guidance starting, a map long-press pin, a bike-station selection, and a
+ * city change are handled here; the caller's own surfaces (stop popup,
+ * departure sheet) call `dismiss`. Every closing path also cancels a pending
  * "Show on map", which would otherwise land over the surface that took over.
+ * The line view does not close it: the page hides the sheet while a line
+ * shows, and it is back when the line closes.
  *
  * Keyboard focus: the strip hides as the sheet opens, so the tapped pill is
  * gone before the sheet could note it as the element to return to. The pill's
@@ -85,13 +85,8 @@ export function useTripSheet({ openLine, cancelLineLoad, showDepartures }: UseTr
     setTarget(null);
   }, [cancelLineLoad]);
 
-  // The line view showing is the one closing path that cancels nothing: it is
-  // how a "Show on map" ends.
-  const lineViewVisible = useLineViewStore((s) => s.isVisible);
-  const lineViewRouteId = useLineViewStore((s) => s.activeRouteId);
-  useEffect(() => {
-    if (lineViewVisible) setTarget(null);
-  }, [lineViewVisible, lineViewRouteId]);
+  // The line view is not a closing path: it is how "Show on map" ends, and
+  // the page hides the sheet under it and shows it again when the line closes.
 
   const isNavigating = useGuidanceStore((s) => s.phase) !== "idle";
   useEffect(() => {
