@@ -40,6 +40,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y osmium-tool
           pnpm install --frozen-lockfile
+          pnpm --filter @pt/shared build
       - name: Download through the production snapshot path and clip
         run: |
           set -o pipefail
