@@ -11,6 +11,8 @@ import { ModeFilterPills } from "../ModeFilterPills.tsx";
 import { Icon } from "../Icon.tsx";
 import { StopFavoriteButton } from "../Favorites/StopFavoriteButton.tsx";
 import { groupDeparturesByLine } from "../../utils/groupDeparturesByLine.ts";
+import { NoticeBadge } from "../ServiceNotices/NoticeBadge.tsx";
+import { useDeparturesNotices } from "../../services/useNotices.ts";
 
 const EMPTY_OVERRIDES: Partial<Record<TransportMode, string>> = {};
 
@@ -264,6 +266,7 @@ function LineCard({ group, departures, minutes, onLineClick }: LineCardProps) {
   const colorConfig = useColorConfigStore((s) => s.config);
   const badgeStyle = resolveRouteStyle(group.routeColor, group.mode, modeOverrides, scheme, theme, group.subMode, highContrastEnabled, colorConfig);
 
+  const notices = useDeparturesNotices(departures);
   const handleClick = onLineClick
     ? () => onLineClick(group.routeId, group.routeShortName, group.routeColor, group.headsign)
     : undefined;
@@ -295,6 +298,7 @@ function LineCard({ group, departures, minutes, onLineClick }: LineCardProps) {
         <span className="min-w-0 text-sm text-fg-secondary line-clamp-2 break-words">
           {group.headsign}
         </span>
+        <NoticeBadge notices={notices} compact />
       </div>
 
       {/* Row 2: Departure times */}

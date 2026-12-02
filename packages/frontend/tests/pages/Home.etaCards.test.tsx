@@ -198,6 +198,7 @@ vi.mock("../../src/stores/guidanceStore.ts", () => ({
 vi.mock("../../src/stores/lineViewStore.ts", () => ({
   useLineViewStore: Object.assign((sel: any) => sel(lineViewState), {
     getState: () => ({ hideLine: vi.fn(), isVisible: lineViewState.isVisible }),
+    subscribe: () => () => {},
   }),
 }));
 

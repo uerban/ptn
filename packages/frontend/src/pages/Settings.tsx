@@ -1,4 +1,5 @@
 import { GpsSettings } from "../components/Settings/GpsSettings.tsx";
+import { CityUpdatesEntry } from "../components/CityUpdates/CityUpdatesEntry.tsx";
 import { SearchLayoutSettings } from "../components/Search/SearchLayoutSettings.tsx";
 import { WaitFormatSetting } from "../components/Settings/WaitFormatSetting.tsx";
 import { useState, useRef, useEffect, Suspense, lazy } from "react";
@@ -191,6 +192,8 @@ export function SettingsPage() {
         <h1 className="text-xl font-bold text-fg">
           {t("settings.title", "Settings")}
         </h1>
+
+        <CityUpdatesEntry />
 
         <p className="text-sm text-fg-muted">
           {t("settings.city_scope_description", "General settings apply to all cities. Saved places, route groups and custom transport colours are saved per city.")}

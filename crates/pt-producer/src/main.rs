@@ -84,6 +84,7 @@ fn run() -> Result<()> {
         anchor_date,
         transfers,
         address_search,
+        notices,
         walking_graph,
         city_osm_dir,
         osm_artifact_root,
@@ -110,6 +111,7 @@ fn run() -> Result<()> {
             anchor_date,
             sidecars.transfers(),
             sidecars.address_search.as_deref(),
+            notices.as_deref(),
             city_osm_dir.as_deref(),
             osm_artifact_root.as_deref(),
             osm_lease_root.as_deref(),
@@ -129,6 +131,7 @@ fn run() -> Result<()> {
         anchor_date,
         transfers,
         address_search,
+        notices,
         walking_graph,
         city_osm_dir,
         osm_artifact_root,
@@ -163,6 +166,7 @@ fn run() -> Result<()> {
             anchor_date,
             sidecars.transfers(),
             sidecars.address_search.as_deref(),
+            notices.as_deref(),
             max_retained_generations,
             city_tz_offset_seconds,
             city_tz_iana.as_deref(),
@@ -384,7 +388,7 @@ fn run() -> Result<()> {
     );
 
     let t_mid = Instant::now();
-    flush_mid_pass_regions(&mut w, &layout, &p1, window_days)?;
+    let csr_len = flush_mid_pass_regions(&mut w, &layout, &p1, window_days)?;
     eprintln!(
         "[producer] mid-pass done in {} ms — services={} bitmask_window_days={window_days}",
         t_mid.elapsed().as_millis(),
@@ -497,8 +501,9 @@ fn run() -> Result<()> {
     let temporary_bytes = std::fs::read(&tmp_bin)?;
     let (current_bytes, service_pool_count) =
         pt_producer::build::reencode_staging_bundle_as_current(
-            &temporary_bytes,
+            temporary_bytes,
             &layout,
+            csr_len,
             &p1,
             &pool,
             resolved_tz_offset,
@@ -756,6 +761,7 @@ fn run_periodic_refresh(
     anchor_date: Option<u32>,
     transfers_path: Option<refresh::TransfersSource<'_>>,
     address_search_path: Option<&Path>,
+    notices_path: Option<&Path>,
     city_osm_dir: Option<&Path>,
     osm_artifact_root: Option<&Path>,
     osm_lease_root: Option<&Path>,
@@ -907,6 +913,7 @@ fn run_periodic_refresh(
                 anchor_date,
                 pinned.transfers(),
                 pinned.address_search.as_deref(),
+                notices_path,
                 max_retained_generations,
                 city_tz_offset_seconds,
                 city_tz_iana,
@@ -1150,6 +1157,7 @@ fn run_republish(
     anchor_date: Option<u32>,
     transfers_path: Option<refresh::TransfersSource<'_>>,
     address_search_path: Option<&Path>,
+    notices_path: Option<&Path>,
     max_retained_generations: usize,
     city_tz_offset_seconds: Option<i32>,
     city_tz_iana: Option<&str>,
@@ -1164,6 +1172,7 @@ fn run_republish(
         anchor_date,
         transfers_path,
         address_search_path,
+        notices_path,
         max_retained_generations,
         city_tz_offset_seconds,
         city_tz_iana,
@@ -1266,7 +1275,11 @@ fn run_build_schedule_tiles(gen_dir: &Path, city: &str, gen_id: Option<&str>) ->
 }
 
 fn main() {
-    if let Err(e) = run() {
+    let result = run();
+    if let Some(kib) = pt_producer::peak_rss::peak_rss_kib() {
+        eprintln!("{}", pt_producer::peak_rss::line(kib));
+    }
+    if let Err(e) = result {
         eprintln!("[producer] FATAL: {e}");
         std::process::exit(1);
     }

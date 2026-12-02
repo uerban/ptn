@@ -30,6 +30,7 @@ import { useSettingsStore } from "../stores/settingsStore.ts";
 import { useGuidanceStore } from "../stores/guidanceStore.ts";
 import { useLineViewStore } from "../stores/lineViewStore.ts";
 import { useLineClick } from "../hooks/useLineClick.ts";
+import { useLineViewHistory } from "../hooks/useLineViewHistory.ts";
 import { useTripSheet } from "../hooks/useTripSheet.ts";
 import { StepList } from "../components/Guidance/StepList.tsx";
 import { RiderDashboard } from "../components/Guidance/RiderDashboard.tsx";
@@ -43,6 +44,7 @@ import { useMapGuidance } from "../hooks/useMapGuidance.ts";
 import { useStopContextRiderPrompt } from "../hooks/useStopContextRiderPrompt.ts";
 import { useGuidanceSession } from "../components/Guidance/GuidanceSession.tsx";
 import { TextModeButton } from "../presentation/TextModeButton.tsx";
+import { SpecialServicesList } from "../components/ServiceNotices/SpecialServicesList.tsx";
 import { WhatsNewCard } from "../components/WhatsNew/WhatsNewCard.tsx";
 import { GuidanceAlerts } from "../components/Guidance/GuidanceAlerts.tsx";
 import { ETACards, type EtaStopInfo } from "../components/Map/ETACards.tsx";
@@ -62,8 +64,8 @@ export interface HomePageProps {
   onBackToText?: () => void;
   /** Set with `onBackToText`: makes Map mode the starting view. */
   onSwitchToMap?: () => void;
-  /** The stop Text mode was showing: the map opens centred on it, with its
-   * departures. */
+  /** The stop Text mode was showing, or one another page opened home on
+   * (City updates): the map opens centred on it, with its departures. */
   contextStop?: Stop | null;
 }
 
@@ -132,7 +134,6 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
 
   // --- Line view coordination -----------------------------------------------
   const lineViewVisible = useLineViewStore((s) => s.isVisible);
-  const lineViewRouteId = useLineViewStore((s) => s.activeRouteId);
 
   // --- Independent popup and sheet state -----------------------------------
   const [popupStop, setPopupStop] = useState<StopWithLines | null>(null);
@@ -142,13 +143,10 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
     openedOn ? { ...openedOn, lastSeen: Date.now() } : null,
   );
 
-  // Dismiss popup and sheet when line view becomes visible or switches route
-  useEffect(() => {
-    if (lineViewVisible) {
-      setPopupStop(null);
-      setSheetStop(null);
-    }
-  }, [lineViewVisible, lineViewRouteId]);
+  // The line view is a history entry over whatever was open: the popup and
+  // sheets stay in state, hidden while the line shows, and come back when it
+  // closes (its button, or system/browser back).
+  useLineViewHistory();
 
   // Departure fetch for popup (no polling — one-shot, 1.5h window keeps list manageable)
   const { departures: popupDepartures, loading: popupLoading } =
@@ -215,6 +213,9 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
   }, []);
 
   const handleMapClick = useCallback(() => {
+    // Under the line view the popup is only hidden: an empty-map tap there
+    // must not drop what the rider returns to.
+    if (useLineViewStore.getState().isVisible) return;
     cancelLineLoad();
     setPopupStop(null);
     // Empty-map tap also closes the bike-station sheet. Ordering note: the
@@ -400,6 +401,8 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
         </MapObstacle>
         {/* Map mode only: a temporary map leaves What's new to Text mode. */}
         {!onBackToText && <WhatsNewCard placement="overlay" />}
+        {/* Kept mounted under a line opened from it, so back finds it as left. */}
+        {!onBackToText && <div hidden={lineViewVisible}><SpecialServicesList placement="overlay" /></div>}
       </div>
 
       {/* Map */}
@@ -509,7 +512,7 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
       )}
 
       {/* Stop popup (tier 1) — bottom-center overlay, above sheet if both visible */}
-      {popupStop && (
+      {popupStop && !lineViewVisible && (
         <MapObstacle
           id="stop-popup"
           className={`absolute left-1/2 -translate-x-1/2 z-30 ${
@@ -530,14 +533,14 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
       )}
 
       {/* Departure sheet (tier 2) — anchored at bottom, independent of popup */}
-      {sheetStop && (
+      {sheetStop && !lineViewVisible && (
         <MapObstacle id="departure-sheet" className="absolute bottom-0 left-0 right-0 z-20">
           <DepartureSheet key={sheetStop.id} stop={sheetStop} onClose={handleSheetClose} />
         </MapObstacle>
       )}
 
       {/* Trip sheet — an ETA pill's trip: its stops and the estimated vehicle */}
-      {tripTarget && (
+      {tripTarget && !lineViewVisible && (
         <MapObstacle id="trip-sheet" className="absolute bottom-0 left-0 right-0 z-20">
           <TripSheet
             key={`${tripTarget.stop.id}:${tripTarget.departure.tripId}:${tripTarget.departure.scheduledTime}`}

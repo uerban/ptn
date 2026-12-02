@@ -150,6 +150,63 @@ additional schedule tiles and policy-permitted places can be warmed using
 Live updates and server-only place search still need a connection. A package
 does not promise every map, address or schedule detail is installed.
 
+## Service notices
+
+A generation may carry `service-notices.json`: editor-approved special
+services such as a free Christmas bus, a choir singing on one vehicle or a
+free-transport evening. The producer builds it from `--notices`
+(`notices/<city>.json` in the feed catalog), converts local times to UTC
+windows with the city zone, and adds the file's hash to the publication
+inputs, so a notices-only change publishes a new generation. Nothing is
+derived from the feed itself; a route never gets a notice unless an editor
+approved one.
+
+Notices are served by `pt-serve` only, at `GET /api/<city>/notices/fetch`
+(strong ETag, `If-None-Match` answers `304`, optional gzip). The
+`raptor-bundle` response advertises them with `X-PT-Notices-Artifact-Url`,
+`-Hash` and `-Size`; the headers are absent when the generation has none.
+Reverse proxies that allowlist API paths must include `notices/fetch` (see
+`examples/native/Caddyfile`).
+
+The app fetches the file only when the advertised hash changes, checks size
+and SHA-256, and keeps it with the city so badges work offline. A missing
+header clears the stored notices. Matching uses the scheduled boarding time
+against half-open windows: a route notice marks legs and departures of its
+routes, a city notice marks every transit leg, and a trip-level notice marks
+only the trips whose first-stop departure matches a listed start. Active
+notices also appear in a "Special lines this season" row on the home screen
+that opens to the list with the trips to catch and ends with a link to City
+updates. Its close button hides the notices shown at that moment on this
+device (`ptn-hidden-notices`); the row returns when a notice starts that was
+not hidden. Each entry says what it
+covers against the loaded lines: "All lines" for a city notice, "All buses"
+or "All buses except …" when that is shorter, else a button per line (six,
+then "+N more") that opens the line on the map. A line with a running route
+notice carries its label in the line view, on `/line/:id` and on its stop
+popup card. The home row has in-app actions only; the operator's
+page is linked from City updates. An optional reminder asks for notification
+permission only when tapped, is hidden where notifications are unsupported,
+and is scheduled on the device; there is no server push.
+
+**City updates** (`/updates`, from the top of Settings) lists the active
+city's notices and, when the rider has turned service alerts on, its live
+alerts, in three groups: Now (disruptions first, then the rest, newest
+first), Upcoming, and Earlier. Earlier holds only what this device has shown,
+kept on the device for 30 days after it ended (`ptn-city-updates-seen`,
+operator text only, cleared with downloaded data); a fresh install starts
+empty and no server keeps a history. Each item says what it covers as above
+(alerts too: an agency-wide or mode-wide alert reads "All lines" or "All
+buses"), offers the line on the map or its `/line/:id` page, the stops an
+alert names, the trips to catch, and then the operator's page. With alerts
+off, one row offers to turn them on. Settings shows the entry only when the
+city has notices, an alerts source or updates this device has shown.
+
+A line's page (`/line/:id`) shows, for the direction shown, the first and last
+departure of today's service day from its first stop and the next few, read
+from the loaded timetable (live delays not applied). After the day's last
+departure the next ones come from the next day the line runs, named by
+weekday; it is not a full timetable.
+
 ## Deployment requirements
 
 Production deployments must publish the backend catalog at `/api/cities` and a

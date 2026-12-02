@@ -18,6 +18,9 @@ const SearchPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import("./pages/Settings.tsx").then((m) => ({ default: m.SettingsPage }))
 );
+const CityUpdatesPage = lazy(() =>
+  import("./pages/CityUpdates.tsx").then((m) => ({ default: m.CityUpdatesPage }))
+);
 const LinePreviewPage = lazy(() =>
   import("./pages/LinePreview.tsx").then((m) => ({ default: m.LinePreviewPage }))
 );
@@ -86,6 +89,16 @@ export function App() {
               <ErrorBoundary fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="settings">
                 <Suspense fallback={<div className="p-4">Loading...</div>}>
                   <SettingsPage />
+                </Suspense>
+              </ErrorBoundary>
+            }
+          />
+          <Route
+            path="/updates"
+            element={
+              <ErrorBoundary fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="updates">
+                <Suspense fallback={<div className="p-4">Loading...</div>}>
+                  <CityUpdatesPage />
                 </Suspense>
               </ErrorBoundary>
             }
