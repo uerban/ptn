@@ -44,9 +44,9 @@ vi.mock("../components/Guidance/GuidanceSession.tsx", () => ({
 import { HomeDispatcher } from "./HomeDispatcher.tsx";
 import { useSettingsStore } from "../stores/settingsStore.ts";
 
-function renderHome() {
+function renderHome(stop?: Stop) {
   return render(
-    <MemoryRouter initialEntries={["/"]}>
+    <MemoryRouter initialEntries={[{ pathname: "/", state: stop ? { stop } : null }]}>
       <Routes>
         <Route path="/" element={<HomeDispatcher />} />
       </Routes>
@@ -78,13 +78,19 @@ describe("HomeDispatcher", () => {
     expect((await screen.findByTestId("map-stop")).textContent).toBe("none");
   });
 
-  it("keeps text usable when the map cannot load without changing the saved view", async () => {
+  it("opens the saved map view on the stop linked from another page", async () => {
+    useSettingsStore.getState().setScheduleMode(false);
+    renderHome(CENTRAL);
+    expect((await screen.findByTestId("map-stop")).textContent).toBe("Central");
+  });
+
+  it("keeps the linked stop available in text when the map cannot load", async () => {
     useSettingsStore.getState().setScheduleMode(false);
     mapFailure.active = true;
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      renderHome();
-      expect(await screen.findByTestId("text")).toBeTruthy();
+      renderHome(CENTRAL);
+      expect((await screen.findByTestId("text-stop")).textContent).toBe("Central");
       expect(screen.getByRole("status").textContent).toContain("map could not be loaded");
       expect(screen.queryByTestId("map")).toBeNull();
       expect(useSettingsStore.getState().scheduleMode).toBe(false);
