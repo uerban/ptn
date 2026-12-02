@@ -146,7 +146,9 @@ export function LaterJourney({
     return (
       <div className="px-3 pb-2">
         {requested && completed ? <p role="status" className="text-sm text-fg-secondary">
-          {t("search.no_journey_alternative", "No verified alternative found")}
+          {batterySaver
+            ? t("search.no_same_line_alternative", "Battery saver found no verified departure on this line.")
+            : t("search.no_journey_alternative", "No verified alternative found")}
         </p> : requestButton}
       </div>
     );
