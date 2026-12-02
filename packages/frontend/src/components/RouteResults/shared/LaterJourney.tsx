@@ -1,7 +1,7 @@
 import type { FirstRideConstraint } from "@pt/shared";
 import { useEffect, useState } from "react";
 import type { Itinerary } from "@pt/shared";
-import { useFirstRideLive } from "../../../hooks/useLiveRt.ts";
+import { useFirstRideLive, useRetainRoutes } from "../../../hooks/useLiveRt.ts";
 import { useSettingsStore } from "../../../stores/settingsStore.ts";
 import { useRtStore } from "../../../stores/rtStore.ts";
 import { useTranslation } from "../../../i18n/index.ts";
@@ -85,6 +85,15 @@ export function LaterJourney({
     ? selectVerifiedDifferentJourneys(firstRide.routeId, probe.differentPlans.filter((plan) => eligible(plan, realtime) &&
       !shownFirstRoutes.includes(plan.legs.find(leg => leg.mode !== "WALK")?.routeId ?? "")), constraints)
     : [];
+  // Keep the first routes of the bounded probe results until its owner
+  // changes. Releasing a route as soon as its ride is hidden would discard
+  // the realtime update that hid it.
+  useRetainRoutes(completed && requested && canRequest && !batterySaver
+    ? probe.differentPlans.flatMap(plan => {
+      const routeId = plan.legs.find(leg => leg.mode !== "WALK")?.routeId;
+      return routeId ? [routeId] : [];
+    })
+    : []);
   const retainedLater = later !== null && itineraries.includes(later);
   const skipSameLine = requested ? request.skipSameLine : retainedLater;
   const primaryLeaveMs = Date.parse(primary.departureTime);

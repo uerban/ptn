@@ -1,3 +1,4 @@
+import { useRtStore } from "../../src/stores/rtStore.ts";
 import { makeMixedItinerary } from "../helpers/makeItinerary.ts";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -126,9 +127,11 @@ describe("RouteResults", () => {
       ...later.legs[0], routeId: "43", routeShortName: "43", tripId: "different",
     }] };
     const findDifferentPlans = vi.fn(async () => [different]);
+    const subscribe = vi.spyOn(useRtStore.getState().poller, "subscribe");
+    const unsubscribe = vi.spyOn(useRtStore.getState().poller, "unsubscribe");
     const onSelect = vi.fn();
     try {
-      render(<BrowserRouter><RouteResults itineraries={[primary]} onSelect={onSelect}
+      const { unmount } = render(<BrowserRouter><RouteResults itineraries={[primary]} onSelect={onSelect}
         findLaterPlans={findLaterPlans} findDifferentPlans={findDifferentPlans} feedTz="UTC" /></BrowserRouter>);
       expect(findLaterPlans).not.toHaveBeenCalled();
       expect(findDifferentPlans).not.toHaveBeenCalled();
@@ -139,12 +142,24 @@ describe("RouteResults", () => {
       expect(onSelect).toHaveBeenCalledExactlyOnceWith(later);
       if (batterySaver) {
         expect(findDifferentPlans).not.toHaveBeenCalled();
+        expect(subscribe).not.toHaveBeenCalledWith("43", expect.any(Function));
         return;
       }
+      await waitFor(() => expect(subscribe).toHaveBeenCalledWith("43", expect.any(Function)));
       fireEvent.click(screen.getByRole("button", { name: /Take 43.*Transfers: 0/i }));
       expect(onSelect).toHaveBeenLastCalledWith(different);
       expect(findDifferentPlans).toHaveBeenCalledExactlyOnceWith(new Date(primary.departureTime), expect.any(AbortSignal), "42");
+      act(() => useRtStore.getState().applyUpdate({
+        routeId: "43", generatedAt: Date.now(),
+        trips: [{ tripId: "different", delaySeconds: 0, cancelled: true }],
+      }));
+      expect(screen.queryByRole("button", { name: /Take 43/ })).not.toBeInTheDocument();
+      expect(unsubscribe).not.toHaveBeenCalledWith("43");
+      unmount();
+      expect(unsubscribe).toHaveBeenCalledWith("43");
     } finally {
+      subscribe.mockRestore();
+      unsubscribe.mockRestore();
       useSettingsStore.setState({ searchPowerMode: previousMode });
       now.mockRestore();
       vi.unstubAllEnvs();
