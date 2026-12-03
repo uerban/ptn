@@ -1,10 +1,7 @@
 /** Last native-validated graph per city. Failed downloads/decodes never replace
  * this record. Revision checks and bytes commit together across browser tabs. */
-import {registerEvictor} from "./storagePolicy.ts";
-import {clearWalkGraphStore, getStoredWalkGraph, putStoredWalkGraph, type WalkGraphArtifactRecord} from "./walkGraphStore.ts";
+import {getStoredWalkGraph, putStoredWalkGraph, type WalkGraphArtifactRecord} from "./walkGraphStore.ts";
 import {artifactSha256, discoverWalkGraph, fetchWalkGraphBytes, type WalkGraphResource} from "./walkGraphResource.ts";
-
-registerEvictor("walkGraphArtifacts", clearWalkGraphStore);
 
 export async function readLastGoodGraph(cityId: string): Promise<WalkGraphArtifactRecord | null> {
   const record = await getStoredWalkGraph(cityId);
