@@ -233,6 +233,8 @@ export default defineConfig({
     __BUILD_AT__: JSON.stringify(buildInfo.builtAt),
   },
   build: {
+    // Keep the release build with Arrive By within the core JS budget.
+    minify: "terser",
     rollupOptions: {
       output: {
         manualChunks: {
