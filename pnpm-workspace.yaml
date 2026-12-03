@@ -186,7 +186,9 @@ overrides:
   # floors move the remaining dev-only copies (workbox-build's glob 11 and
   # eslint's minimatch 10) onto them. Same call shapes on both majors.
   glob@11: ">=14.0.2 <15"
-  minimatch@10: ">=11.0.1 <12"
+  # GHSA-cf2h-pxjq-68xw also affects minimatch 11 through 11.0.6.
+  minimatch@10: ">=11.0.7 <12"
+  "minimatch@>=11.0.0 <11.0.7": ">=11.0.7 <12"
 # Accepted prod advisories with no reachable fix. The blocking npm-audit gate
 # (.github/workflows/dependency-audit.yml) skips these GHSA ids. Every entry
 # must state why the advisory cannot apply to this codebase AND why it cannot
