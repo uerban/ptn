@@ -65,6 +65,22 @@ export function LiveTransferOffer() {
     };
   }, [itinerary, index, riderTripId, realtimeAllowed, stopsRemaining]);
 
+  useEffect(() => {
+    if (!result) return;
+    const withdrawIfInvalid = () => {
+      if (result.valid()) return;
+      const release = releaseOfferRoute.current;
+      releaseOfferRoute.current = null;
+      setResult(undefined);
+      release?.();
+    };
+    const unsubscribe = useRtStore.subscribe((state, previous) => {
+      if (state.updates !== previous.updates) withdrawIfInvalid();
+    });
+    withdrawIfInvalid();
+    return unsubscribe;
+  }, [result]);
+
   const eligible = realtimeAllowed && raptorIndex && itinerary && active?.tripId && active.routeId && active.to.stopId &&
     destination && active.tripId === riderTripId && stopsRemaining === 1 && remaining?.every((leg) => leg.mode === "WALK");
 
