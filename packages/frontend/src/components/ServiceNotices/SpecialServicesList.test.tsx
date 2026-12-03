@@ -222,12 +222,18 @@ describe("SpecialServicesList", () => {
   it("asks for permission only on tap and shows the reminder time", async () => {
     const requestPermission = vi.fn(async (): Promise<NotificationPermission> => "granted");
     vi.stubGlobal("Notification", Object.assign(function () {}, { permission: "default", requestPermission }));
-    renderOpen(at("2026-12-03T08:00:00Z"));
-    expect(requestPermission).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("notice-remind"));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Reminder set for 17:30"));
-    expect(requestPermission).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByText("Cancel reminder"));
-    expect(screen.getByTestId("notice-remind")).toBeTruthy();
+    const now = at("2026-12-03T08:00:00Z");
+    const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      renderOpen(now);
+      expect(requestPermission).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId("notice-remind"));
+      await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Reminder set for 17:30"));
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByText("Cancel reminder"));
+      expect(screen.getByTestId("notice-remind")).toBeTruthy();
+    } finally {
+      wallClock.mockRestore();
+    }
   });
 });
