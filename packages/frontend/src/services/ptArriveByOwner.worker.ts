@@ -3,7 +3,7 @@
 //
 // The arrive-by glue is bundled statically (an IIFE worker cannot code-split),
 // but its WASM is fetched only on the first enable.
-import * as arriveByWasm from "@pt/wasm-arrive-by";
+import initWasm, { TemporalDeadlineProbe } from "@pt/wasm-arrive-by";
 import { createArriveByOwnerHost, type ArriveByOwnerWorkerRequest } from "./ptArriveByOwnerHost.ts";
 import { createArriveByFeature, type ArriveByWasmModule } from "./temporalArriveByFeature.ts";
 
@@ -13,7 +13,10 @@ type WorkerScope = {
 };
 
 const scope = self as unknown as WorkerScope;
-const handle = createArriveByOwnerHost(createArriveByFeature(async () => arriveByWasm as unknown as ArriveByWasmModule));
+const feature = createArriveByFeature(async () => (
+  { default: initWasm, TemporalDeadlineProbe } as unknown as ArriveByWasmModule
+));
+const handle = createArriveByOwnerHost(feature);
 
 scope.onmessage = (event) => {
   void handle(event.data).then((reply) => {

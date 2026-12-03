@@ -2,7 +2,7 @@
 // dynamic `import("@pt/wasm")` here fails the build. The wasm-bindgen glue
 // ships inside this worker's script instead, and a failure to load it surfaces
 // as the worker's `error` event (`PtWasmImportError` on the client).
-import * as ptWasm from "@pt/wasm";
+import initWasm, { PtRouter } from "@pt/wasm";
 import { createPtRouterHost, type PtRouterRequest, type PtWasmModule } from "./ptRouterWorkerHost.ts";
 
 type WorkerScope = {
@@ -11,7 +11,9 @@ type WorkerScope = {
 };
 
 const scope = self as unknown as WorkerScope;
-const handle = createPtRouterHost(async () => ptWasm as unknown as PtWasmModule);
+const handle = createPtRouterHost(async () => (
+  { default: initWasm, PtRouter } as unknown as PtWasmModule
+));
 
 scope.onmessage = (event) => {
   void handle(event.data).then((reply) => {
