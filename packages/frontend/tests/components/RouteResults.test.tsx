@@ -60,6 +60,28 @@ describe("RouteResults", () => {
     }
   });
 
+  it("excludes a journey with a cancelled onward ride from the direct arrival comparison", () => {
+    vi.stubEnv("VITE_PTN_DIRECT_TRADEOFF", "1");
+    const direct = makeItinerary({ arrivalTime: "2026-03-03T10:19:00Z" });
+    Object.assign(direct.legs[0], { tripId: "direct", arrivalTime: direct.arrivalTime });
+    const transfer = makeItinerary({ transfers: 1 });
+    const [leg] = transfer.legs;
+    transfer.legs = [{ ...leg, tripId: "first" }, { ...leg, tripId: "onward" }];
+    const now = vi.spyOn(serverTime, "now").mockReturnValue(Date.parse(direct.departureTime) - 60_000);
+    const live = vi.spyOn(useRtStore.getState(), "getTripDelay").mockImplementation((tripId) =>
+      tripId === "onward" ? { delaySeconds: 0, cancelled: true } : null,
+    );
+    try {
+      render(<BrowserRouter><RouteResults itineraries={[direct, transfer]} onSelect={() => {}} feedTz="UTC" /></BrowserRouter>);
+      const [directCard] = screen.getAllByTestId("itinerary-card");
+      expect(directCard).not.toHaveTextContent("Direct · arrives 4 min later");
+    } finally {
+      live.mockRestore();
+      now.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("announces transfer waiting alongside arrival when the comparison is enabled", () => {
     vi.stubEnv("VITE_PTN_TRANSFER_WAIT_COMPARISON", "1");
     const itinerary = makeMixedItinerary();

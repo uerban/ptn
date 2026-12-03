@@ -46,6 +46,13 @@ export function routeDistinctions(
       // A first-ride shift on a multi-ride plan may invalidate a connection
       // even if the final scheduled arrival has not changed.
       if ((rides.length > 1 && shift !== 0) || !(Date.parse(first.departureTime) + shift * 1000 > nowMs)) return NaN;
+      // Onward updates can also invalidate the comparison until replanning.
+      const onwardChanged = rides.slice(1).some((leg) => {
+        const update = leg.tripId ? getTripDelay(leg.tripId) : null;
+        return update && (update.cancelled || update.deleted ||
+          update.delaySeconds !== (leg.appliedDelaySeconds ?? 0));
+      });
+      if (onwardChanged) return NaN;
       return Date.parse(it.arrivalTime) + shift * 1000;
     });
     const earliest = Math.min(...arrivals.filter(Number.isFinite));
