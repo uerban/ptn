@@ -133,9 +133,11 @@ describe("Search endpoint preservation on typing", () => {
     await act(async () => { useGtfsDataStore.setState({ syncing: false }); });
     await waitFor(() => expect(screen.getByDisplayValue("Beta Updated")).toBeInTheDocument());
     expect(fromInput).toHaveValue("54.7138, 25.2506");
-    const [origin, destination] = searchSpy.mock.calls.at(-1)!;
-    expect(origin).toMatchObject({ kind: "mappoint", lat: 54.7138, lon: 25.2506 });
-    expect(destination).toMatchObject({ kind: "stop", stopId: "stop-b", lat: 50.25, lon: 20.05 });
+    await waitFor(() => {
+      const [origin, destination] = searchSpy.mock.calls.at(-1)!;
+      expect(origin).toMatchObject({ kind: "mappoint", lat: 54.7138, lon: 25.2506 });
+      expect(destination).toMatchObject({ kind: "stop", stopId: "stop-b", lat: 50.25, lon: 20.05 });
+    });
   });
 
   it("applies a new stop-prefill URL after a manual edit", async () => {
