@@ -65,6 +65,24 @@
       "name": "Katedra",
       "lat": 54.686,
       "lon": 25.282
+    },
+    {
+      "id": "dg-1",
+      "name": "Dworzec Glowny 01",
+      "lat": 54.7561,
+      "lon": 25.38
+    },
+    {
+      "id": "dg-2",
+      "name": "Dworzec Glowny 02",
+      "lat": 54.7562,
+      "lon": 25.38
+    },
+    {
+      "id": "dg-3",
+      "name": "Dworzec Glowny 03",
+      "lat": 54.7563,
+      "lon": 25.38
     }
   ],
   "routes": [
