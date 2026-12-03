@@ -260,7 +260,7 @@ test.describe("Bundle hash-triggered rebuild @offline", () => {
 
     // Search for V2 POI to confirm search works against rebuilt index
     await page.goto("/search", { waitUntil: "domcontentloaded" });
-    const toInput = page.getByRole("searchbox").nth(1);
+    const toInput = page.getByRole("searchbox", { name: "Where to?" });
     await toInput.fill("Aušros");
     await page.waitForTimeout(600);
 
