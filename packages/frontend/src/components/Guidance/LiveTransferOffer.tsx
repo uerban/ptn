@@ -17,15 +17,20 @@ import { useRoutingStore } from "../../stores/routingStore.ts";
 import { useRtStore } from "../../stores/rtStore.ts";
 import { effectiveExcludedModes, useSettingsStore } from "../../stores/settingsStore.ts";
 
-function realtimeStillMatches(leg: Leg, delay: number, now: number, requiresLive: boolean): boolean {
-  if (!leg.tripId) return !requiresLive;
+// A scheduled leg without a delay can remain valid after its update expires.
+function realtimeValidUntil(leg: Leg, delay: number, now: number, requiresLive: boolean): number | null {
+  const scheduled = requiresLive ? null : Infinity;
+  if (!leg.tripId) return scheduled;
   const state = useRtStore.getState();
   const update = state.getTripDelay(leg.tripId);
-  if (update?.cancelled || update?.deleted) return false;
+  if (update?.cancelled || update?.deleted) return null;
   const receivedAt = state.getReceivedAt(leg.tripId);
-  const fresh = update && receivedAt !== null && receivedAt <= now &&
-    now - receivedAt < NEXT_DEPARTURE_FRESHNESS_WINDOW_MS;
-  return fresh ? update.delaySeconds === delay : !requiresLive && delay === 0;
+  if (update && receivedAt !== null && receivedAt <= now &&
+      now - receivedAt < NEXT_DEPARTURE_FRESHNESS_WINDOW_MS) {
+    if (update.delaySeconds !== delay) return null;
+    return requiresLive || delay !== 0 ? receivedAt + NEXT_DEPARTURE_FRESHNESS_WINDOW_MS : Infinity;
+  }
+  return delay === 0 ? scheduled : null;
 }
 
 function walkingSeconds(legs: Leg[]): number {
@@ -51,7 +56,7 @@ export function LiveTransferOffer() {
   const controller = useRef<AbortController | null>(null);
   const attempted = useRef<{ itinerary: Itinerary; index: number } | null>(null);
   const releaseOfferRoute = useRef<(() => void) | null>(null);
-  const [result, setResult] = useState<{ replacement: Itinerary; tail: Itinerary; walkSaved: number; valid: () => boolean }>();
+  const [result, setResult] = useState<{ replacement: Itinerary; tail: Itinerary; walkSaved: number; validUntil: () => number | null }>();
   const [status, setStatus] = useState<"idle" | "busy" | "empty">("idle");
 
   useEffect(() => {
@@ -67,18 +72,27 @@ export function LiveTransferOffer() {
 
   useEffect(() => {
     if (!result) return;
-    const withdrawIfInvalid = () => {
-      if (result.valid()) return;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      clearTimeout(expiry);
+      const until = result.validUntil();
+      if (until !== null) {
+        expiry = setTimeout(refresh, Math.max(0, until - Date.now()));
+        return;
+      }
       const release = releaseOfferRoute.current;
       releaseOfferRoute.current = null;
       setResult(undefined);
       release?.();
     };
     const unsubscribe = useRtStore.subscribe((state, previous) => {
-      if (state.updates !== previous.updates) withdrawIfInvalid();
+      if (state.updates !== previous.updates) refresh();
     });
-    withdrawIfInvalid();
-    return unsubscribe;
+    refresh();
+    return () => {
+      clearTimeout(expiry);
+      unsubscribe();
+    };
   }, [result]);
 
   const eligible = realtimeAllowed && raptorIndex && itinerary && active?.tripId && active.routeId && active.to.stopId &&
@@ -91,7 +105,7 @@ export function LiveTransferOffer() {
     const now = Date.now();
     const delay = useRtStore.getState().getTripDelay(active.tripId!)?.delaySeconds;
     if (document.visibilityState === "hidden" || delay === undefined || delay >= 0 ||
-        !realtimeStillMatches(active, delay, now, true)) {
+        realtimeValidUntil(active, delay, now, true) === null) {
       setStatus("empty");
       return;
     }
@@ -142,14 +156,24 @@ export function LiveTransferOffer() {
         serviceDateYmdFor(found.queryTime, city.tz), { origin: origin.name, destination: destination.name });
       const first = tail?.legs[0];
       const walkSaved = remainingWalk - (tail ? walkingSeconds(tail.legs) : remainingWalk);
-      const valid = () => {
+      const validUntil = () => {
         const checkedAt = Date.now();
-        return !!first && Date.parse(first.departureTime) > checkedAt && mayReadLive() &&
-          useCityStore.getState().activeCity.id === city.id && useGtfsDataStore.getState().raptorIndex === raptorIndex &&
-          useSettingsStore.getState() === settings && realtimeStillMatches(active, delay, checkedAt, true) &&
-          tail.legs.every((leg, i) => realtimeStillMatches(leg, leg.appliedDelaySeconds ?? 0, checkedAt, i === 0));
+        if (!first || !mayReadLive() || useGtfsDataStore.getState().raptorIndex !== raptorIndex ||
+            useSettingsStore.getState() !== settings) return null;
+        const departure = Date.parse(first.departureTime);
+        if (!(departure > checkedAt)) return null;
+        const incomingExpiry = realtimeValidUntil(active, delay, checkedAt, true);
+        if (incomingExpiry === null) return null;
+        let until = Math.min(departure, incomingExpiry);
+        for (const [i, leg] of tail.legs.entries()) {
+          const legExpiry = realtimeValidUntil(leg, leg.appliedDelaySeconds ?? 0, checkedAt, i === 0);
+          if (legExpiry === null) return null;
+          until = Math.min(until, legExpiry);
+        }
+        return until;
       };
-      if (!tail || task.signal.aborted || !valid() || walkSaved < 60 || Date.parse(tail.arrivalTime) > currentArrival) return;
+      if (!tail || task.signal.aborted || validUntil() === null ||
+          walkSaved < 60 || Date.parse(tail.arrivalTime) > currentArrival) return;
       const legs = [...itinerary.legs.slice(0, index + 1), ...tail.legs];
       const replacement: Itinerary = {
         legs, departureTime: itinerary.departureTime, arrivalTime: tail.arrivalTime,
@@ -163,7 +187,7 @@ export function LiveTransferOffer() {
       };
       if (!first.routeId) return;
       releaseOfferRoute.current = useRtStore.getState().retainRoutes([first.routeId]);
-      setResult({ replacement, tail, walkSaved, valid });
+      setResult({ replacement, tail, walkSaved, validUntil });
     } catch {
       // The optional check never interrupts active guidance.
     } finally {
@@ -177,7 +201,7 @@ export function LiveTransferOffer() {
         incomingDelay >= 0 || incomingReceivedAt === null) return;
     const check = () => {
       if (!controller.current && document.visibilityState !== "hidden" &&
-          realtimeStillMatches(active, incomingDelay, Date.now(), true)) void request();
+          realtimeValidUntil(active, incomingDelay, Date.now(), true) !== null) void request();
     };
     check();
     document.addEventListener("visibilitychange", check);
@@ -194,7 +218,7 @@ export function LiveTransferOffer() {
     return (
       <button type="button" className="w-full px-4 py-2 text-left text-accent"
         onClick={() => {
-          if (result.valid()) useGuidanceStore.getState().replaceRemainingJourney(itinerary, index, result.replacement);
+          if (result.validUntil() !== null) useGuidanceStore.getState().replaceRemainingJourney(itinerary, index, result.replacement);
           releaseOfferRoute.current?.();
           releaseOfferRoute.current = null;
           setResult(undefined);
