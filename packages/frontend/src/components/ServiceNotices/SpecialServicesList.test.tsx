@@ -78,6 +78,7 @@ describe("SpecialServicesList", () => {
     cleanup();
     openLine.mockClear();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("starts as one row with the icons and the count, the list closed", () => {
@@ -222,6 +223,11 @@ describe("SpecialServicesList", () => {
   it("asks for permission only on tap and shows the reminder time", async () => {
     const requestPermission = vi.fn(async (): Promise<NotificationPermission> => "granted");
     vi.stubGlobal("Notification", Object.assign(function () {}, { permission: "default", requestPermission }));
+    // The reminder is scheduled against the real clock: pin it to the
+    // rendered morning, or once that evening passes the reminder fires at
+    // once and Cancel reminder never shows.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at("2026-12-03T08:00:00Z"));
     renderOpen(at("2026-12-03T08:00:00Z"));
     expect(requestPermission).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("notice-remind"));
