@@ -7,6 +7,16 @@ const base = { distanceRemainingMeters: 176, estimatedSecondsRemaining: 140, bea
 const t = (_k: string, f?: string) => f ?? _k;
 
 describe("WalkingLegInfo", () => {
+  it("shows a positive estimate under a minute in seconds", () => {
+    render(<WalkingLegInfo progress={{ ...base, estimatedSecondsRemaining: 13 }} />);
+    expect(screen.getByText("~13 sec")).toBeTruthy();
+  });
+
+  it("rounds longer estimates up to minutes", () => {
+    render(<WalkingLegInfo progress={base} />);
+    expect(screen.getByText("~3 min")).toBeTruthy();
+  });
+
   it("shows the next instruction instead of the compass hint", () => {
     const nextStep = { kind: "cross" as const, turn: "left", name: "", distanceToStartMeters: 64 };
     render(<WalkingLegInfo progress={{ ...base, nextStep }} />);
