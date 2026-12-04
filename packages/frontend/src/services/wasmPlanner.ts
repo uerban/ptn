@@ -18,6 +18,8 @@ import {
  * the handle is re-read at each await boundary rather than captured once.
  */
 export interface WasmPlanContext {
+  /** Recheck search ownership before posting work to the ready router. */
+  assertCurrent?: () => void;
   /** City the search targets — used to build/await the right wasm router. */
   cityId: string;
   /** Store's current router handle. Advisory only: `ensureWasmReady` is
@@ -113,6 +115,7 @@ async function withOnDeviceRouter<T>(
   // when the await surfaced a generic timeout rather than the store's
   // StaleWasmInitError.
   const genAtStart = ctx.getInitGeneration?.();
+  ctx.assertCurrent?.();
   try {
     let router = ctx.ptRouter;
     if (
@@ -135,6 +138,7 @@ async function withOnDeviceRouter<T>(
           : "no city selected — cannot build the on-device routing engine",
       );
     }
+    ctx.assertCurrent?.();
     return await run(router);
   } catch (err) {
     // A stale init result means a reset()/city-switch/refresh invalidated this
@@ -142,6 +146,7 @@ async function withOnDeviceRouter<T>(
     // already in flight for the new generation). Re-throw so the caller drops
     // it rather than surfacing an engine error for a query nobody is waiting on.
     if (err instanceof StaleWasmInitError) throw err;
+    ctx.assertCurrent?.();
     // Same obsolescence, but surfaced as a GENERIC error (e.g. the init timeout
     // firing before a stale build settled): if the generation moved while we
     // awaited, the search is stale too.

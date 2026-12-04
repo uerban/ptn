@@ -181,6 +181,7 @@ export class SearchOrchestrator {
       wasmEngine: s.wasmEngine,
       ensureWasmReady: s.ensureWasmReady,
       getInitGeneration: s.getInitGeneration,
+      assertCurrent: this.config.assertCurrent,
     };
   }
 

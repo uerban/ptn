@@ -258,6 +258,33 @@ describe("planOnDevice", () => {
   });
 });
 
+describe("router readiness and search ownership", () => {
+  it.each(["plan", "resolveTime"] as const)("skips %s when a search retires while the router loads", async (operation) => {
+    planWithWasmMock.mockClear();
+    const ptRouter = router();
+    const resolveTime = vi.spyOn(ptRouter, "resolveTime");
+    const retired = new StaleWasmInitError();
+    let releaseRouter!: (router: PtRouterHandle) => void;
+    const pending = new Promise<PtRouterHandle>((resolve) => { releaseRouter = resolve; });
+    const ensureWasmReady = vi.fn(() => pending);
+    let active = true;
+    const ctx = context({
+      ensureWasmReady,
+      assertCurrent: () => { if (!active) throw retired; },
+    });
+
+    const promise = operation === "plan"
+      ? planOnDevice(QUERY, ctx, "20260523")
+      : resolveDepartureOnDevice(1774743000, ctx);
+    expect(ensureWasmReady).toHaveBeenCalledOnce();
+    active = false;
+    releaseRouter(ptRouter);
+    await expect(promise).rejects.toBe(retired);
+    expect(planWithWasmMock).not.toHaveBeenCalled();
+    expect(resolveTime).not.toHaveBeenCalled();
+  });
+});
+
 describe("resolveDepartureOnDevice", () => {
   it("resolves the instant through the bundle's own service-day origins", async () => {
     const resolveTime = vi.fn(async () => ({ serviceDate: "20260329", timeOriginUnix: 1774731600, departureSecs: 5400 }));
