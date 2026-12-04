@@ -138,6 +138,22 @@ describe("shouldAdvanceLeg", () => {
     expect(shouldAdvanceLeg(walkLeg, pos)).toBe(false);
   });
 
+  it("keeps a short walk active at its origin and advances near its destination", () => {
+    const shortWalk: Leg = {
+      ...walkLeg,
+      from: { ...walkLeg.from, location: { lat: 54.68, lon: 25.28 } },
+      to: { ...walkLeg.to, location: { lat: 54.68, lon: 25.280235 } },
+      distanceMeters: 15,
+    };
+    expect(shouldAdvanceLeg(shortWalk, shortWalk.from.location)).toBe(false);
+    expect(shouldAdvanceLeg(shortWalk, { lat: 54.68, lon: 25.28022 })).toBe(true);
+    expect(shouldAdvanceLeg({
+      ...shortWalk,
+      to: { ...shortWalk.to, location: shortWalk.from.location },
+      distanceMeters: 0,
+    }, shortWalk.from.location)).toBe(true);
+  });
+
   it("returns true when near transit leg destination", () => {
     const pos = { lat: 54.3699, lon: 18.6699 };
     expect(shouldAdvanceLeg(transitLeg, pos)).toBe(true);

@@ -293,7 +293,14 @@ function useRideStops(leg: Leg | undefined): RideStop[] | null | "loading" {
 
 export function shouldAdvanceLeg(leg: Leg, position: LatLon): boolean {
   const distToEnd = haversineDistance(position, leg.to.location);
-  return distToEnd < LEG_ARRIVAL_RADIUS_M;
+  if (leg.mode !== "WALK") return distToEnd < LEG_ARRIVAL_RADIUS_M;
+
+  const startToEnd = haversineDistance(leg.from.location, leg.to.location);
+  // Keep the arrival area of a short walk from covering its starting point.
+  const radius = startToEnd > 0
+    ? Math.min(LEG_ARRIVAL_RADIUS_M, startToEnd / 2)
+    : LEG_ARRIVAL_RADIUS_M;
+  return distToEnd < radius;
 }
 
 /**
