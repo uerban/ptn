@@ -78,8 +78,18 @@ test("urban stop exit fades card and dot together without accepting clicks @mock
   // Advance virtual frames explicitly so slow rendering cannot skip a
   // 200 ms fade between the start and the opacity assertion.
   const pauseFrames = async () => {
-    const now = await page.evaluate(() => Date.now());
-    await page.clock.pauseAt(now + 1_000);
+    const pauseAtNextSecond = async () => {
+      const now = await page.evaluate(() => Date.now());
+      await page.clock.pauseAt(now + 1_000);
+    };
+    try {
+      await pauseAtNextSecond();
+    } catch (error) {
+      // A stalled browser can pass the target before Playwright pauses it.
+      // No fade has started yet, so resample the clock and retry the pause.
+      if (!(error instanceof Error) || !error.message.includes("Cannot fast-forward to the past")) throw error;
+      await pauseAtNextSecond();
+    }
   };
   await pauseFrames();
   await page.evaluate(() => {
