@@ -14,6 +14,21 @@ const SNAP_PX = 24;
 export const OBSTACLES_REFRESH_EVENT = "ptn:obstacles-refresh";
 /** Set on <html> while a sheet is being dragged; obstacle tracking pauses. */
 export const SHEET_DRAGGING_ATTR = "data-sheet-dragging";
+/**
+ * Fired on window when a drag starts and on each frame it moves the sheet,
+ * with the sheet's rect as `detail`: what moves with the sheet's edge (the
+ * map controls) follows it while obstacle tracking is paused.
+ */
+export const SHEET_DRAG_EVENT = "ptn:sheet-drag";
+
+function emitDrag(el: HTMLElement) {
+  const r = el.getBoundingClientRect();
+  window.dispatchEvent(
+    new CustomEvent(SHEET_DRAG_EVENT, {
+      detail: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+    }),
+  );
+}
 
 const ORDER: SheetHeight[] = ["peek", "half", "full"];
 
@@ -122,6 +137,7 @@ export function useSheetResize(
       swiped.current = true;
       document.documentElement.setAttribute(SHEET_DRAGGING_ATTR, "");
       el.style.transition = "none";
+      emitDrag(el);
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
     }
     const { min, max } = bounds();
@@ -132,6 +148,7 @@ export function useSheetResize(
         if (pending.current === null) return;
         live.current = pending.current;
         el.style.maxHeight = `${pending.current}px`;
+        emitDrag(el);
       });
     }
   };
