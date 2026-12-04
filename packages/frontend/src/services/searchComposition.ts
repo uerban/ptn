@@ -54,6 +54,7 @@ async function composed(input: CompositionInput, routeFor?: RouteFor) {
 export async function composeSearchResults(input: CompositionInput, routeFor: RouteFor | undefined,
   delay: Parameters<typeof finalizeSearch>[1], floor: Parameters<typeof finalizeSearch>[2],
   capture?: (record: CompositionCapture) => void, finalizationCapture?: (record: FinalizationCapture) => void, floorState?: () => TransferFloorState,
+  assertCurrent?: () => void,
 ): Promise<RtComposedItinerary[]> {
   const consumed = capture ? wire(input) : input, reads: PedestrianRead[] = [];
   const observed: RouteFor | undefined = routeFor && capture ? async (from, to) => {
@@ -66,7 +67,17 @@ export async function composeSearchResults(input: CompositionInput, routeFor: Ro
       reads.push(wire({...args, outcome: "unavailable", cityId: error.cityId, reason: error.reason}));throw error;
     }
   } : routeFor;
-  const candidates = await composed(consumed, observed);
+  const guarded: RouteFor | undefined = observed && assertCurrent ? async (from, to) => {
+    assertCurrent();
+    try {
+      return await observed(from, to);
+    } finally {
+      assertCurrent();
+    }
+  } : observed;
+  assertCurrent?.();
+  const candidates = await composed(consumed, guarded);
+  assertCurrent?.();
   let retained: FinalizationCapture | undefined;
   const observer = capture ? (record: FinalizationCapture) => { retained = record; finalizationCapture?.(record); } : finalizationCapture;
   const output = finalizeSearch({composed: candidates, walking: consumed.walking, ranking: consumed.ranking,

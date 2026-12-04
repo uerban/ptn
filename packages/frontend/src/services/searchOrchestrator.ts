@@ -287,7 +287,8 @@ export class SearchOrchestrator {
       walkSpeedMps: riderWalkSpeedMps(this.config.mobilityProfile, this.config.walkSpeedMps),
       maxResults: this.config.maxResults, minTransferSecs: minTransferSecsFor(this.config.mobilityProfile)},
       this.config.directWalkRoute, this.config.getDelay, floor, trace ? record => {trace.composition(record); this.config.compositionCapture?.(record);} : this.config.compositionCapture, this.config.finalizationCapture,
-      floor && (trace || this.config.compositionCapture || this.config.finalizationCapture) ? () => captureTransferFloorState(this.config.raptorIndex) : undefined);
+      floor && (trace || this.config.compositionCapture || this.config.finalizationCapture) ? () => captureTransferFloorState(this.config.raptorIndex) : undefined,
+      this.config.assertCurrent);
   }
 
   async search(query: SearchQuery): Promise<RtComposedItinerary[]> {

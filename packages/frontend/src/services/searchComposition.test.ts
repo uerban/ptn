@@ -79,3 +79,27 @@ it("observes pedestrian arguments at invocation before asynchronous provider mut
   expect(record.reads[0].from.lat).toBe(54);
   expect(await replaySearchComposition(record)).toEqual(record.output);
 });
+
+it("stops a retired composition after the current transfer lookup", async () => {
+  const value = input();
+  const second = structuredClone(value.itineraries[0]);
+  second.legs[0].toStopId = "E";
+  second.legs[1].fromStopId = "E";
+  value.itineraries.push(second);
+  value.stops.push({id: "E", lat: 54, lon: 25.002});
+
+  let active = true;
+  const retired = new Error("search retired");
+  const provider = vi.fn(async () => {
+    active = false;
+    return {...route(100), coords: [...route(100).coords]};
+  });
+  const capture = vi.fn();
+  const finalization = vi.fn();
+  await expect(composeSearchResults(value, provider, () => null, undefined, capture, finalization, undefined, () => {
+    if (!active) throw retired;
+  })).rejects.toBe(retired);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(capture).not.toHaveBeenCalled();
+  expect(finalization).not.toHaveBeenCalled();
+});
