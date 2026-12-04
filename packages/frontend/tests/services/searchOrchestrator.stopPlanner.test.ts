@@ -17,6 +17,32 @@ const index: RaptorIndex = {
 const allStops = [{ id: "S1", name: "S1", lat: 54.68, lon: 25.28 }];
 
 describe("SearchOrchestrator stopPlanner injection", () => {
+  it("does not dispatch a plan after search ownership is lost during walking lookup", async () => {
+    vi.mocked(findReachableStops).mockReset().mockResolvedValue([{ stopId: "S1", walkSecs: 0, distanceMeters: 0 }]);
+    const retired = new Error("search retired");
+    let current = true;
+    const stopPlanner = vi.fn(async () => []);
+    const directWalkRoute = vi.fn(async () => {
+      current = false;
+      return null;
+    });
+    const orchestrator = new SearchOrchestrator({
+      raptorIndex: index, allStops, getDelay: () => null,
+      osrm: { isReady: () => false, table: vi.fn(), init: vi.fn() } as never,
+      stopPlanner, directWalkRoute,
+      assertCurrent: () => {
+        if (!current) throw retired;
+      },
+    });
+
+    await expect(orchestrator.search({
+      origin: { lat: 54.68, lon: 25.28 }, destination: { lat: 54.70, lon: 25.28 },
+      departureTime: new Date(2026, 2, 30, 8, 0, 0), ranking: "fastest",
+    })).rejects.toBe(retired);
+    expect(directWalkRoute).toHaveBeenCalledOnce();
+    expect(stopPlanner).not.toHaveBeenCalled();
+  });
+
   it("uses the injected stopPlanner instead of on-device dispatch, and composes its result", async () => {
     vi.mocked(findReachableStops).mockReset().mockResolvedValue([{ stopId: "S1", walkSecs: 0, distanceMeters: 0 }]);
     const stopPlanner = vi.fn(async () => [{ legs: [], boardSecs: 100, alightSecs: 200, transfers: 0 }]);

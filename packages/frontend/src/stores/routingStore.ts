@@ -226,6 +226,11 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         }
       }
       const config: SearchConfig = {
+        assertCurrent: () => {
+          if (!isCurrent()) throw new StaleWasmInitError();
+          data.assertCurrent();
+          assertPedestrianCurrent();
+        },
         raptorIndex,
         cityId: useCityStore.getState().activeCity.id,
         allStops,

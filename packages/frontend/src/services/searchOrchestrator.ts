@@ -57,6 +57,8 @@ export interface BackendAssistConfig {
 }
 
 export interface SearchConfig {
+  /** Stop scheduling stages once the caller no longer owns this search. */
+  assertCurrent?: () => void;
   raptorIndex: RaptorIndex;
   /** Explicit local diagnostic observer; absent by default. */
   finalizationCapture?: (record: FinalizationCapture) => void;
@@ -151,7 +153,9 @@ export interface EndpointStops {
  * 7. Rank and return top results
  */
 export class SearchOrchestrator {
-  private config: Required<Omit<SearchConfig, "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds" | "directWalkRoute" | "finalizationCapture" | "compositionCapture" | "reachCapture" | "pipelineCapture">> & Pick<SearchConfig, "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds" | "directWalkRoute" | "finalizationCapture" | "compositionCapture" | "reachCapture" | "pipelineCapture">;
+  private config: SearchConfig & Required<Pick<SearchConfig,
+    "walkSpeedMps" | "maxWalkSecs" | "fallbackRadiusMeters" | "maxResults"
+  >>;
 
   constructor(config: SearchConfig) {
     this.config = {
@@ -294,12 +298,15 @@ export class SearchOrchestrator {
 
   private async executeSearch(query: SearchQuery, trace?: SearchPipelineCapture): Promise<RtComposedItinerary[]> {
     performance.mark("ptn:search-start");
-    const { raptorIndex, maxResults, walkSpeedMps } = this.config;
+    const { raptorIndex, maxResults, walkSpeedMps, assertCurrent } = this.config;
+    assertCurrent?.();
 
     // 0. Lazy OSRM init.
     await this.awaitOsrm();
+    assertCurrent?.();
 
     const { entryStops, exitStops } = await this.findEndpointStops(query, trace);
+    assertCurrent?.();
     const { directAlternative } = query;
     const realtimeNow = Date.now();
     const direct = directAlternative && findDirectJourneyCandidate({
@@ -320,6 +327,7 @@ export class SearchOrchestrator {
     const firstRide = query.firstRide ?? direct;
     const pedestrianRoute = this.config.directWalkRoute
       ? await optionalPedestrianRoute(() => this.config.directWalkRoute!(query.origin, query.destination)) : null;
+    assertCurrent?.();
     trace?.direct(pedestrianRoute);
     if (entryStops.length === 0 || exitStops.length === 0) {
       const departureUnix = Math.floor(query.departureTime.getTime() / 1000);
@@ -339,6 +347,7 @@ export class SearchOrchestrator {
     // v1-style overnight pass or early-morning empty-day short-circuit here.
     const feedTz = this.config.feedTz;
     const { serviceDate, departureSecs } = await this.resolveDeparture(query.departureTime, feedTz, trace);
+    assertCurrent?.();
     const activeServiceIds = resolveActiveServices(raptorIndex.services, query.departureTime, feedTz);
 
     const walking = directWalkCandidate(query.origin, query.destination, pedestrianRoute,
@@ -373,6 +382,7 @@ export class SearchOrchestrator {
       ?? ((q, ymd) => planOnDevice(q, this.onDeviceContext(), ymd));
     trace?.planStart(raptorQuery, serviceDate, this.config.stopPlanner ? "injected" : "on-device");
     const raptorResults: RaptorItinerary[] = await raptorPlan(raptorQuery, serviceDate);
+    assertCurrent?.();
     trace?.planEnd(raptorResults);
 
     // An empty on-device result returns []. The app never *silently* auto-fires
