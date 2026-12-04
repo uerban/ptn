@@ -312,19 +312,6 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
     };
     active = handle;
 
-    const latestOutcome = async (request: ArriveByOwnerRequest): Promise<ArriveByOwnerOutcome> => {
-      const key = requestKey(request);
-      // An identical warm-up still in flight answers this request instead of
-      // a second one queued behind it.
-      if (warmed?.key !== key && warming?.body === JSON.stringify(latestBody)) await warming.promise;
-      if (warmed?.key === key) {
-        const hit = warmed.outcome; warmed = null; latestSource = "warm-up";
-        return hit;
-      }
-      latestSource = "request";
-      return run(request);
-    };
-
     const done = (async (): Promise<ArriveBySearchState> => {
       emit(last);
       try {
@@ -345,7 +332,14 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
           return emit(snapshot("complete", reply.options));
         }
         const latestRequest = { generation, ...latestBody };
-        const latest = await latestOutcome(latestRequest);
+        const key = requestKey(latestRequest);
+        // An identical warm-up still in flight can answer this request.
+        if (warmed?.key !== key && warming?.body === JSON.stringify(latestBody)) await warming.promise;
+        if (cancelled) return last;
+        const hit = warmed?.key === key ? warmed.outcome : null;
+        if (hit) warmed = null;
+        latestSource = hit ? "warm-up" : "request";
+        const latest = hit ?? await run(latestRequest);
         if (cancelled) return last;
         ownerMarks["latest-departure"] = latest.marks; latestScan = latest.latestScan;
         if (!latest.ok) throw new SearchFailure(latest.failure);

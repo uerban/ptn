@@ -509,6 +509,21 @@ describe("arrive-by channel", () => {
     expect(s.goals()).toEqual([...LATER]);
   });
 
+  it("does not post the latest stage after cancellation while waiting for a dropped warm-up", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const warming = s.channel.warm(INPUT);
+    const search = s.channel.search(INPUT);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(s.goals()).toEqual([]);
+
+    search.cancel();
+    warm.resolve({ dropped: true });
+    expect(await warming).toBe("dropped");
+    expect(await search.done).toMatchObject({ status: "cancelled" });
+    expect(s.goals()).toEqual([]);
+  });
+
   it("does not reuse a warm-up after the generation moves, nor a different request", async () => {
     const s = scripted();
     await s.channel.warm(INPUT);
