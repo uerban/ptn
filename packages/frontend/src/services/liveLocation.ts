@@ -24,7 +24,8 @@ const EMPTY: LiveLocation = {
  * Coordinates remain in memory. The watch starts by itself when the browser
  * reports the permission as granted, or when this device delivered a fix
  * before (`gpsGranted`): iOS reports "prompt" again after every restart, so
- * without that memory each launch would wait for a Locate me tap. Hidden documents cannot depend on GPS updates:
+ * without that memory each launch would wait for a Locate me tap. Hidden
+ * documents get no GPS updates, so the watch idles while the page is hidden:
  * https://www.w3.org/TR/geolocation/#request-a-position
  */
 export class LiveLocationController {
@@ -92,10 +93,13 @@ export class LiveLocationController {
     this.suspended = true;
     this.stop(!this.paused); // A paused fix stays as the nearby-stops anchor.
   };
+  /** Hiding keeps the device watch and the last fix: the browser delivers no
+   * fixes to a hidden page anyway, and an installed iOS app asks for location
+   * again for every new watch, so clearing it here re-prompted on each return
+   * to the app. Fixes that still arrive while hidden are dropped. */
   private onVisibility = () => {
     this.suspended = document.visibilityState === "hidden";
-    if (this.suspended) this.stop(!this.paused);
-    else void this.checkPermission();
+    if (!this.suspended) void this.checkPermission();
   };
 
   private async checkPermission() {
@@ -171,7 +175,7 @@ export class LiveLocationController {
     const generation = ++this.generation;
     this.publish({ ...this.state, loading: true, error: null });
     this.watchId = navigator.geolocation.watchPosition((position) => {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || document.visibilityState === "hidden") return;
       this.explicitConsent = true;
       useSettingsStore.getState().setGpsGranted(true);
       this.publish({

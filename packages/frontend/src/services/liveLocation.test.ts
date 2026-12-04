@@ -118,12 +118,27 @@ describe("shared foreground location", () => {
     success(fix());
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(clear).toHaveBeenCalledWith(42);
-    expect(location.getSnapshot().position).toBeNull();
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
     await Promise.resolve();
-    expect(watch).toHaveBeenCalledTimes(2);
+    success(fix(55));
+    expect(location.getSnapshot().position?.lat).toBe(55);
+  });
+
+  it("keeps the watch across backgrounding so an installed iOS app does not ask again", async () => {
+    await subscribe();
+    success(fix());
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(clear).not.toHaveBeenCalled();
+    success(fix(55));
+    expect(location.getSnapshot().position?.lat).toBe(54.6872);
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(watch).toHaveBeenCalledTimes(1);
+    success(fix(56));
+    expect(location.getSnapshot().position?.lat).toBe(56);
   });
 
   it("stops immediately when paused, ignores late fixes, and only Locate me reenables", async () => {
