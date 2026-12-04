@@ -30,18 +30,25 @@ const deviceTz = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 type WarmTrigger = Exclude<ArriveByCaller, "apply">;
 
 /** One warm-up request on the likely query; its outcome is a mark only. */
-async function warmArriveBy(origin: BaseEndpoint, destination: BaseEndpoint, deadlineMs: number,
-  router: PtRouterHandle, trigger: WarmTrigger): Promise<void> {
+function warmArriveBy(origin: BaseEndpoint, destination: BaseEndpoint, deadlineMs: number,
+  router: PtRouterHandle, trigger: WarmTrigger, onDispatch?: () => void): (() => void) | undefined {
   const channel = router.arriveBy;
   if (!channel) return;
-  try {
-    const prepared = await prepareArriveBy(origin, destination, deadlineMs, router, trigger);
+  let active = true;
+  const assertCurrent = () => {
+    if (!active) throw new DOMException("Arrive By warm-up retired", "AbortError");
+  };
+  void (async () => {
+    const prepared = await prepareArriveBy(origin, destination, deadlineMs, router, trigger, assertCurrent);
+    assertCurrent();
     if (prepared.kind !== "ready") { markArriveBy(ARRIVE_BY_MARKS.warm, { result: prepared.kind, trigger }); return; }
-    const result = await channel.warm(prepared.prepared.input);
-    markArriveBy(ARRIVE_BY_MARKS.warm, { result, deadlineMs, trigger });
-  } catch (err) {
-    markArriveBy(ARRIVE_BY_MARKS.warm, { result: "error", trigger, message: err instanceof Error ? err.message : String(err) });
-  }
+    const result = channel.warm(prepared.prepared.input);
+    onDispatch?.();
+    markArriveBy(ARRIVE_BY_MARKS.warm, { result: await result, deadlineMs, trigger });
+  })().catch((err: unknown) => {
+    if (active) markArriveBy(ARRIVE_BY_MARKS.warm, { result: "error", trigger, message: err instanceof Error ? err.message : String(err) });
+  });
+  return () => { active = false; };
 }
 
 const segmentClass = (active: boolean): string =>
@@ -86,7 +93,7 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
   }, [recommended, recommendedInitial, tz]);
 
   // The list whose query was last warmed (H75), and the list shown now.
-  const warmedList = useRef<{ list: readonly Itinerary[]; deadline: number } | null>(null);
+  const warmedList = useRef<{ list: readonly Itinerary[]; deadline: number; key: string; router: PtRouterHandle } | null>(null);
   const shownList = useRef(recommended);
   shownList.current = recommended;
 
@@ -101,9 +108,10 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
     const deadline = useArriveByUi.getState().defaults[key];
     if (deadline === undefined) return;
     const warmed = warmedList.current;
-    if (warmed && warmed.list === recommended && warmed.deadline === deadline) return;
-    warmedList.current = { list: recommended, deadline };
-    void warmArriveBy(origin, destination, deadline, router, "results");
+    if (warmed?.list === recommended && warmed.deadline === deadline && warmed.key === key && warmed.router === router) return;
+    return warmArriveBy(origin, destination, deadline, router, "results", () => {
+      warmedList.current = { list: recommended, deadline, key, router };
+    });
   }, [mode, recommended, recommendedInitial, origin, destination, router]);
 
   // H72: warm on arrive-by intent (the choice, or that mode restored) once
@@ -114,8 +122,8 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
     const deadline = useArriveByUi.getState().draftMs;
     if (deadline === null) return;
     const warmed = warmedList.current;
-    if (warmed && warmed.list === shownList.current && warmed.deadline === deadline) return;
-    void warmArriveBy(origin, destination, deadline, router, "choice");
+    if (warmed?.list === shownList.current && warmed.deadline === deadline && warmed.key === pairRef.current && warmed.router === router) return;
+    return warmArriveBy(origin, destination, deadline, router, "choice");
   }, [mode, appliedMs, origin, destination, router]);
 
   // Tell Search when the rider changes the departure time (not on first render,

@@ -138,7 +138,7 @@ describe("Arrive-by toolbar", () => {
     const deadline = Date.parse("2026-10-12T07:13:00Z");
     await waitFor(() => expect(channel.warm).toHaveBeenCalledTimes(1));
     expect(useArriveByUi.getState().mode).toBe("leave");
-    expect(prepareArriveBy).toHaveBeenCalledWith(ORIGIN, DEST, deadline, useGtfsDataStore.getState().ptRouter, "results");
+    expect(prepareArriveBy).toHaveBeenCalledWith(ORIGIN, DEST, deadline, useGtfsDataStore.getState().ptRouter, "results", expect.any(Function));
     expect(channel.warm).toHaveBeenCalledWith(INPUT);
     await waitFor(() => expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)).toHaveLength(1));
     expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)[0]).toMatchObject({ detail: { result: "ran", deadlineMs: deadline, trigger: "results" } });
@@ -173,6 +173,25 @@ describe("Arrive-by toolbar", () => {
     render(<MemoryRouter><ArriveByToolbar origin={ORIGIN} destination={DEST} recommended={first} recommendedInitial={false} /></MemoryRouter>);
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(channel.warm).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not post a warm-up when Apply retires its preparation", async () => {
+    render(<Page />);
+    const prepare = vi.mocked(prepareArriveBy);
+    const prepareNormally = prepare.getMockImplementation()!;
+    let releaseWarm!: () => void;
+    const held = new Promise<void>(resolve => { releaseWarm = resolve; });
+    prepare.mockImplementationOnce(async (...args) => {
+      await held;
+      return prepareNormally(...args);
+    });
+    chooseArriveBy();
+    await waitFor(() => expect(prepareArriveBy).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("arrive-by-apply"));
+    await waitFor(() => expect(runs).toHaveLength(1));
+
+    await act(async () => { releaseWarm(); });
+    expect(channel.warm).not.toHaveBeenCalled();
   });
 
   it("choosing Arrive by warms when no shown list was warmed; back to Leave now posts nothing more", async () => {
