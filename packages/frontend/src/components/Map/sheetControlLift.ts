@@ -2,7 +2,12 @@ import type * as maplibregl from "maplibre-gl";
 import { useMapObstaclesStore, type ObstacleRect } from "../../stores/mapObstaclesStore.ts";
 
 /** Bottom sheets the bottom-right map controls ride on top of. */
-export const SHEET_OBSTACLE_IDS = ["departure-sheet", "trip-sheet"] as const;
+export const SHEET_OBSTACLE_IDS = [
+  "departure-sheet",
+  "trip-sheet",
+  "step-list",
+  "rider-dashboard",
+] as const;
 
 /** Space kept free above the controls (search bar, chips at the top), in px. */
 const TOP_CLEARANCE = 120;

@@ -3,15 +3,19 @@ import maplibregl from "../map/maplibre.ts";
 import type { Itinerary, LatLon } from "@pt/shared";
 import { AUTO_FOLLOW_PADDING_PX } from "@pt/shared/constants";
 import { decodePolyline } from "../utils/polyline.ts";
-import { bearing as computeBearing, progressAlongLine } from "../utils/geo.ts";
+import { bearing as computeBearing, haversineDistance, progressAlongLine } from "../utils/geo.ts";
 import { GUIDANCE_AUTO_FOLLOW_ENABLED } from "../config/featureFlags.ts";
 import { guidancePadding } from "./guidancePadding.ts";
 import { useMapObstaclesStore } from "../stores/mapObstaclesStore.ts";
 import { useGuidanceStore } from "../stores/guidanceStore.ts";
 
+/** How far from the current leg's start the rider may be and still be framed with it, in m. */
+const START_FIT_RADIUS_M = 1000;
+
 /**
  * Map interaction for guided navigation:
  * - zoomToLeg(index): fits map to a specific leg's bounding box
+ * - Frames the current leg (and the rider) when a trip starts
  * - Auto-follows user position during walking legs
  * - Rider mode: orients map in travel direction with 45-degree pitch
  */
@@ -25,13 +29,11 @@ export function useMapGuidance(
   const phase = useGuidanceStore((s) => s.phase);
   const currentLegIndex = useGuidanceStore((s) => s.currentLegIndex);
 
-  const zoomToLeg = useCallback(
-    (legIndex: number) => {
+  const fitLeg = useCallback(
+    (legIndex: number, include: LatLon | null = null) => {
       if (!map || !itinerary) return;
       const leg = itinerary.legs[legIndex];
       if (!leg) return;
-
-      autoFollowRef.current = false;
 
       const points = leg.polyline
         ? decodePolyline(leg.polyline)
@@ -43,6 +45,7 @@ export function useMapGuidance(
       for (const p of points) {
         bounds.extend([p.lon, p.lat]);
       }
+      if (include) bounds.extend([include.lon, include.lat]);
 
       map.fitBounds(bounds, {
         padding: guidancePadding(
@@ -56,6 +59,32 @@ export function useMapGuidance(
     },
     [map, itinerary]
   );
+
+  const zoomToLeg = useCallback(
+    (legIndex: number) => {
+      autoFollowRef.current = false;
+      fitLeg(legIndex);
+    },
+    [fitLeg]
+  );
+
+  // Starting a trip shows its current leg (and the rider on it) above the
+  // step list, so the rider sees where they are without collapsing the sheet
+  // to reach Locate me. Once per itinerary: later taps and pans are theirs.
+  const fittedItineraryRef = useRef<Itinerary | null>(null);
+  useEffect(() => {
+    if (!map || !itinerary || phase !== "navigating") return;
+    if (fittedItineraryRef.current === itinerary) return;
+    fittedItineraryRef.current = itinerary;
+    const leg = itinerary.legs[currentLegIndex];
+    // A rider far from the leg (a trip planned from elsewhere) would only
+    // zoom the map out to the whole city.
+    const near =
+      leg && userPosition && haversineDistance(userPosition, leg.from.location) <= START_FIT_RADIUS_M;
+    fitLeg(currentLegIndex, near ? userPosition : null);
+    // Only a new itinerary or the map's arrival refits; position and leg
+    // updates must not pull the camera back.
+  }, [map, itinerary, phase, fitLeg]);
 
   // Auto-follow during walking legs
   useEffect(() => {
