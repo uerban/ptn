@@ -14,7 +14,7 @@ import { ItineraryBar } from "./shared/ItineraryBar.tsx";
 import { TransferRiskBadge } from "./shared/TransferRiskBadge.tsx";
 import { TzIndicator } from "./shared/TzIndicator.tsx";
 import { BoardingLine } from "./shared/BoardingLine.tsx";
-import { formatTime, toMinutes } from "./shared/format.ts";
+import { formatTime, journeyDuration, toMinutes } from "./shared/format.ts";
 import {
   deriveItineraryDisplay,
   shownTripSpan,
@@ -214,7 +214,7 @@ const PowerCard = memo(function PowerCard({
   // The header counts from the leave time — see shownTripSpan.
   const span = shownTripSpan(it, display);
   const nextDepartureInMin = useNextDepartureInMin(it, display, referenceNowMs);
-  const duration = toMinutes(span.durationSeconds);
+  const duration = journeyDuration(span.durationSeconds, t("time.min", "min"), formattingLocale);
   const onBoard = toMinutes(rideSeconds(it));
 
   const leadingMin = Math.round(display.leadingWaitSeconds / 60);
@@ -341,10 +341,10 @@ const PowerCard = memo(function PowerCard({
 
       <div className="text-right">
         <div className="text-lg font-bold tabular-nums -tracking-tight leading-none">
-          {duration}
+          {duration.value}
         </div>
         <div className="text-[0.5625rem] text-fg-muted tracking-widest uppercase">
-          {t("time.min", "min")}
+          {duration.unit}
         </div>
       </div>
     </button>
@@ -366,7 +366,7 @@ function LegStrip({
   showLeadingToken,
   feedTz,
 }: LegStripProps) {
-  const { t } = useTranslation();
+  const { t, formattingLocale } = useTranslation();
   const badgeSize = useSettingsStore((s) => getBadgeSize(s.routeSearchVariant));
   const nodes: React.ReactNode[] = [];
   let firstRideEmitted = false;
@@ -414,6 +414,10 @@ function LegStrip({
       continue;
     }
     if (seg.kind === "walk") {
+      const duration = journeyDuration(seg.leg.durationSeconds, "", formattingLocale);
+      const durationLabel = duration.unit
+        ? `${duration.value} ${duration.unit}`
+        : t("unit.minutes_compact", "{n}m").replace("{n}", String(seg.minutes));
       if (seg.transferWalk) {
         nodes.push(
           <span
@@ -424,7 +428,7 @@ function LegStrip({
               .replace("{m}", String(seg.meters))}
           >
             <span aria-hidden>↝</span>
-            {t("unit.minutes_compact", "{n}m").replace("{n}", String(seg.minutes))}
+            {durationLabel}
             {" · "}
             {t("unit.meters_compact", "{n}m").replace("{n}", String(seg.meters))}
           </span>,
@@ -437,7 +441,7 @@ function LegStrip({
             title={t("route.walk", "walk")}
           >
             <span aria-hidden>🚶</span>
-            {t("unit.minutes_compact", "{n}m").replace("{n}", String(seg.minutes))}
+            {durationLabel}
           </span>,
         );
       }

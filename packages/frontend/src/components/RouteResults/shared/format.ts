@@ -12,3 +12,15 @@ export function formatTime(iso: string, locale: string, tz?: string): string {
 export function toMinutes(seconds: number): number {
   return Math.max(0, Math.round(seconds / 60));
 }
+
+/** Keep positive journey durations from being displayed as zero minutes. */
+export function journeyDuration(seconds: number, minute: string, locale: string) {
+  const minutes = toMinutes(seconds);
+  if (minutes !== 0 || seconds <= 0) return { value: minutes, unit: minute };
+
+  const value = Math.max(1, Math.round(seconds));
+  const parts = new Intl.NumberFormat(locale, {
+    style: "unit", unit: "second", unitDisplay: "short",
+  }).formatToParts(value);
+  return { value, unit: parts.find(part => part.type === "unit")?.value ?? "s" };
+}

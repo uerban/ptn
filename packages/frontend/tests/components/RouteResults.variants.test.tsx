@@ -61,6 +61,21 @@ describe("RouteResults — variant dispatch", () => {
   });
 
   for (const variant of ["consumer", "power", "accessible"] as RouteSearchVariant[]) {
+    it(`shows positive short walking duration in seconds in variant=${variant}`, () => {
+      useSettingsStore.setState({ routeSearchVariant: variant });
+      const trip = {
+        ...buildItinerary([
+          walk({ from: place("A"), to: place("B"), depart: "2026-03-03T10:00:00Z", arrive: "2026-03-03T10:00:12Z" }),
+        ]),
+        walkingDistanceMeters: 15,
+      };
+      render(<BrowserRouter><RouteResults itineraries={[trip]} onSelect={() => {}} /></BrowserRouter>);
+      const card = screen.getByTestId("itinerary-card");
+      expect(card).toHaveTextContent(/12\s*sec/);
+      expect(card).not.toHaveTextContent(/\b0\s*(?:min|m)\b/);
+      expect(card).toHaveAccessibleName(/walk 12 sec.*12 sec, arrives/);
+    });
+
     it(`marks estimated walking totals in variant=${variant}`, () => {
       useSettingsStore.setState({routeSearchVariant: variant});
       render(<BrowserRouter>

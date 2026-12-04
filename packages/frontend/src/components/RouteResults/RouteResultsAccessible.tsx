@@ -13,7 +13,7 @@ import { LeaveHint } from "./shared/LeaveHint.tsx";
 import { AccessibleWaitRow } from "./shared/AccessibleWaitRow.tsx";
 import { BoardingLine } from "./shared/BoardingLine.tsx";
 import { TzIndicator } from "./shared/TzIndicator.tsx";
-import { formatTime, toMinutes } from "./shared/format.ts";
+import { formatTime, journeyDuration, toMinutes } from "./shared/format.ts";
 import {
   peakDelayMinutes,
   transferRisk,
@@ -187,7 +187,7 @@ const AccessibleCard = memo(function AccessibleCard({
   // The header counts from the leave time — see shownTripSpan.
   const span = shownTripSpan(it, display);
   const nextDepartureInMin = useNextDepartureInMin(it, display, referenceNowMs);
-  const duration = toMinutes(span.durationSeconds);
+  const duration = journeyDuration(span.durationSeconds, t("time.min", "min"), formattingLocale);
   const risk = useMemo(() => transferRisk(display.segments), [display.segments]);
   const transferWait = transferWaitingLabel(it, display, t);
   const liveDelay = peakDelayMinutes(it);
@@ -224,9 +224,9 @@ const AccessibleCard = memo(function AccessibleCard({
             </div>
           )}
           <div className="text-2xl font-bold tabular-nums -tracking-tight">
-            {duration}{" "}
+            {duration.value}{" "}
             <span className="text-sm text-fg-muted font-medium">
-              {t("time.min", "min")}
+              {duration.unit}
             </span>
           </div>
           <div className="text-sm text-fg-secondary mt-1 tabular-nums">

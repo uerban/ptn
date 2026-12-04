@@ -2,7 +2,7 @@ import { transferWaitingLabel } from "./transferWaiting.ts";
 import type { Itinerary } from "@pt/shared";
 import { pluralize } from "../../../i18n/plurals.ts";
 import { modeLabel } from "../../../utils/modeLabels.ts";
-import { formatTime, toMinutes } from "./format.ts";
+import { formatTime, journeyDuration } from "./format.ts";
 import { peakDelayMinutes, transferRisk } from "./legHelpers.ts";
 import { shownTripSpan, type ItineraryDisplay } from "./itineraryDisplay.ts";
 import { deriveBoarding } from "./boarding.ts";
@@ -199,13 +199,18 @@ export function itineraryAriaLabel(
     }
   }
 
+  const spokenDuration = (seconds: number) => {
+    const { value, unit } = journeyDuration(seconds, t("time.min", "min"), locale);
+    return `${value} ${unit}`;
+  };
+
   // 5. What to ride, and where to get off. Walks are omitted — the rider needs
   //    the vehicle chain to act; walking totals come in the last clause.
   if (rides.length === 0) {
     parts.push(
-      t("route.aria_walk_leg", "walk {n} min").replace(
-        "{n}",
-        String(toMinutes(it.durationSeconds)),
+      t("route.aria_walk_leg", "walk {duration}").replace(
+        "{duration}",
+        spokenDuration(it.durationSeconds),
       ),
     );
   } else {
@@ -237,8 +242,8 @@ export function itineraryAriaLabel(
   // 6. Shape of the trip — counted from the leave time, like the card header.
   const span = shownTripSpan(it, display);
   parts.push(
-    t("route.aria_duration_arrival", "{n} min, arrives {time}")
-      .replace("{n}", String(toMinutes(span.durationSeconds)))
+    t("route.aria_duration_arrival", "{duration}, arrives {time}")
+      .replace("{duration}", spokenDuration(span.durationSeconds))
       .replace("{time}", formatTime(span.arrivalTime, formattingLocale, feedTz)),
   );
 

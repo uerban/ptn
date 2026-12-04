@@ -17,7 +17,7 @@ import { LeadingWaitBanner, shouldShowLeadingWaitBanner } from "./shared/Leading
 import { RtWarningBanner } from "./shared/RtWarningBanner.tsx";
 import { RouteAlertMarker, RouteAlertsSummary, useListAlerts } from "../ServiceAlerts/RouteAlerts.tsx";
 import { TzIndicator } from "./shared/TzIndicator.tsx";
-import { formatTime, toMinutes } from "./shared/format.ts";
+import { formatTime, journeyDuration, toMinutes } from "./shared/format.ts";
 import {
   peakDelayMinutes,
   rideSeconds,
@@ -150,7 +150,7 @@ const ConsumerCard = memo(function ConsumerCard({
   // The header counts from the leave time — see shownTripSpan.
   const span = shownTripSpan(it, display);
   const nextDepartureInMin = useNextDepartureInMin(it, display, referenceNowMs);
-  const duration = toMinutes(span.durationSeconds);
+  const duration = journeyDuration(span.durationSeconds, t("time.min", "min"), formattingLocale);
   const onBoard = toMinutes(rideSeconds(it));
   const risk = useMemo(() => transferRisk(display.segments), [display.segments]);
   const transferWait = transferWaitingLabel(it, display, t);
@@ -192,9 +192,9 @@ const ConsumerCard = memo(function ConsumerCard({
         </div>
         <div className="ml-auto min-w-0 text-right">
           <div className="text-sm font-semibold text-fg tabular-nums">
-            {duration} {t("time.min", "min")}
+            {duration.value} {duration.unit}
           </div>
-          {onBoard > 0 && onBoard !== duration && (
+          {onBoard > 0 && onBoard !== toMinutes(span.durationSeconds) && (
             <div className="text-[0.625rem] text-fg-muted tabular-nums mt-0.5">
               {t("route.on_vehicle", "on vehicle")} {onBoard}{" "}
               {t("time.min", "min")}
@@ -371,17 +371,17 @@ function renderLegChipsWithWaits(
 }
 
 function LegChip({ leg, feedTz }: { leg: Leg; feedTz?: string }) {
-  const { t } = useTranslation();
+  const { t, formattingLocale } = useTranslation();
   const badgeSize = useSettingsStore((s) => getBadgeSize(s.routeSearchVariant));
   const notices = useLegNotices(leg);
   const isWalk = leg.mode === "WALK";
   if (isWalk) {
-    const min = toMinutes(leg.durationSeconds);
+    const duration = journeyDuration(leg.durationSeconds, t("time.min", "min"), formattingLocale);
     return (
       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium bg-surface-overlay text-fg-muted">
         <LineBadge mode="WALK" size="sm" />
         <span>
-          {min} {t("time.min", "min")}
+          {duration.value} {duration.unit}
         </span>
       </span>
     );
