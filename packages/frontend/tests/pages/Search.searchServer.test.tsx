@@ -127,8 +127,8 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
       await act(async () => { useGtfsDataStore.setState({ syncing: false }); });
       await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(2));
       const [remoteArgs, localArgs] = searchSpy.mock.calls;
-      expect(remoteArgs[3]).toEqual({ remote: true });
-      expect(localArgs[3]).toBeUndefined();
+      expect(remoteArgs[3]).toEqual({ remote: true, isActive: expect.any(Function) });
+      expect(localArgs[3]).toEqual({ isActive: expect.any(Function) });
       expect(localArgs[0]).toBe(remoteArgs[0]);
       expect(localArgs[1]).toBe(remoteArgs[1]);
       expect(view.container.querySelectorAll(".h-20.animate-pulse")).toHaveLength(3);
@@ -150,7 +150,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
   });
 
   it("clicking 'Search on the server' re-runs the held query with { remote: true }", async () => {
-    render(
+    const { unmount } = render(
       <MemoryRouter initialEntries={["/search?fromStopId=stop-a&toStopId=stop-b"]}>
         <SearchPage />
       </MemoryRouter>,
@@ -160,12 +160,14 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
     // the engine error.
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
     // First (auto) search is local — no remote opt-in.
-    expect(searchSpy.mock.calls[0][3]).toBeUndefined();
+    expect(searchSpy.mock.calls[0][3]).toEqual({ isActive: expect.any(Function) });
 
     // Offered although nothing is allowed yet: the click is the request.
     const serverButton = await screen.findByTestId("engine-failure-search-server");
     expect(getNetworkDecision("operator.remote-routing").value).toBe("unset");
 
+    const localOwnership = searchSpy.mock.calls[0][3]?.isActive;
+    expect(localOwnership?.()).toBe(true);
     searchSpy.mockClear();
     fireEvent.click(serverButton);
     expect(getNetworkDecision("operator.remote-routing")).toEqual({
@@ -180,8 +182,13 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
       expect.objectContaining({ kind: "stop", stopId: "stop-a" }),
       expect.objectContaining({ kind: "stop", stopId: "stop-b" }),
       expect.any(Date),
-      { remote: true },
+      { remote: true, isActive: expect.any(Function) },
     );
+    const remoteOwnership = searchSpy.mock.calls[0][3]?.isActive;
+    expect(localOwnership?.()).toBe(false);
+    expect(remoteOwnership?.()).toBe(true);
+    unmount();
+    expect(remoteOwnership?.()).toBe(false);
   });
 
   // Stale-guard regression: the remote /plan RTT can outlive
@@ -239,7 +246,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
     fireEvent.click(serverButton);
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
-        expect.anything(), expect.anything(), expect.any(Date), { remote: true },
+        expect.anything(), expect.anything(), expect.any(Date), { remote: true, isActive: expect.any(Function) },
       ),
     );
 

@@ -296,40 +296,46 @@ function pendingValue<T>() {
   return { promise, resolve, reject };
 }
 
-it("does not dispatch a consented plan when search clears during pedestrian lookup", async () => {
-  const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");
-  const { useRoutingStore } = await import("../../src/stores/routingStore.ts");
-  const { walkGraphClient } = await import("../../src/services/walkGraphClient.ts");
-  const { api } = await import("../../src/services/api.ts");
-  const { allowFlow, resetFlows } = await import("../../src/test-helpers/networkDecisions.ts");
-  await useGtfsDataStore.getState().init("vilnius");
-  const origin: BaseEndpoint = { kind: "stop", stopId: "s1", name: "Stop A", lat: 54.68, lon: 25.28 };
-  const destination: BaseEndpoint = { kind: "stop", stopId: "s2", name: "Stop B", lat: 54.69, lon: 25.28 };
-  const started = pendingValue<void>();
-  const walking = pendingValue<null>();
-  const graph = vi.spyOn(walkGraphClient, "routeFor").mockImplementation(() => {
-    started.resolve();
-    return walking.promise;
-  });
-  const plan = vi.mocked(api.plan).mockClear().mockResolvedValue([]);
-  const store = useRoutingStore.getState();
-  allowFlow("operator.remote-routing");
-  const search = store.search(origin, destination, new Date("2026-04-13T08:00:00Z"), { remote: true });
-  try {
-    await started.promise;
-    store.clear();
-    walking.resolve(null);
-    await search;
-    expect(plan).not.toHaveBeenCalled();
-    expect(useRoutingStore.getState()).toMatchObject({ loading: false, results: [], error: null });
-  } finally {
-    walking.resolve(null);
-    await search;
-    graph.mockRestore();
-    plan.mockReset();
-    resetFlows();
-  }
-});
+it.each(["store clears", "page retires the request"])(
+  "does not dispatch a consented plan when the %s during pedestrian lookup", async (retirement) => {
+    const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");
+    const { useRoutingStore } = await import("../../src/stores/routingStore.ts");
+    const { walkGraphClient } = await import("../../src/services/walkGraphClient.ts");
+    const { api } = await import("../../src/services/api.ts");
+    const { allowFlow, resetFlows } = await import("../../src/test-helpers/networkDecisions.ts");
+    await useGtfsDataStore.getState().init("vilnius");
+    const origin: BaseEndpoint = { kind: "stop", stopId: "s1", name: "Stop A", lat: 54.68, lon: 25.28 };
+    const destination: BaseEndpoint = { kind: "stop", stopId: "s2", name: "Stop B", lat: 54.69, lon: 25.28 };
+    const started = pendingValue<void>();
+    const walking = pendingValue<null>();
+    const graph = vi.spyOn(walkGraphClient, "routeFor").mockImplementation(() => {
+      started.resolve();
+      return walking.promise;
+    });
+    const plan = vi.mocked(api.plan).mockClear().mockResolvedValue([]);
+    const store = useRoutingStore.getState();
+    allowFlow("operator.remote-routing");
+    let active = true;
+    const search = store.search(origin, destination, new Date("2026-04-13T08:00:00Z"), {
+      remote: true, isActive: () => active,
+    });
+    try {
+      await started.promise;
+      if (retirement === "store clears") store.clear();
+      else active = false;
+      walking.resolve(null);
+      await search;
+      expect(plan).not.toHaveBeenCalled();
+      expect(useRoutingStore.getState()).toMatchObject({ loading: false, results: [], error: null });
+    } finally {
+      walking.resolve(null);
+      await search;
+      graph.mockRestore();
+      plan.mockReset();
+      resetFlows();
+    }
+  },
+);
 
 async function overlappingRoutingSearches() {
   const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");

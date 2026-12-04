@@ -510,7 +510,7 @@ export function SearchPage() {
     setActiveField(null);
     useRoutingStore
       .getState()
-      .search(fromEndpoint, toEndpoint, departureTime, { remote: true })
+      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, isActive: () => !stale() })
       .then(() => {
         if (stale()) return;
         const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
@@ -573,7 +573,7 @@ export function SearchPage() {
     const runOnDeviceFallback = () => {
       useRoutingStore
         .getState()
-        .search(fromEndpoint, toEndpoint, departureTime)
+        .search(fromEndpoint, toEndpoint, departureTime, { isActive: () => !stale() })
         .then(() => {
           if (stale()) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
@@ -603,7 +603,7 @@ export function SearchPage() {
 
     useRoutingStore
       .getState()
-      .search(fromEndpoint, toEndpoint, departureTime, { remote: true })
+      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, isActive: () => !stale() })
       .then(() => {
         if (stale()) return;
         const { results, error, engineError: engineErr } = useRoutingStore.getState();
@@ -788,7 +788,7 @@ export function SearchPage() {
       const toCoord: LatLon = { lat: toEndpoint.lat, lon: toEndpoint.lon };
       useRoutingStore
         .getState()
-        .search(fromEndpoint, toEndpoint, departureTime)
+        .search(fromEndpoint, toEndpoint, departureTime, { isActive: () => !run.cancelled })
         .then(() => {
           if (run.cancelled) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
