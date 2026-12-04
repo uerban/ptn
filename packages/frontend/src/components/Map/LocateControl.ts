@@ -37,7 +37,10 @@ function satelliteIcon(): SVGSVGElement {
   return svg;
 }
 
-/** Recenter is a camera action, independent of the shared foreground watch. */
+/** Recenter is a camera action, independent of the shared foreground watch.
+ * Locate me also keeps the map centred on new fixes until the map is moved
+ * by hand or by another feature, or GPS is paused or stops, like MapLibre's
+ * GeolocateControl. Zooming and rotating keep following. */
 export class LocateControl implements maplibregl.IControl {
   private map: maplibregl.Map | null = null;
   private container = document.createElement("div");
@@ -46,6 +49,9 @@ export class LocateControl implements maplibregl.IControl {
   private unsubscribe?: () => void;
   private settingsCleanup?: () => void;
   private pending = false;
+  private following = false;
+  private followOnFix = false;
+  private followedFix: number | null = null;
   private loaded = false;
 
   constructor(private t: Translate, private onLocation?: (position: LatLon) => void) {
@@ -74,6 +80,7 @@ export class LocateControl implements maplibregl.IControl {
     this.map = map;
     this.loaded = map.loaded();
     map.on("load", this.onLoad);
+    map.on("movestart", this.onMoveStart);
     this.unsubscribe = liveLocation.subscribe(this.update);
     this.settingsCleanup = useSettingsStore.subscribe(this.update);
     this.update();
@@ -82,6 +89,7 @@ export class LocateControl implements maplibregl.IControl {
 
   onRemove() {
     this.map?.off("load", this.onLoad);
+    this.map?.off("movestart", this.onMoveStart);
     this.unsubscribe?.();
     this.settingsCleanup?.();
     this.container.remove();
@@ -93,8 +101,26 @@ export class LocateControl implements maplibregl.IControl {
     this.update();
   };
 
+  private onMoveStart = (event: object) => {
+    const eventData = event as { geolocateSource?: boolean; 0?: unknown };
+    // Size changes (ResizeObserver entries), zooms and rotations keep the
+    // lock; any other camera move that this control did not start releases it.
+    const fromResize = typeof ResizeObserverEntry !== "undefined" && eventData[0] instanceof ResizeObserverEntry;
+    if (eventData.geolocateSource || fromResize || this.map?.isZooming() || this.map?.isRotating()) return;
+    this.setFollowing(false);
+  };
+
+  private setFollowing(following: boolean) {
+    this.following = following;
+    this.button.classList.toggle("maplibregl-ctrl-geolocate-active", following);
+    this.button.setAttribute("aria-pressed", String(following));
+  }
+
   trigger(source: "locate" | "startup" = "locate") {
     this.pending = true;
+    // Startup locate centres once; only a tap keeps following.
+    this.setFollowing(false);
+    this.followOnFix = source === "locate";
     if (!liveLocation.request(source)) this.pending = false;
     this.update();
   }
@@ -103,6 +129,8 @@ export class LocateControl implements maplibregl.IControl {
     const disabled = useSettingsStore.getState().gpsMode === "disabled";
     const state = liveLocation.getSnapshot();
     if (useSettingsStore.getState().gpsMode !== "enabled" || state.error) this.pending = false;
+    if (this.following && (useSettingsStore.getState().gpsMode !== "enabled" || state.paused ||
+        !state.position)) this.setFollowing(false);
     this.button.disabled = disabled;
     const label = disabled
       ? this.t("gps.disabled_button", "GPS is off. Enable it in Settings.")
@@ -119,9 +147,21 @@ export class LocateControl implements maplibregl.IControl {
     this.pauseButton.title = pauseLabel;
     this.pauseButton.setAttribute("aria-label", pauseLabel);
     this.pauseButton.setAttribute("aria-pressed", String(state.paused));
+    if (this.following && this.map && state.position && state.timestamp !== this.followedFix) {
+      this.followedFix = state.timestamp;
+      this.map.easeTo({
+        center: [state.position.lon, state.position.lat], duration: 500,
+      }, { geolocateSource: true });
+      return;
+    }
     if (!this.pending || !this.loaded || !this.map || !state.position ||
         state.timestamp === null || Date.now() - state.timestamp > 30_000) return;
     this.pending = false;
+    if (this.followOnFix) {
+      this.followOnFix = false;
+      this.followedFix = state.timestamp;
+      this.setFollowing(true);
+    }
     const { lat, lon } = state.position;
     this.map.fitBounds(maplibregl.LngLatBounds.fromLngLat(new maplibregl.LngLat(lon, lat), state.accuracy ?? 0), {
       maxZoom: 15, bearing: this.map.getBearing(),

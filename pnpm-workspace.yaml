@@ -121,7 +121,9 @@ overrides:
   # -fx4p (memory-exhaustion DoS from tiny fragments/data chunks) is filed
   # against both; GHSA-58qx-3vcg-4xpx (uninitialized memory disclosure) is 8.x.
   ws@7: ">=7.5.11 <8"
-  ws@8: ">=8.21.0 <9"
+  # 2026-12-04: GHSA-37g9-w4hg-h9qr (memory-exhaustion DoS via unbounded
+  # automatic pong responses) raised the 8.x floor to 8.23.0.
+  ws@8: ">=8.23.0 <9"
   # js-yaml 3.x (via @lhci/utils) quadratic-CPU DoS trio: GHSA-5p4m-2wfm-xmqj
   # (`!!omap` resolution), GHSA-52cp-r559-cp3m (merge-key chains) and
   # GHSA-h67p-54hq-rp68 (repeated aliases in merge keys). 3.15.1 is the 3.x
@@ -185,10 +187,29 @@ overrides:
   # backend reaches the fixed lines through @fastify/static ^10.1.10; these
   # floors move the remaining dev-only copies (workbox-build's glob 11 and
   # eslint's minimatch 10) onto them. Same call shapes on both majors.
-  glob@11: ">=14.0.2 <15"
-  # GHSA-cf2h-pxjq-68xw also affects minimatch 11 through 11.0.6.
-  minimatch@10: ">=11.0.7 <12"
-  "minimatch@>=11.0.0 <11.0.7": ">=11.0.7 <12"
+  #
+  # 2026-12-04: GHSA-qxr8-q827-836c (glob `ignore` patterns skip the
+  # braceExpandMax limit) needs 14.0.6. minimatch GHSA-cf2h-pxjq-68xw
+  # (quadratic compile for long wildcard patterns), GHSA-c859-jr93-m5j4
+  # (escape() output does not match the literal) and GHSA-hqmv-qgp3-jx75
+  # (pattern cache retains large expansions) need 11.0.8. The 14.x and 11.x
+  # scopes cover @fastify/static and lighthouse's @sentry/bundler-plugins,
+  # whose ranges allow the fix but could resolve below it.
+  glob@11: ">=14.0.6 <15"
+  glob@14: ">=14.0.6 <15"
+  minimatch@10: ">=11.0.8 <12"
+  minimatch@11: ">=11.0.8 <12"
+  # --- 2026-12-04 dependency sweep -------------------------------------------
+  # Dev-only transitives whose parents' ranges already allow the fix; floored
+  # so a fresh resolution cannot fall back.
+  # cross-spawn (via eslint): GHSA-ghv9-86vm-4v8m (critical, command injection
+  # when spawning batch files on Windows) and GHSA-m6qr-m48x-3xhh (argument
+  # injection via backslashes before a double quote on Windows). Fixed in 7.1.0;
+  # 8.x is a major and not this change.
+  cross-spawn@7: ">=7.1.0 <8"
+  # terser (via vitest's vite copy): GHSA-6jpm-p5cq-9q44, input source map
+  # sourcesContent leaks into the output map.
+  terser@5: ">=5.51.3 <6"
 # Accepted prod advisories with no reachable fix. The blocking npm-audit gate
 # (.github/workflows/dependency-audit.yml) skips these GHSA ids. Every entry
 # must state why the advisory cannot apply to this codebase AND why it cannot
