@@ -272,7 +272,9 @@ export class SearchOrchestrator {
    * the same reachable-stop rules.
    */
   async reachableStops(query: EndpointStopsQuery): Promise<EndpointStops> {
+    this.config.assertCurrent?.();
     await this.awaitOsrm();
+    this.config.assertCurrent?.();
     return this.findEndpointStops(query);
   }
 

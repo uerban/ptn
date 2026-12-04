@@ -51,7 +51,9 @@ export async function prepareArriveBy(
   deadlineMs: number,
   router: PtRouterHandle,
   caller: ArriveByCaller = "apply",
+  assertCurrent?: () => void,
 ): Promise<ArriveByPrepareResult> {
+  assertCurrent?.();
   const earliestDepartureUnix = Math.ceil(Date.now() / 1000);
   const deadlineUnix = Math.floor(deadlineMs / 1000);
   if (earliestDepartureUnix > deadlineUnix) return { kind: "expired" };
@@ -62,12 +64,13 @@ export async function prepareArriveBy(
   // The cards need the route colours; reading them now keeps them for Apply.
   arriveByRouteColors().catch(() => {});
   const table = await arriveByStopTable();
+  assertCurrent?.();
   const stopsRead = performance.now();
   const { mobilityProfile, walkSpeedMps, maxWalkSecs, runToCatch } = useSettingsStore.getState();
   const city = useCityStore.getState().activeCity;
   const excludedModes = effectiveExcludedModes(useSettingsStore.getState(), city.defaultExcludedModes);
   const orchestrator = new SearchOrchestrator({
-    raptorIndex, cityId: city.id, allStops: [...table.rows], getDelay: () => null, osrm: osrmClient,
+    assertCurrent, raptorIndex, cityId: city.id, allStops: [...table.rows], getDelay: () => null, osrm: osrmClient,
     walkSpeedMps, maxWalkSecs, mobilityProfile, runToCatch,
     excludedModes: excludedModes.length > 0 ? excludedModes : undefined, feedTz: city.tz,
   });
@@ -79,6 +82,7 @@ export async function prepareArriveBy(
     originStopIds: origin.kind === "stopGroup" ? [...origin.stopIds] : undefined,
     destStopIds: destination.kind === "stopGroup" ? [...destination.stopIds] : undefined,
   });
+  assertCurrent?.();
   const reachable = performance.now();
   if (entryStops.length === 0 || exitStops.length === 0) {
     markArriveBy(ARRIVE_BY_MARKS.prepared, { caller, start, stopsRead, reachable, stops: table.rows.length });
@@ -86,6 +90,7 @@ export async function prepareArriveBy(
   }
   const nominalStartUnix = deadlineUnix - ARRIVE_BY_WINDOW_SECS;
   const windowStart = await router.resolveTime(nominalStartUnix);
+  assertCurrent?.();
   const resolveTime = performance.now();
   const scope = arriveByScope(windowStart, entryStops, exitStops);
   const input: ArriveBySearchInput = {

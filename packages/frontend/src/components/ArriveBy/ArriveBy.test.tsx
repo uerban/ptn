@@ -195,7 +195,7 @@ describe("Arrive-by toolbar", () => {
     fireEvent.click(screen.getByTestId("arrive-by-apply"));
     await waitFor(() => expect(runs).toHaveLength(1));
     expect(channel.warm).toHaveBeenCalledTimes(1);
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, Date.parse("2026-10-12T10:00:00+03:00"), expect.anything());
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, Date.parse("2026-10-12T10:00:00+03:00"), expect.anything(), "apply", expect.any(Function));
     // Applying folds the controls; reopened, the applied deadline cannot be applied again.
     expect(screen.queryByTestId("arrive-by-apply")).not.toBeInTheDocument();
     expect(screen.getByTestId("when-summary")).toHaveTextContent("Arrive by");
@@ -442,7 +442,7 @@ describe("Arrive-by results", () => {
   it("marks the applied search's page steps (H73) without changing what it shows", async () => {
     render(<Page />);
     await applyDefault();
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), expect.anything());
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function));
     emit(state("latest", [LATEST]));
     await waitFor(() => expect(order()).toEqual(["L1"]));
     const marks = (name: string) => performance.getEntriesByName(name) as PerformanceMark[];
@@ -531,7 +531,17 @@ describe("Arrive-by results", () => {
     rerender(<Page origin={OTHER} />);
     await waitFor(() => expect(runs).toHaveLength(2));
     expect(runs[0]!.cancelled).toBe(true);
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(OTHER, DEST, expect.any(Number), expect.anything());
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(OTHER, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function));
+  });
+
+  it("retires applied preparation when the results unmount", async () => {
+    const { unmount } = render(<Page />);
+    await applyDefault();
+    const assertCurrent = vi.mocked(prepareArriveBy).mock.lastCall?.[5];
+    expect(assertCurrent).toEqual(expect.any(Function));
+    expect(assertCurrent).not.toThrow();
+    unmount();
+    expect(assertCurrent).toThrow("Arrive By search retired");
   });
 
   it("ignores a superseded search's late update", async () => {

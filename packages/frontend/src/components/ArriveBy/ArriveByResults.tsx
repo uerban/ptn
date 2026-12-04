@@ -7,8 +7,8 @@ import { useEffectiveExcludedModes } from "../../hooks/useEffectiveExcludedModes
  * unless the arrive-by build is off (`arriveByEntry.ts`).
  *
  * H62 keeps a certified latest card only after a known resource limit in
- * the alternatives stage; integrity/context failures clear it. A running
- * request cannot be stopped (H61); leaving the deadline only stops delivery.
+ * the alternatives stage; integrity/context failures clear it. Retiring a
+ * request stops preparation and delivery. A posted worker operation can finish.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { BaseEndpoint, Itinerary } from "@pt/shared";
@@ -114,7 +114,9 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
     let cancel = (): void => {};
     const labels = { origin: originLabel, destination: destinationLabel };
     void (async () => {
-      const result = await prepareArriveBy(origin, destination, deadlineMs, router);
+      const result = await prepareArriveBy(origin, destination, deadlineMs, router, "apply", () => {
+        if (stale) throw new DOMException("Arrive By search retired", "AbortError");
+      });
       if (stale) return;
       if (result.kind !== "ready") { setView({ kind: result.kind }); return; }
       const { prepared } = result;
