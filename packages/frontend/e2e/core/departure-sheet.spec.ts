@@ -99,6 +99,48 @@ test.describe("Departure sheet @mock-api", () => {
     });
   });
 
+  test("map controls ride on the sheet's measured edge, during a drag too", async ({ page }) => {
+    await openSheet(page);
+    const sheet = page.locator('[data-testid="departure-sheet"]');
+
+    // Gap between the sheet's top and the lowest map control above it.
+    const gap = () =>
+      page.evaluate(() => {
+        const sheetTop = document
+          .querySelector('[data-testid="departure-sheet"]')!
+          .getBoundingClientRect().top;
+        const corner = document.querySelector(".maplibregl-ctrl-bottom-right")!;
+        const bottoms = [...corner.children]
+          .map((el) => el.getBoundingClientRect())
+          .filter((r) => r.height > 0)
+          .map((r) => r.bottom);
+        return sheetTop - Math.max(...bottoms);
+      });
+    const onEdge = async () => {
+      await expect.poll(gap).toBeGreaterThanOrEqual(0);
+      await expect.poll(gap).toBeLessThanOrEqual(12);
+    };
+
+    await onEdge();
+
+    // Mid-drag: the controls follow the sheet's live edge, not where it was.
+    const handle = sheet.getByTestId("sheet-handle");
+    const box = (await handle.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 60, { steps: 6 });
+    await page.mouse.move(x, y + 120, { steps: 6 });
+    await onEdge();
+    await page.mouse.up();
+    await onEdge();
+
+    // Tap to cycle the preset: through the height transition and after.
+    await handle.click();
+    await onEdge();
+  });
+
   test("close button dismisses the sheet", async ({ page }) => {
     await openSheet(page);
 

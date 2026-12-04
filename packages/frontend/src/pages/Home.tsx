@@ -414,7 +414,7 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
           onMapClick={handleMapClick}
           onMapReady={handleMapReady}
           center={openedOn?.location}
-          autoLocateOnLoad={startupLocate && !openedOn}
+          autoLocateOnLoad={startupLocate && !openedOn && !isNavigating}
           selectedStopId={popupStop?.id ?? sheetStop?.id}
         />
         <LineRouteOverlay map={mapInstance} />
