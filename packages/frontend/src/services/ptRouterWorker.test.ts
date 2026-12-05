@@ -201,6 +201,31 @@ describe("buildPtRouter on the worker path", () => {
     await expect(router.setTransfers(new Uint8Array([1]))).rejects.toBeInstanceOf(PtWasmTransfersError);
   });
 
+  it("skips a retired queued plan and still drains the other accepted plans", async () => {
+    ptRouterPlanMock.mockReturnValue([]);
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const worker = latestWorker();
+    const first = planWithWasm(router, QUERY, "20260523");
+
+    let retired = false;
+    const queued = planWithWasm(router, QUERY, "20260523", () => {
+      if (retired) throw new Error("search retired");
+    });
+    const queuedResult = expect(queued).rejects.toThrow("search retired");
+    const last = planWithWasm(router, QUERY, "20260523");
+    retired = true;
+    router.free();
+
+    expect(worker.received.filter((request) => request.op === "plan")).toHaveLength(1);
+    expect(worker.terminated).toBe(false);
+    await expect(first).resolves.toEqual([]);
+    await queuedResult;
+    await expect(last).resolves.toEqual([]);
+    expect(worker.received.filter((request) => request.op === "plan")).toHaveLength(2);
+    expect(ptRouterPlanMock).toHaveBeenCalledTimes(2);
+    expect(worker.terminated).toBe(true);
+  });
+
   it("free() with nothing in flight terminates the worker at once", async () => {
     const router = await buildPtRouter(new Uint8Array([1]));
     router.free();
