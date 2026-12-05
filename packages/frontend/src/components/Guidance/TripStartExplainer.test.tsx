@@ -138,7 +138,8 @@ describe("useTripStart", () => {
     const opener = screen.getByText("choose");
     opener.focus();
     fireEvent.click(opener);
-    await screen.findByTestId("trip-start-explainer");
+    // The effect that focuses Start also attaches the Escape listener.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("trip-start-confirm")));
     const originalFocus = opener.focus.bind(opener);
     const dialogPresentAtRestore: boolean[] = [];
     const focus = vi.spyOn(opener, "focus").mockImplementation(() => {
