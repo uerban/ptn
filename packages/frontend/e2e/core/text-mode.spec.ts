@@ -243,7 +243,7 @@ test.describe("Text mode production build @offline", () => {
 
   test("plans and starts guidance with the service worker on and no map files", async ({ page }) => {
     const mapRequests = recordMapRequests(page);
-    await mockApi(page, { routingFixture: "ptb-matched" });
+    await mockApi(page, { routingFixture: "ptb-matched", interceptServiceWorker: true });
     await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
     await startInTextMode(page);
 

@@ -119,6 +119,8 @@ export const PTB_MATCHED_STOP_QUERY = "fromStopId=S1&toStopId=S3";
 export const PTB_MATCHED_FIXED_TIME = new Date("2026-05-05T06:50:00+03:00");
 
 interface MockApiOptions {
+  /** Include requests initiated by an active service worker. */
+  interceptServiceWorker?: boolean;
   routingFixture?: "vilnius" | "ptb-matched";
   /**
    * Anchor for the Vilnius catalog's 90-day service window. Pass the SAME
@@ -232,10 +234,12 @@ function makeDepartures(now: Date = new Date()) {
 
 /** Set up API route interception before navigation. Call this before page.goto(). */
 export async function mockApi(page: Page, options: MockApiOptions = {}) {
+  const routeScope = options.interceptServiceWorker ? page.context() : page;
+  const registerRoute = routeScope.route.bind(routeScope);
   if (options.setup !== "fresh") await seedCompletedSetup(page, { mapDetailAsked: options.mapDetailAsked });
   // These specs start inside a selected city. Model discovery and the saved
   // selection explicitly; production no longer chooses a default city.
-  await page.route("**/api/cities", route => route.fulfill({json: {
+  await registerRoute("**/api/cities", route => route.fulfill({json: {
     schemaVersion: 2, cities: [{id: "vilnius", name: "Vilnius", tz: "Europe/Vilnius",
       center: {lat: 54.6872, lon: 25.2797},
       bbox: {minLat: 54.6, minLon: 25.1, maxLat: 54.8, maxLon: 25.5}}],
@@ -256,21 +260,21 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
   // the eager `/poi/manifest.json` fetch. The 404 is the faithful "no config
   // shipped" path: fail-open to eager, so boot fetches the manifest as it does
   // in production.
-  await page.route("**/geocoder-config.json", (route) =>
+  await registerRoute("**/geocoder-config.json", (route) =>
     route.fulfill({ status: 404, body: "" })
   );
 
   // API URLs include a city prefix: /api/{cityId}/stops/all, etc.
-  await page.route("**/api/**/stops/nearby*", (route) =>
+  await registerRoute("**/api/**/stops/nearby*", (route) =>
     route.fulfill({ json: stopsNearby })
   );
 
-  await page.route("**/api/**/stops/all*", (route) =>
+  await registerRoute("**/api/**/stops/all*", (route) =>
     route.fulfill({ json: stopsAll })
   );
 
   legacyDepartureHits.set(page, 0);
-  await page.route("**/api/**/departures*", (route) => {
+  await registerRoute("**/api/**/departures*", (route) => {
     legacyDepartureHits.set(page, (legacyDepartureHits.get(page) ?? 0) + 1);
     return route.fulfill({ json: makeDepartures(options.catalogNow ?? new Date()) });
   });
@@ -295,7 +299,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
   // cascade budget, emitted `bundle_thrash`, and fell back to the legacy route
   // — which renders perfectly good departures, so the whole tile path looked
   // fine while being completely bypassed.
-  await page.route("**/*.wasm", async (route) => {
+  await registerRoute("**/*.wasm", async (route) => {
     if (!route.request().url().includes("brotli")) return route.fallback();
     return route.fulfill({
       status: 200,
@@ -307,13 +311,13 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
   if (tileMode === "unavailable") {
     // Deliberate fallback exercise: 503 is the status the read path maps to
     // `unavailable` on a cold client with no cached manifest (api.ts:313).
-    await page.route("**/gtfs/manifest", (route) => route.fulfill({ status: 503, body: "" }));
-    await page.route("**/gtfs/schedule-tile/**", (route) =>
+    await registerRoute("**/gtfs/manifest", (route) => route.fulfill({ status: 503, body: "" }));
+    await registerRoute("**/gtfs/schedule-tile/**", (route) =>
       route.fulfill({ status: 503, body: "" })
     );
-    await page.route("**/gtfs/rt-tile/**", (route) => route.fulfill({ status: 503, body: "" }));
+    await registerRoute("**/gtfs/rt-tile/**", (route) => route.fulfill({ status: 503, body: "" }));
   } else {
-    await page.route("**/gtfs/manifest", (route) =>
+    await registerRoute("**/gtfs/manifest", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -329,7 +333,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 
     // Bytes are rebuilt per request so departures stay inside
     // `[now - 10min, now + lookAheadHours]` however long the suite takes.
-    await page.route("**/gtfs/schedule-tile/**", (route) =>
+    await registerRoute("**/gtfs/schedule-tile/**", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/octet-stream",
@@ -347,7 +351,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
       })
     );
 
-    await page.route("**/gtfs/rt-tile/**", (route) =>
+    await registerRoute("**/gtfs/rt-tile/**", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -357,14 +361,14 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
     );
   }
 
-  await page.route("**/api/**/color-config", (route) =>
+  await registerRoute("**/api/**/color-config", (route) =>
     route.fulfill({ json: colorConfig })
   );
 
   // Cover both /health (root), /health/ready (BackendStatus poll), and
   // /health/live (liveness probes). Using a single matcher keeps the stub
   // honest even as the backend adds new health sub-paths.
-  await page.route("**/api/**/health**", (route) =>
+  await registerRoute("**/api/**/health**", (route) =>
     route.fulfill({ json: { status: "ok" } })
   );
 
@@ -386,7 +390,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
   // the frontend builds the artifact URL from `servingShapesJsonSha256` and
   // then verifies sha256(body) itself, so the advertised hash has to be the
   // real digest of the body the shapes route below serves.
-  await page.route("**/api/*/ready", (route) => {
+  await registerRoute("**/api/*/ready", (route) => {
     const city = new URL(route.request().url()).pathname.split("/")[2] ?? "vilnius";
     route.fulfill({
       json: {
@@ -413,7 +417,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
   // sha256(body) === the hash `/ready` advertised, so a mismatched path is
   // still rejected client-side; we accept any hash in the URL for the happy
   // path and rely on the advertised hash matching this body.
-  await page.route("**/gtfs/shapes/shapes-*.json", (route) =>
+  await registerRoute("**/gtfs/shapes/shapes-*.json", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -435,10 +439,10 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
       }
     : {};
   if (noticesBytes) {
-    await page.route("**/api/*/notices/fetch", (route) =>
+    await registerRoute("**/api/*/notices/fetch", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: noticesBytes }));
   }
-  await page.route("**/api/**/raptor-bundle", (route) =>
+  await registerRoute("**/api/**/raptor-bundle", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/octet-stream",
