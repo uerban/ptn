@@ -188,23 +188,40 @@ describe("RouteResults", () => {
       expect(findLaterPlans).not.toHaveBeenCalled();
       expect(findDifferentPlans).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Show alternatives" }));
-      fireEvent.click(await screen.findByRole("button", { name: /also leaves at .* arrives at/i }));
+      const laterChoice = await screen.findByRole("button", { name: /also leaves at .* arrives at/i });
+      fireEvent.click(laterChoice);
       expect(findLaterPlans).toHaveBeenCalledExactlyOnceWith(new Date(batterySaver ? "2026-03-03T10:01:00Z" : "2026-03-03T10:00:01Z"), expect.any(AbortSignal),
         { routeId: "42", boardStopId: "A", alightStopId: "B", direct: true });
       expect(onSelect).toHaveBeenCalledExactlyOnceWith(later);
       if (batterySaver) {
         expect(findDifferentPlans).not.toHaveBeenCalled();
         expect(subscribe).not.toHaveBeenCalledWith("43", expect.any(Function));
+        act(() => {
+          useRtStore.getState().applyUpdate({
+            routeId: "42", generatedAt: Date.now(),
+            trips: [{ tripId: "later", delaySeconds: 0, cancelled: true }],
+          });
+          expect(laterChoice).toBeInTheDocument();
+          fireEvent.click(laterChoice);
+        });
+        expect(onSelect).toHaveBeenCalledTimes(1);
+        expect(laterChoice).not.toBeInTheDocument();
         return;
       }
       await waitFor(() => expect(subscribe).toHaveBeenCalledWith("43", expect.any(Function)));
-      fireEvent.click(screen.getByRole("button", { name: /Take 43.*Transfers: 0/i }));
+      const differentChoice = screen.getByRole("button", { name: /Take 43.*Transfers: 0/i });
+      fireEvent.click(differentChoice);
       expect(onSelect).toHaveBeenLastCalledWith(different);
       expect(findDifferentPlans).toHaveBeenCalledExactlyOnceWith(new Date(primary.departureTime), expect.any(AbortSignal), "42");
-      act(() => useRtStore.getState().applyUpdate({
-        routeId: "43", generatedAt: Date.now(),
-        trips: [{ tripId: "different", delaySeconds: 0, cancelled: true }],
-      }));
+      act(() => {
+        useRtStore.getState().applyUpdate({
+          routeId: "43", generatedAt: Date.now(),
+          trips: [{ tripId: "different", delaySeconds: 0, cancelled: true }],
+        });
+        expect(differentChoice).toBeInTheDocument();
+        fireEvent.click(differentChoice);
+      });
+      expect(onSelect).toHaveBeenCalledTimes(2);
       expect(screen.queryByRole("button", { name: /Take 43/ })).not.toBeInTheDocument();
       expect(unsubscribe).not.toHaveBeenCalledWith("43");
       unmount();

@@ -165,16 +165,19 @@ export function LaterJourney({
   const formatDeparture = (plan: Itinerary) => formatTime(shownTripSpan(plan, deriveItineraryDisplay(plan, {
     referenceNowMs, bufferSeconds, runSpeedRatio, earliestLeaveMs: departAtMs,
   })).departureTime, formattingLocale, feedTz);
+  const selectEligible = (plan: Itinerary) => {
+    if (eligible(plan, useRtStore.getState())) onSelect(plan);
+  };
   return (
     <div className="flex flex-col items-start gap-1 px-3 pb-2">
       {retainedLater && different.length === 0 && canRequest && !batterySaver && !!findDifferentPlans &&
         withinDeadline && !completed && requestButton}
-      {later && <button type="button" onClick={() => onSelect(later)} className="text-left text-sm text-accent underline">
+      {later && <button type="button" onClick={() => selectEligible(later)} className="text-left text-sm text-accent underline">
         {t("search.later_journey", "Also leaves at {departure} · arrives at {arrival}")
           .replace("{departure}", formatDeparture(later))
           .replace("{arrival}", formatTime(later.arrivalTime, formattingLocale, feedTz))}
       </button>}
-      {different.map((different) => <button key={JSON.stringify(different.legs.map(leg => leg.routeId))} type="button" onClick={() => onSelect(different)} className="text-left text-sm text-accent underline">
+      {different.map((different) => <button key={JSON.stringify(different.legs.map(leg => leg.routeId))} type="button" onClick={() => selectEligible(different)} className="text-left text-sm text-accent underline">
         {t("search.different_journey", "Take {lines} · leaves {departure} · arrives {arrival}")
           .replace("{lines}", different.legs.filter((leg) => leg.mode !== "WALK").map((leg) => leg.routeShortName ?? leg.mode).join(" → "))
           .replace("{departure}", formatDeparture(different))
