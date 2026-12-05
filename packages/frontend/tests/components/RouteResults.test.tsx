@@ -6,6 +6,7 @@ import { BrowserRouter } from "react-router-dom";
 import "@testing-library/jest-dom";
 import "fake-indexeddb/auto";
 import { RouteResults } from "../../src/components/RouteResults/RouteResults.tsx";
+import { InterchangeableDeparture } from "../../src/components/RouteResults/shared/InterchangeableDeparture.tsx";
 import type { BaseEndpoint, Itinerary } from "@pt/shared";
 import { db } from "../../src/db/index.ts";
 import { listSaves } from "../../src/services/saves.ts";
@@ -41,6 +42,35 @@ function makeItinerary(overrides: Partial<Itinerary> = {}): Itinerary {
 }
 
 describe("RouteResults", () => {
+  it("rechecks a visible interchangeable departure when realtime cancels it just before selection", () => {
+    const primary = makeMixedItinerary();
+    for (const leg of primary.legs.slice(0, 2)) {
+      leg.boardStopIdx = 0;
+      leg.alightStopIdx = 1;
+      leg.patternStopIds = [leg.from.stopId!, leg.to.stopId!];
+    }
+    const replacement = { ...primary.legs[1], tripId: "replacement-44", routeId: "44", routeShortName: "44", headsign: "Centre" };
+    const candidate = { ...primary, legs: [primary.legs[0], replacement, primary.legs[2]] };
+    const onSelect = vi.fn();
+    render(<InterchangeableDeparture itineraries={[primary, candidate]} onSelect={onSelect}
+      earliestLeaveMs={Date.parse(primary.departureTime)} feedTz="UTC" />);
+    const choice = screen.getByRole("button", { name: /Take 44/ });
+    fireEvent.click(choice);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(candidate);
+    onSelect.mockClear();
+
+    act(() => {
+      useRtStore.getState().applyUpdate({
+        routeId: "44", generatedAt: Date.now(),
+        trips: [{ tripId: replacement.tripId, delaySeconds: 0, cancelled: true }],
+      });
+      expect(choice).toBeInTheDocument();
+      fireEvent.click(choice);
+    });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(choice).not.toBeInTheDocument();
+  });
+
   it("compares direct arrival against the earliest journey independent of the order", () => {
     vi.stubEnv("VITE_PTN_DIRECT_TRADEOFF", "1");
     const direct = makeItinerary({ arrivalTime: "2026-03-03T10:19:00Z" });

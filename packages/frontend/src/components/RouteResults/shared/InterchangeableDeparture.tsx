@@ -14,6 +14,14 @@ interface Props {
   findPlans?: (primary: Itinerary, signal: AbortSignal) => Promise<Itinerary[]>;
 }
 
+function matchesRealtime(itinerary: Itinerary): boolean {
+  const { getTripDelay } = useRtStore.getState();
+  return itinerary.legs.every((leg) => {
+    const live = leg.tripId ? getTripDelay(leg.tripId) : null;
+    return !live || (!live.cancelled && !live.deleted && live.delaySeconds === (leg.appliedDelaySeconds ?? 0));
+  });
+}
+
 export function InterchangeableDeparture({ itineraries, onSelect, earliestLeaveMs, arriveByMs, feedTz, findPlans }: Props) {
   const { t, formattingLocale } = useTranslation();
   const primary = itineraries[0];
@@ -23,15 +31,11 @@ export function InterchangeableDeparture({ itineraries, onSelect, earliestLeaveM
   const current = result?.primary === primary && result.finder === findPlans ? result : undefined;
   const updates = useRtStore((state) => state.updates);
   const choices = useMemo(() => {
-    const state = useRtStore.getState();
     const byRoute = new Map<string, { candidate: Itinerary; ride: Leg; rank: number }>();
     for (const candidate of [...itineraries.slice(1), ...(current?.plans ?? [])]) {
       const ride = interchangeableRide(primary, candidate, { earliestLeaveMs, arriveByMs });
       if (!ride?.routeId || !ride.routeShortName || !ride.headsign) continue;
-      if (!candidate.legs.every((leg) => {
-        const live = leg.tripId ? state.getTripDelay(leg.tripId) : null;
-        return !live || (!live.cancelled && !live.deleted && live.delaySeconds === (leg.appliedDelaySeconds ?? 0));
-      })) continue;
+      if (!matchesRealtime(candidate)) continue;
       const rank = Date.parse(ride.departureTime);
       const existing = byRoute.get(ride.routeId);
       if (!existing || rank < existing.rank ||
@@ -64,7 +68,9 @@ export function InterchangeableDeparture({ itineraries, onSelect, earliestLeaveM
       {choices.length > 0 && <ul className="space-y-1">
         {choices.map(({ candidate, ride }) => (
           <li key={ride.routeId}>
-            <button type="button" className="text-left text-sm text-accent underline" onClick={() => onSelect(candidate)}>
+            <button type="button" className="text-left text-sm text-accent underline" onClick={() => {
+              if (matchesRealtime(candidate)) onSelect(candidate);
+            }}>
               {t("search.alternate_ride", "Take {line} toward {headsign} at {time} instead")
                 .replace("{line}", ride.routeShortName ?? "").replace("{headsign}", ride.headsign ?? "")
                 .replace("{time}", formatTime(ride.departureTime, formattingLocale, feedTz))}
