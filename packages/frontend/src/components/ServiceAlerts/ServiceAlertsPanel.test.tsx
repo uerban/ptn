@@ -234,6 +234,30 @@ describe("ServiceAlertsPanel", () => {
     await renderPanel({ targets: [{ routeId: "R1" }], surface: "line-view", includePartial: true });
     expect(panel().dataset.state).toBe("alerts");
   });
+
+  it("folds the list behind its heading when collapsible, unless an alert is urgent", async () => {
+    allow();
+    await renderPanel({ targets: [{ routeId: "R1" }], surface: "line-view", collapsible: true });
+    const toggle = screen.getByTestId("service-alerts-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("Service alerts (1)");
+    expect(screen.getByTestId("service-alert").closest("ul")?.hidden).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("service-alert").closest("ul")?.hidden).toBe(false);
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("service-alert").closest("ul")?.hidden).toBe(true);
+
+    cleanup();
+    respond(body([alert({ severity: "SEVERE" })]));
+    __resetServiceAlertsForTests({ fetch: fetchMock as unknown as typeof fetch });
+    await renderPanel({ targets: [{ routeId: "R1" }], surface: "line-view", collapsible: true });
+    const urgentToggle = screen.getByTestId("service-alerts-toggle");
+    expect(urgentToggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(urgentToggle);
+    expect(urgentToggle.getAttribute("aria-expanded")).toBe("false");
+  });
 });
 
 describe("ServiceAlertItem", () => {

@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "../../i18n/index.ts";
 import { usePresentationText } from "../../i18n/presentationStrings.ts";
 import {
@@ -9,6 +9,8 @@ import {
 import { useRealtimeKindStatus } from "../../services/realtimeAvailability.ts";
 import type { AlertTarget } from "../../services/serviceAlertSelection.ts";
 import { useInlineAlertsOffer } from "../../services/serviceAlertsOffer.ts";
+import { Icon } from "../Icon.tsx";
+import { isUrgentAlert } from "./RouteAlerts.tsx";
 import { ServiceAlertItem } from "./ServiceAlertItem.tsx";
 import { ServiceAlertsOffer } from "./ServiceAlertsOffer.tsx";
 
@@ -37,6 +39,10 @@ export interface ServiceAlertsPanelProps {
   listAlerts?: boolean;
   /** False while hidden: stops counting towards polling. */
   visible?: boolean;
+  /** The heading folds the list away (floating over the map, where it would
+   * otherwise cover what it is about). Folded by default unless an alert is
+   * urgent. */
+  collapsible?: boolean;
 }
 
 export type ServiceAlertsPanelState =
@@ -63,10 +69,14 @@ export function ServiceAlertsPanel({
   surface,
   listAlerts = true,
   visible = true,
+  collapsible = false,
 }: ServiceAlertsPanelProps) {
   const text = usePresentationText();
   const { formattingLocale } = useTranslation();
   const headingId = useId();
+  const listId = useId();
+  // null: the rider has not chosen; follow the alerts' urgency.
+  const [expandedChoice, setExpandedChoice] = useState<boolean | null>(null);
   const { snapshot, alerts } = useServiceAlertSelection(cityId, targets, {
     includePartial,
     visible,
@@ -139,6 +149,8 @@ export function ServiceAlertsPanel({
 
   const shown = listAlerts ? alerts : [];
   if (shown.length === 0 && !line) return null;
+  const urgent = shown.some(isUrgentAlert);
+  const expanded = expandedChoice ?? urgent;
   return (
     <section
       data-testid="service-alerts-panel"
@@ -147,7 +159,44 @@ export function ServiceAlertsPanel({
       aria-labelledby={shown.length > 0 ? headingId : undefined}
       className="px-3 py-1.5"
     >
-      {shown.length > 0 && (
+      {shown.length > 0 && collapsible && (
+        <>
+          <h3 id={headingId} className="m-0 text-xs font-semibold text-fg-secondary">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={listId}
+              data-testid="service-alerts-toggle"
+              onClick={() => setExpandedChoice(!expanded)}
+              className="w-full min-h-11 -my-1.5 flex items-center gap-2 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Icon
+                name="warning"
+                size={16}
+                className={`shrink-0 ${urgent ? "text-danger" : "text-warning-fg"}`}
+              />
+              <span className="flex-1 min-w-0">
+                {text("serviceAlerts.heading")} ({shown.length})
+              </span>
+              <Icon
+                name="chevron-down"
+                size={14}
+                className={`shrink-0 text-fg-muted transition-transform ${expanded ? "rotate-180" : ""}`}
+              />
+            </button>
+          </h3>
+          <ul
+            id={listId}
+            hidden={!expanded}
+            className="list-none m-0 mt-1.5 p-0 flex flex-col gap-1.5"
+          >
+            {shown.map((alert) => (
+              <ServiceAlertItem key={alert.id} alert={alert} />
+            ))}
+          </ul>
+        </>
+      )}
+      {shown.length > 0 && !collapsible && (
         <>
           <h3 id={headingId} className="text-xs font-semibold text-fg-secondary mb-1">
             {text("serviceAlerts.heading")}
