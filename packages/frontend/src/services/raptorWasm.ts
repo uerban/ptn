@@ -89,7 +89,7 @@ export interface ResolvedServiceTime {
  * calls reject.
  */
 export interface PtRouterHandle {
-  plan(q: WasmQuery): Promise<WasmItinerary[]>;
+  plan(q: WasmQuery, assertCurrent?: () => void): Promise<WasmItinerary[]>;
   resolveTime(departureUnix: number): Promise<ResolvedServiceTime>;
   setTransfers(bytes: Uint8Array): Promise<void>;
   free(): void;
@@ -126,7 +126,8 @@ type WasmItinerary = RaptorItinerary;
 function wrapPtRouter(raw: RawPtRouter): PtRouterHandle {
   let alive = true;
   return {
-    async plan(q: WasmQuery): Promise<WasmItinerary[]> {
+    async plan(q: WasmQuery, assertCurrent?: () => void): Promise<WasmItinerary[]> {
+      assertCurrent?.();
       if (!alive) throw new PtWasmQueryError(new Error("PtRouter has been freed"));
       return raw.plan(q);
     },
@@ -284,9 +285,10 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
   let nextId = 0;
   let freed = false;
   let crashed: Error | null = null;
+  let queueTail: Promise<void> | null = null;
 
   const terminateIfDrained = (): void => {
-    if (freed && pending.size === 0) worker.terminate();
+    if (freed && !crashed && queueTail === null && pending.size === 0) worker.terminate();
   };
   const crash = (message: string): void => {
     if (crashed) return;
@@ -323,6 +325,31 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
       }
     });
   };
+  // Keep the worker's FIFO order while giving queued plans one last
+  // ownership check before they cross into synchronous WASM.
+  const enqueue = (
+    req: WithoutId<PtRouterRequest>,
+    transfer: Transferable[] | undefined,
+    assertCurrent?: () => void,
+  ): Promise<PtRouterReply> => {
+    const dispatch = (request: WithoutId<PtRouterRequest>): Promise<PtRouterReply> => {
+      assertCurrent?.();
+      return send(request, transfer);
+    };
+    const previous = queueTail;
+    // postMessage normally snapshots the query immediately. Preserve that
+    // behavior when dispatch waits for an earlier worker call.
+    const request = previous && req.op === "plan" ? structuredClone(req) : req;
+    const reply = previous ? previous.then(() => dispatch(request)) : dispatch(request);
+    const settled = reply.then(() => {}, () => {});
+    queueTail = settled;
+    void settled.then(() => {
+      if (queueTail !== settled) return;
+      queueTail = null;
+      terminateIfDrained();
+    });
+    return reply;
+  };
   // The caller keeps its bytes (they may be cached); the worker gets a copy
   // it owns outright, moved rather than cloned a second time.
   const ownedCopy = (view: Uint8Array): ArrayBuffer => view.slice().buffer;
@@ -353,11 +380,12 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
     req: WithoutId<PtRouterRequest>,
     wrap: (cause: unknown) => Error,
     transfer?: Transferable[],
+    assertCurrent?: () => void,
   ): Promise<unknown> => {
     if (freed) throw wrap(new Error("PtRouter has been freed"));
     let reply: PtRouterReply;
     try {
-      reply = await send(req, transfer);
+      reply = await enqueue(req, transfer, assertCurrent);
     } catch (err) {
       throw wrap(err);
     }
@@ -370,9 +398,9 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
   const arriveBy = city ? createArriveByLink?.({ bytes, mode: PATTERN_MODE, city }) : undefined;
 
   return {
-    async plan(q: WasmQuery): Promise<WasmItinerary[]> {
+    async plan(q: WasmQuery, assertCurrent?: () => void): Promise<WasmItinerary[]> {
       if (freed) throw new PtWasmQueryError(new Error("PtRouter has been freed"));
-      return await call({ op: "plan", query: q }, asError) as WasmItinerary[];
+      return await call({ op: "plan", query: q }, asError, undefined, assertCurrent) as WasmItinerary[];
     },
     async resolveTime(departureUnix: number): Promise<ResolvedServiceTime> {
       return await call(
@@ -411,6 +439,7 @@ export async function planWithWasm(
   router: PtRouterHandle,
   query: RaptorQuery,
   date: string,
+  assertCurrent?: () => void,
 ): Promise<RaptorItinerary[]> {
   // Panel qa HIGH: plan() after free() must throw a typed error.
   if (!router.isAlive()) {
@@ -420,7 +449,7 @@ export async function planWithWasm(
   const isFirst = !firstPlanMarked;
   if (isFirst) performance.mark("ptn:wasm:firstplan:start");
   try {
-    const result = await router.plan(wasmQuery);
+    const result = await router.plan(wasmQuery, assertCurrent);
     if (isFirst) {
       performance.mark("ptn:wasm:firstplan:end");
       firstPlanMarked = true;

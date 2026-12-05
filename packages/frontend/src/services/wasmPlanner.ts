@@ -187,5 +187,5 @@ export async function planOnDevice(
   ctx: WasmPlanContext,
   date: string,
 ): Promise<RaptorItinerary[]> {
-  return withOnDeviceRouter(ctx, (router) => planWithWasm(router, query, date));
+  return withOnDeviceRouter(ctx, (router) => planWithWasm(router, query, date, ctx.assertCurrent));
 }
