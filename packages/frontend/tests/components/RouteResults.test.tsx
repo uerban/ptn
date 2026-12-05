@@ -44,6 +44,7 @@ function makeItinerary(overrides: Partial<Itinerary> = {}): Itinerary {
 describe("RouteResults", () => {
   it("rechecks a visible interchangeable departure when realtime cancels it just before selection", () => {
     const primary = makeMixedItinerary();
+    const now = vi.spyOn(serverTime, "now").mockReturnValue(Date.parse(primary.departureTime));
     for (const leg of primary.legs.slice(0, 2)) {
       leg.boardStopIdx = 0;
       leg.alightStopIdx = 1;
@@ -52,23 +53,27 @@ describe("RouteResults", () => {
     const replacement = { ...primary.legs[1], tripId: "replacement-44", routeId: "44", routeShortName: "44", headsign: "Centre" };
     const candidate = { ...primary, legs: [primary.legs[0], replacement, primary.legs[2]] };
     const onSelect = vi.fn();
-    render(<InterchangeableDeparture itineraries={[primary, candidate]} onSelect={onSelect}
-      earliestLeaveMs={Date.parse(primary.departureTime)} feedTz="UTC" />);
-    const choice = screen.getByRole("button", { name: /Take 44/ });
-    fireEvent.click(choice);
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith(candidate);
-    onSelect.mockClear();
-
-    act(() => {
-      useRtStore.getState().applyUpdate({
-        routeId: "44", generatedAt: Date.now(),
-        trips: [{ tripId: replacement.tripId, delaySeconds: 0, cancelled: true }],
-      });
-      expect(choice).toBeInTheDocument();
+    try {
+      render(<InterchangeableDeparture itineraries={[primary, candidate]} onSelect={onSelect}
+        earliestLeaveMs={Date.parse(primary.departureTime)} feedTz="UTC" />);
+      const choice = screen.getByRole("button", { name: /Take 44/ });
       fireEvent.click(choice);
-    });
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(choice).not.toBeInTheDocument();
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(candidate);
+      onSelect.mockClear();
+
+      act(() => {
+        useRtStore.getState().applyUpdate({
+          routeId: "44", generatedAt: Date.now(),
+          trips: [{ tripId: replacement.tripId, delaySeconds: 0, cancelled: true }],
+        });
+        expect(choice).toBeInTheDocument();
+        fireEvent.click(choice);
+      });
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(choice).not.toBeInTheDocument();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("compares direct arrival against the earliest journey independent of the order", () => {
@@ -147,7 +152,11 @@ describe("RouteResults", () => {
       render(<BrowserRouter><RouteResults itineraries={[primary, candidate, duplicate, alternate]}
         onSelect={onSelect} feedTz="UTC" /></BrowserRouter>);
       expect(screen.getByRole("button", { name: /Take 22 toward Lazdynai.*Arrives/ })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: /Take 4 toward Centre at .* instead.*Arrives/ }));
+      const choice = screen.getByRole("button", { name: /Take 4 toward Centre at .* instead.*Arrives/ });
+      fireEvent.click(choice);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(candidate);
+      now.mockReturnValue(Date.parse(candidate.departureTime) + 1_000);
+      fireEvent.click(choice);
       expect(onSelect).toHaveBeenCalledExactlyOnceWith(candidate);
     } finally {
       now.mockRestore();
@@ -163,7 +172,8 @@ describe("RouteResults", () => {
     const batterySaver = searchPowerMode === "battery-saver";
     vi.stubEnv("VITE_PTN_SHOW_JOURNEY_ALTERNATIVES", "1");
     const primary = makeItinerary();
-    const now = vi.spyOn(serverTime, "now").mockReturnValue(Date.parse(primary.departureTime) + (batterySaver ? 60_000 : -60_000));
+    const selectionTime = Date.parse(primary.departureTime) + (batterySaver ? 60_000 : -60_000);
+    const now = vi.spyOn(serverTime, "now").mockReturnValue(selectionTime);
     Object.assign(primary.legs[0], {
       tripId: "original", routeId: "42", boardStopIdx: 0, alightStopIdx: 1,
       patternStopIds: ["A", "B"],
@@ -193,6 +203,10 @@ describe("RouteResults", () => {
       expect(findLaterPlans).toHaveBeenCalledExactlyOnceWith(new Date(batterySaver ? "2026-03-03T10:01:00Z" : "2026-03-03T10:00:01Z"), expect.any(AbortSignal),
         { routeId: "42", boardStopId: "A", alightStopId: "B", direct: true });
       expect(onSelect).toHaveBeenCalledExactlyOnceWith(later);
+      now.mockReturnValue(Date.parse(later.departureTime) + 1_000);
+      fireEvent.click(laterChoice);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(later);
+      now.mockReturnValue(selectionTime);
       if (batterySaver) {
         expect(findDifferentPlans).not.toHaveBeenCalled();
         expect(subscribe).not.toHaveBeenCalledWith("43", expect.any(Function));

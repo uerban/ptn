@@ -58,7 +58,7 @@ export function LaterJourney({
   const showAlternative = needsFallback || (canRequest && requested);
   const canProbe = (needsFallback && !batterySaver) || (canRequest && requested);
   const constraints = { earliestLeaveMs: departAtMs ?? -Infinity, arriveByMs };
-  const eligible = (plan: Itinerary, state: ReturnType<typeof useRtStore.getState>) => {
+  const eligible = (plan: Itinerary, state: ReturnType<typeof useRtStore.getState>, nowMs = referenceNowMs) => {
     if (!plan.legs.every((leg) => {
       const live = leg.tripId ? state.getTripDelay(leg.tripId) : null;
       return !live || (!live.cancelled && !live.deleted && live.delaySeconds === (leg.appliedDelaySeconds ?? 0));
@@ -66,7 +66,7 @@ export function LaterJourney({
     // The planner anchors an access walk at the lookup time. It can still
     // be retimed until there is no longer enough time to reach the first ride.
     const { catchStatus } = deriveItineraryDisplay(plan, {
-      referenceNowMs: Math.max(referenceNowMs, constraints.earliestLeaveMs),
+      referenceNowMs: Math.max(nowMs, constraints.earliestLeaveMs),
       bufferSeconds, runSpeedRatio,
     });
     return catchStatus === "on-time" || catchStatus === "tight" || catchStatus === "hurry";
@@ -166,7 +166,7 @@ export function LaterJourney({
     referenceNowMs, bufferSeconds, runSpeedRatio, earliestLeaveMs: departAtMs,
   })).departureTime, formattingLocale, feedTz);
   const selectEligible = (plan: Itinerary) => {
-    if (eligible(plan, useRtStore.getState())) onSelect(plan);
+    if (eligible(plan, useRtStore.getState(), serverTime.now())) onSelect(plan);
   };
   return (
     <div className="flex flex-col items-start gap-1 px-3 pb-2">

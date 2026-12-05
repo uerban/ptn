@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Itinerary, Leg } from "@pt/shared";
 import { useTranslation } from "../../../i18n/index.ts";
 import { interchangeableRide } from "../../../services/verifiedLaterJourney.ts";
+import { serverTime } from "../../../services/serverTime.ts";
 import { useRtStore } from "../../../stores/rtStore.ts";
 import { formatTime } from "./format.ts";
 
@@ -69,7 +70,9 @@ export function InterchangeableDeparture({ itineraries, onSelect, earliestLeaveM
         {choices.map(({ candidate, ride }) => (
           <li key={ride.routeId}>
             <button type="button" className="text-left text-sm text-accent underline" onClick={() => {
-              if (matchesRealtime(candidate)) onSelect(candidate);
+              if (matchesRealtime(candidate) && interchangeableRide(primary, candidate, {
+                earliestLeaveMs: Math.max(earliestLeaveMs, serverTime.now()), arriveByMs,
+              })) onSelect(candidate);
             }}>
               {t("search.alternate_ride", "Take {line} toward {headsign} at {time} instead")
                 .replace("{line}", ride.routeShortName ?? "").replace("{headsign}", ride.headsign ?? "")
