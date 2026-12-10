@@ -289,8 +289,9 @@ describe("resolveDepartureOnDevice", () => {
   it("resolves the instant through the bundle's own service-day origins", async () => {
     const resolveTime = vi.fn(async () => ({ serviceDate: "20260329", timeOriginUnix: 1774731600, departureSecs: 5400 }));
     const ptRouter = { ...router(), resolveTime };
-    const result = await resolveDepartureOnDevice(1774743000, context({ ptRouter }));
-    expect(resolveTime).toHaveBeenCalledWith(1774743000);
+    const assertCurrent = vi.fn();
+    const result = await resolveDepartureOnDevice(1774743000, context({ ptRouter, assertCurrent }));
+    expect(resolveTime).toHaveBeenCalledWith(1774743000, assertCurrent);
     expect(result).toEqual({ serviceDate: "20260329", timeOriginUnix: 1774731600, departureSecs: 5400 });
   });
 

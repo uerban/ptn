@@ -226,6 +226,27 @@ describe("buildPtRouter on the worker path", () => {
     expect(worker.terminated).toBe(true);
   });
 
+  it("skips a retired service-time lookup without advancing it ahead of an active plan", async () => {
+    ptRouterPlanMock.mockReturnValue([]);
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const first = planWithWasm(router, QUERY, "20260523");
+
+    let retired = false;
+    const queued = router.resolveTime(1, () => {
+      if (retired) throw new Error("search retired");
+    });
+    const queuedResult = expect(queued).rejects.toThrow("search retired");
+    const last = planWithWasm(router, QUERY, "20260523");
+    retired = true;
+
+    await expect(first).resolves.toEqual([]);
+    await queuedResult;
+    await expect(last).resolves.toEqual([]);
+    expect(latestWorker().received.map((request) => request.op)).toEqual(["init", "plan", "plan"]);
+    expect(ptRouterResolveTimeMock).not.toHaveBeenCalled();
+    router.free();
+  });
+
   it("free() with nothing in flight terminates the worker at once", async () => {
     const router = await buildPtRouter(new Uint8Array([1]));
     router.free();
