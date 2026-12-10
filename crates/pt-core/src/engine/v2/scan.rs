@@ -304,7 +304,7 @@ pub fn plan_v2_with_first_ride<B>(
 where
     B: AsRef<[u8]> + Send + Sync + 'static,
 {
-    plan_impl(
+    complete_sync(plan_impl(
         reader,
         index,
         transfers,
@@ -313,7 +313,8 @@ where
         true,
         true,
         Some(first_ride),
-    )
+        None,
+    ))
     .map(|(out, _)| out)
 }
 
@@ -332,13 +333,55 @@ pub(crate) fn plan_v2_with<B>(
 where
     B: AsRef<[u8]> + Send + Sync + 'static,
 {
+    complete_sync(plan_impl(
+        reader, index, transfers, query, abort, cutoff, shortcuts, None, None,
+    ))
+}
+
+fn complete_sync<F: core::future::Future>(future: F) -> F::Output {
+    let mut future = core::pin::pin!(future);
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        core::task::Poll::Ready(result) => result,
+        core::task::Poll::Pending => {
+            unreachable!("synchronous scan supplied a ready round callback")
+        }
+    }
+}
+
+type RoundCheck<'a> = core::pin::Pin<
+    alloc::boxed::Box<dyn core::future::Future<Output = Result<bool, EngineError>> + 'a>,
+>;
+
+/// Run the v2 scan with an asynchronous cancellation check at each round boundary.
+pub async fn plan_v2_interruptible<'a, B>(
+    reader: &Reader<B>,
+    index: &Index,
+    transfers: Option<&Transfers>,
+    query: &Query,
+    first_ride: Option<FirstRide>,
+    mut check: impl FnMut() -> RoundCheck<'a>,
+) -> Result<Vec<Itinerary>, EngineError>
+where
+    B: AsRef<[u8]> + Send + Sync + 'static,
+{
     plan_impl(
-        reader, index, transfers, query, abort, cutoff, shortcuts, None,
+        reader,
+        index,
+        transfers,
+        query,
+        None,
+        true,
+        true,
+        first_ride,
+        Some(&mut check),
     )
+    .await
+    .map(|(out, _)| out)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_impl<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
+async fn plan_impl<'a, 'callback, B>(
     reader: &'a Reader<B>,
     index: &'a Index,
     transfers: Option<&'a Transfers>,
@@ -347,7 +390,11 @@ fn plan_impl<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
     cutoff: bool,
     shortcuts: bool,
     first_ride: Option<FirstRide>,
-) -> Result<(Vec<Itinerary>, usize), EngineError> {
+    mut check: Option<&mut dyn FnMut() -> RoundCheck<'callback>>,
+) -> Result<(Vec<Itinerary>, usize), EngineError>
+where
+    B: AsRef<[u8]> + Send + Sync + 'static,
+{
     let v2 = index.v2.as_deref().ok_or(EngineError::UnsupportedVersion)?;
     let frame = time::query_frame(reader, query.date, query.departure_secs, v2.max_event_secs)?;
     let n = time::routable_dates(reader);
@@ -459,6 +506,11 @@ fn plan_impl<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
 
     let max_rounds = query.max_rounds.unwrap_or(RAPTOR_MAX_ROUNDS);
     for k in 1..=max_rounds {
+        if let Some(check) = check.as_mut() {
+            if check().await? {
+                return Err(EngineError::Aborted);
+            }
+        }
         if let Some(flag) = abort {
             if flag.load(core::sync::atomic::Ordering::Relaxed) {
                 return Err(EngineError::Aborted);

@@ -51,7 +51,7 @@ class FakeWorker {
   onmessageerror: (() => void) | null = null;
   terminated = false;
   readonly url: string;
-  readonly received: PtRouterRequest[] = [];
+  readonly received: (PtRouterRequest | { id: number; op: "cancel" })[] = [];
   private readonly handle = createPtRouterHost(FakeWorker.loadWasm);
 
   constructor(url: URL | string) {
@@ -59,10 +59,14 @@ class FakeWorker {
     FakeWorker.instances.push(this);
   }
 
-  postMessage(message: PtRouterRequest, transfer: Transferable[] = []): void {
+  postMessage(message: PtRouterRequest | { id: number; op: "cancel" }, transfer: Transferable[] = []): void {
     if (this.terminated) return;
     const received = structuredClone(message, { transfer });
     this.received.push(received);
+    if (received.op === "cancel") {
+      this.handle.cancel(received.id);
+      return;
+    }
     void this.handle(received).then((reply) => {
       if (!this.terminated) this.onmessage?.({ data: structuredClone(reply) } as MessageEvent<PtRouterReply>);
     });
@@ -224,6 +228,30 @@ describe("buildPtRouter on the worker path", () => {
     expect(worker.received.filter((request) => request.op === "plan")).toHaveLength(2);
     expect(ptRouterPlanMock).toHaveBeenCalledTimes(2);
     expect(worker.terminated).toBe(true);
+  });
+
+  it("cancels the posted plan by ID and skips an aborted queued plan", async () => {
+    ptRouterPlanMock.mockReturnValue([]);
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const active = new AbortController();
+    const queued = new AbortController();
+    const first = planWithWasm(router, QUERY, "20260523", undefined, active.signal);
+    const second = planWithWasm(router, QUERY, "20260523", undefined, queued.signal);
+    const last = planWithWasm(router, QUERY, "20260523");
+    const firstResult = expect(first).rejects.toThrow("Aborted");
+    const secondResult = expect(second).rejects.toThrow();
+    active.abort();
+    queued.abort();
+    await firstResult;
+    await secondResult;
+    await expect(last).resolves.toEqual([]);
+    expect(latestWorker().received.map(({ id, op }) => ({ id, op }))).toEqual([
+      { id: 0, op: "init" }, { id: 1, op: "plan" },
+      { id: 1, op: "cancel" }, { id: 2, op: "plan" },
+    ]);
+    expect(ptRouterPlanMock).toHaveBeenCalledTimes(1);
+    expect(router.isAlive()).toBe(true);
+    router.free();
   });
 
   it("skips a retired service-time lookup without advancing it ahead of an active plan", async () => {

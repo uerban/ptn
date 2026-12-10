@@ -6,7 +6,7 @@ import initWasm, { PtRouter } from "@pt/wasm";
 import { createPtRouterHost, type PtRouterRequest, type PtWasmModule } from "./ptRouterWorkerHost.ts";
 
 type WorkerScope = {
-  onmessage: ((event: MessageEvent<PtRouterRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<PtRouterRequest | { op: "cancel"; id: number }>) => void) | null;
   postMessage(message: unknown): void;
 };
 
@@ -16,6 +16,10 @@ const handle = createPtRouterHost(async () => (
 ));
 
 scope.onmessage = (event) => {
+  if (event.data.op === "cancel") {
+    handle.cancel(event.data.id);
+    return;
+  }
   void handle(event.data).then((reply) => {
     try {
       scope.postMessage(reply);

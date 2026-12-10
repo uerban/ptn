@@ -8,6 +8,7 @@ compile_error!("temporal-direct-r3 and temporal-direct-m4 are mutually exclusive
 
 use std::cell::Cell;
 
+use js_sys::futures as wasm_bindgen_futures;
 use pt_core::{Index, PatternMode, Reader, ScanState, Transfers};
 use wasm_bindgen::prelude::*;
 
@@ -133,6 +134,49 @@ impl PtRouter {
             ),
         }
         .map_err(|e| JsError::new(&format!("pt-core engine error: {:?}", e)))?;
+        output::project(&self.reader, &itineraries)
+    }
+
+    pub async fn plan_interruptible(
+        &mut self,
+        query: JsValue,
+        check: js_sys::Function,
+    ) -> Result<JsValue, JsError> {
+        if self.dropped.get() {
+            return Err(JsError::new(
+                "plan_interruptible() called on freed PtRouter",
+            ));
+        }
+        if !self.reader.is_v2() {
+            return self.plan(query);
+        }
+        let wq = query::deserialize_query(query)?;
+        let first_ride = wq
+            .first_ride
+            .as_ref()
+            .map(|ride| ride.resolve(&self.reader))
+            .transpose()?;
+        let q = query::build_engine_query(&self.reader, wq)?;
+        let itineraries = pt_core::engine::v2::plan_v2_interruptible(
+            &self.reader,
+            &self.index,
+            self.transfers.as_ref(),
+            &q,
+            first_ride,
+            || {
+                Box::pin(async {
+                    let pending = check
+                        .call0(&JsValue::UNDEFINED)
+                        .map_err(|_| pt_core::EngineError::Aborted)?;
+                    let result = js_sys::Promise::resolve(&pending)
+                        .await
+                        .map_err(|_| pt_core::EngineError::Aborted)?;
+                    Ok(result.as_bool() != Some(false))
+                })
+            },
+        )
+        .await
+        .map_err(|error| JsError::new(&format!("pt-core engine error: {:?}", error)))?;
         output::project(&self.reader, &itineraries)
     }
 

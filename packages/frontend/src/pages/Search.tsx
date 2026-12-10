@@ -145,7 +145,7 @@ interface OnDeviceSearchRun {
   query: readonly unknown[];
   routerReadyAtStart: boolean;
   pending: boolean;
-  cancelled: boolean;
+  controller: AbortController;
 }
 
 function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -374,7 +374,7 @@ export function SearchPage() {
   // Retries can keep the same query fields. Fence callbacks by execution too.
   const planningAttemptRef = useRef<object | null>(null);
   const beginPlanningAttempt = useCallback(() => {
-    if (onDeviceSearchRef.current) onDeviceSearchRef.current.cancelled = true;
+    onDeviceSearchRef.current?.controller.abort();
     const attempt = {};
     planningAttemptRef.current = attempt;
     return attempt;
@@ -384,7 +384,7 @@ export function SearchPage() {
   useEffect(() => {
     const ref = onDeviceSearchRef;
     return () => {
-      if (ref.current) ref.current.cancelled = true;
+      ref.current?.controller.abort();
       ref.current = null;
       planningAttemptRef.current = null;
       remotePrimaryFiredRef.current = null;
@@ -716,7 +716,7 @@ export function SearchPage() {
     // an unchanged query, a new search would only repeat it and drop its
     // result: keep it. Every other re-run supersedes the search in flight.
     if (ptRouterReady && prev?.pending && !prev.routerReadyAtStart && sameValues(prev.query, query)) return;
-    if (prev) prev.cancelled = true;
+    prev?.controller.abort();
     onDeviceSearchRef.current = null;
     if (!fromEndpoint || !toEndpoint) {
       planningAttemptRef.current = null;
@@ -790,7 +790,7 @@ export function SearchPage() {
     // re-fire never happens, and the original engine-error surface
     // remains — which is what wasm-engine-failure.spec.ts asserts.
     beginPlanningAttempt();
-    const run: OnDeviceSearchRun = { query, routerReadyAtStart: ptRouterReady, pending: true, cancelled: false };
+    const run: OnDeviceSearchRun = { query, routerReadyAtStart: ptRouterReady, pending: true, controller: new AbortController() };
     let delegatedToRemote = false;
     setLoading(true);
     setSearchError(null);
@@ -807,9 +807,9 @@ export function SearchPage() {
       const toCoord: LatLon = { lat: toEndpoint.lat, lon: toEndpoint.lon };
       useRoutingStore
         .getState()
-        .search(fromEndpoint, toEndpoint, departureTime, { isActive: () => !run.cancelled })
+        .search(fromEndpoint, toEndpoint, departureTime, { signal: run.controller.signal, isActive: () => !run.controller.signal.aborted })
         .then(() => {
-          if (run.cancelled) return;
+          if (run.controller.signal.aborted) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
           // Auto-re-runs on the server when the ON-DEVICE attempt fails or is
           // empty (the setting is the standing choice).
@@ -843,10 +843,10 @@ export function SearchPage() {
           return convertRaptorResults(results, departureTime, fromCoord, toCoord, feedTz, serviceDateYmdFor(departureTime, feedTz), endpointLabels);
         })
         .then((converted) => {
-          if (!run.cancelled && converted) setItineraries(converted);
+          if (!run.controller.signal.aborted && converted) setItineraries(converted);
         })
         .catch((err) => {
-          if (run.cancelled) return;
+          if (run.controller.signal.aborted) return;
           // A stale wasm init means a reset/city-switch/refresh superseded this
           // search; a fresh one is already in flight. Drop it silently — do NOT
           // show an error surface.
@@ -856,7 +856,7 @@ export function SearchPage() {
         })
         .finally(() => {
           run.pending = false;
-          if (!run.cancelled && !delegatedToRemote) setLoading(false);
+          if (!run.controller.signal.aborted && !delegatedToRemote) setLoading(false);
         });
     } else {
       // Non-RAPTOR adapters removed — all search goes through on-device RAPTOR.

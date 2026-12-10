@@ -128,7 +128,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
       await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(2));
       const [remoteArgs, localArgs] = searchSpy.mock.calls;
       expect(remoteArgs[3]).toEqual({ remote: true, isActive: expect.any(Function) });
-      expect(localArgs[3]).toEqual({ isActive: expect.any(Function) });
+      expect(localArgs[3]).toEqual({ isActive: expect.any(Function), signal: expect.any(AbortSignal) });
       expect(localArgs[0]).toBe(remoteArgs[0]);
       expect(localArgs[1]).toBe(remoteArgs[1]);
       expect(view.container.querySelectorAll(".h-20.animate-pulse")).toHaveLength(3);
@@ -160,7 +160,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
     // the engine error.
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
     // First (auto) search is local — no remote opt-in.
-    expect(searchSpy.mock.calls[0][3]).toEqual({ isActive: expect.any(Function) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ isActive: expect.any(Function), signal: expect.any(AbortSignal) });
 
     // Offered although nothing is allowed yet: the click is the request.
     const serverButton = await screen.findByTestId("engine-failure-search-server");

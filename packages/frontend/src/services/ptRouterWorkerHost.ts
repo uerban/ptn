@@ -10,7 +10,7 @@
 
 export type PtRouterRequest =
   | { id: number; op: "init"; bytes: ArrayBuffer; mode: string }
-  | { id: number; op: "plan"; query: unknown }
+  | { id: number; op: "plan"; query: unknown; interruptible?: boolean }
   | { id: number; op: "resolveTime"; departureUnix: number }
   | { id: number; op: "setTransfers"; bytes: ArrayBuffer };
 
@@ -35,6 +35,7 @@ export type PtRouterReply =
 
 interface RawPtRouter {
   plan(query: unknown): unknown;
+  plan_interruptible?(query: unknown, check: () => Promise<boolean>): Promise<unknown>;
   resolveTime(departureUnix: number): unknown;
   setTransfers(bytes: Uint8Array): void;
 }
@@ -63,7 +64,16 @@ function epochNow(): number {
  */
 export function createPtRouterHost(
   loadWasm: () => Promise<PtWasmModule>,
-): (req: PtRouterRequest) => Promise<PtRouterReply> {
+) {
+  // Cancel messages bypass the request queue. Only the matching plan can
+  // observe a cancellation while its scan yields to the worker event loop.
+  const plans = new Map<number, { cancelled: boolean }>();
+  let channel: MessageChannel | undefined;
+  const yieldTask = () => new Promise<void>((resolve) => {
+    channel ??= new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
   let router: RawPtRouter | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -100,12 +110,25 @@ export function createPtRouterHost(
     };
   }
 
-  function call(req: Exclude<PtRouterRequest, { op: "init" }>): PtRouterReply {
+  async function call(req: Exclude<PtRouterRequest, { op: "init" }>): Promise<PtRouterReply> {
     if (!router) return { id: req.id, ok: false, stage: "call", error: "PtRouter not built" };
     try {
       switch (req.op) {
-        case "plan":
-          return { id: req.id, ok: true, value: router.plan(req.query) };
+        case "plan": {
+          const state = plans.get(req.id);
+          const cancelled = (): PtRouterReply => ({
+            id: req.id, ok: false, stage: "call", error: "Aborted",
+          });
+          if (state?.cancelled) return cancelled();
+          if (!state || !router.plan_interruptible) {
+            return { id: req.id, ok: true, value: router.plan(req.query) };
+          }
+          const value = await router.plan_interruptible(req.query, async () => {
+            await yieldTask();
+            return state.cancelled;
+          });
+          return state.cancelled ? cancelled() : { id: req.id, ok: true, value };
+        }
         case "resolveTime":
           return { id: req.id, ok: true, value: router.resolveTime(req.departureUnix) };
         case "setTransfers":
@@ -117,9 +140,16 @@ export function createPtRouterHost(
     }
   }
 
-  return (req) => {
+  const handle = (req: PtRouterRequest) => {
+    if (req.op === "plan" && req.interruptible) plans.set(req.id, { cancelled: false });
     const reply = queue.then(() => (req.op === "init" ? init(req) : call(req)));
-    queue = reply;
+    queue = reply.then(() => plans.delete(req.id), () => plans.delete(req.id));
     return reply;
   };
+  return Object.assign(handle, {
+    cancel(id: number) {
+      const state = plans.get(id);
+      if (state) state.cancelled = true;
+    },
+  });
 }

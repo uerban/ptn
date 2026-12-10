@@ -20,6 +20,7 @@ import {
 export interface WasmPlanContext {
   /** Recheck search ownership before posting work to the ready router. */
   assertCurrent?: () => void;
+  signal?: AbortSignal;
   /** City the search targets — used to build/await the right wasm router. */
   cityId: string;
   /** Store's current router handle. Advisory only: `ensureWasmReady` is
@@ -187,5 +188,5 @@ export async function planOnDevice(
   ctx: WasmPlanContext,
   date: string,
 ): Promise<RaptorItinerary[]> {
-  return withOnDeviceRouter(ctx, (router) => planWithWasm(router, query, date, ctx.assertCurrent));
+  return withOnDeviceRouter(ctx, (router) => planWithWasm(router, query, date, ctx.assertCurrent, ctx.signal));
 }

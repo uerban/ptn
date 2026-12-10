@@ -59,6 +59,7 @@ export interface BackendAssistConfig {
 export interface SearchConfig {
   /** Stop scheduling stages once the caller no longer owns this search. */
   assertCurrent?: () => void;
+  signal?: AbortSignal;
   raptorIndex: RaptorIndex;
   /** Explicit local diagnostic observer; absent by default. */
   finalizationCapture?: (record: FinalizationCapture) => void;
@@ -182,6 +183,7 @@ export class SearchOrchestrator {
       ensureWasmReady: s.ensureWasmReady,
       getInitGeneration: s.getInitGeneration,
       assertCurrent: this.config.assertCurrent,
+      signal: this.config.signal,
     };
   }
 

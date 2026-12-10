@@ -101,7 +101,7 @@ interface RoutingState {
    * `opts.remote` opts this single search into the gated pt-serve remote
    * planner (the per-event "Search on the server" consent; ).
    */
-  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; firstRide?: FirstRideConstraint & { direct: boolean } }) => Promise<RtComposedItinerary[] | void>;
+  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; signal?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; firstRide?: FirstRideConstraint & { direct: boolean } }) => Promise<RtComposedItinerary[] | void>;
   probeLiveTransfer: (request: LiveTransferProbe) => Promise<{ journey: RtComposedItinerary; queryTime: Date } | null>;
   setRanking: (ranking: RankingCriteria) => void;
   setBackendAssist: (enabled: boolean) => void;
@@ -163,10 +163,11 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
     return journey ? { journey, queryTime: at } : null;
   },
 
-  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; firstRide?: FirstRideConstraint & { direct: boolean } }) {
+  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; signal?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; firstRide?: FirstRideConstraint & { direct: boolean } }) {
     const probe = opts?.probe;
     const token = probe ? latestSearchToken : ++latestSearchToken;
-    const isCurrent = () => token === latestSearchToken && !probe?.aborted && (opts?.isActive?.() ?? true);
+    const signal = opts?.signal ?? probe;
+    const isCurrent = () => token === latestSearchToken && !signal?.aborted && (opts?.isActive?.() ?? true);
     if (!isCurrent()) return;
     const data = captureCityData();
     const {raptorIndex, loadedCityId} = useGtfsDataStore.getState();
@@ -226,6 +227,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         }
       }
       const config: SearchConfig = {
+        signal,
         assertCurrent: () => {
           if (!isCurrent()) throw new StaleWasmInitError();
           data.assertCurrent();
