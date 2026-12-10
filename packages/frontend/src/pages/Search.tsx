@@ -18,6 +18,8 @@ import { searchResultSubtext } from "../services/searchResultSubtext.ts";
 import { pluralize } from "../i18n/plurals.ts";
 import { useSettingsStore } from "../stores/settingsStore.ts";
 import { useRoutingStore } from "../stores/routingStore.ts";
+import { useRtStore } from "../stores/rtStore.ts";
+import { NEXT_DEPARTURE_FRESHNESS_WINDOW_MS } from "../services/nextDeparture.ts";
 import { StaleWasmInitError } from "../services/raptorWasm.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
 import { useCityStore } from "../stores/cityStore.ts";
@@ -196,7 +198,24 @@ function suggestionEndpoint(suggestion: SearchSuggestion): { ep: BaseEndpoint; n
 export function SearchPage() {
   const presentationText = usePresentationText();
   const navigate = useNavigate();
-  const tripStart = useTripStart(useCallback(() => navigate("/"), [navigate]));
+  const [unavailableTrip, setUnavailableTrip] = useState<"cancelled" | "removed" | null>(null);
+  const canStartTrip = useCallback((itinerary: Itinerary) => {
+    const live = useRtStore.getState();
+    const now = Date.now();
+    for (const leg of itinerary.legs) {
+      if (!leg.tripId) continue;
+      const update = live.getTripDelay(leg.tripId);
+      const receivedAt = live.getReceivedAt(leg.tripId);
+      const fresh = receivedAt === null || now - receivedAt < NEXT_DEPARTURE_FRESHNESS_WINDOW_MS;
+      if (update?.deleted || (update?.cancelled && fresh)) {
+        setUnavailableTrip(update.deleted ? "removed" : "cancelled");
+        return false;
+      }
+    }
+    setUnavailableTrip(null);
+    return true;
+  }, []);
+  const tripStart = useTripStart(useCallback(() => navigate("/"), [navigate]), undefined, canStartTrip);
   const [searchParams] = useSearchParams();
   const { location: userLocation, loading: locating, error: locationError } = useGeolocation();
   const requestedGpsField = useRef<"from" | "to" | null>(null);
@@ -1288,6 +1307,10 @@ export function SearchPage() {
     }
   }, []);
 
+  useEffect(() => {
+    setUnavailableTrip(null);
+  }, [fromEndpoint, toEndpoint, paginationTime]);
+
   function handleItinerarySelect(itinerary: Itinerary) {
     tripStart.request(itinerary);
   }
@@ -1728,6 +1751,13 @@ export function SearchPage() {
           normalResults
         )}
       </div>
+      {unavailableTrip && (
+        <div role="alert" className="px-4 py-2 text-sm text-danger">
+          {unavailableTrip === "removed"
+            ? t("trip.removed", "This trip is no longer scheduled")
+            : t("trip.cancelled", "This trip is cancelled")}
+        </div>
+      )}
       {tripStart.dialog}
     </div>
   );

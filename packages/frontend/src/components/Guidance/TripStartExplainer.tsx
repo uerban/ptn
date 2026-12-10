@@ -90,6 +90,7 @@ export interface TripStart {
 export function useTripStart(
   onStarted: () => void,
   pending: () => Promise<TripStartPrompts> = pendingTripStartPrompts,
+  canStart?: (itinerary: Itinerary) => boolean,
 ): TripStart {
   const [open, setOpen] = useState<{ itinerary: Itinerary; prompts: TripStartPrompts } | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -106,27 +107,31 @@ export function useTripStart(
 
   const start = useCallback(
     (itinerary: Itinerary) => {
+      if (canStart && !canStart(itinerary)) return false;
       beginTrip(itinerary);
       onStarted();
+      return true;
     },
-    [onStarted],
+    [canStart, onStarted],
   );
 
   const request = useCallback(
     (itinerary: Itinerary) => {
+      if (canStart && !canStart(itinerary)) return;
       openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       void pending().then((prompts) => {
-        if (prompts.location || prompts.notifications) setOpen({ itinerary, prompts });
-        else start(itinerary);
+        if (prompts.location || prompts.notifications) {
+          if (!canStart || canStart(itinerary)) setOpen({ itinerary, prompts });
+        } else start(itinerary);
       });
     },
-    [pending, start],
+    [canStart, pending, start],
   );
 
   const confirm = useCallback(() => {
     if (!open) return;
     setOpen(null);
-    start(open.itinerary);
+    if (!start(open.itinerary)) restoreFocusRef.current = true;
   }, [open, start]);
 
   const cancel = useCallback(() => {

@@ -77,11 +77,13 @@ describe("pendingTripStartPrompts", () => {
 function Harness({
   onStarted,
   pending,
+  canStart,
 }: {
   onStarted: () => void;
   pending: () => Promise<{ location: boolean; notifications: boolean }>;
+  canStart?: () => boolean;
 }) {
-  const tripStart = useTripStart(onStarted, pending);
+  const tripStart = useTripStart(onStarted, pending, canStart);
   return (
     <>
       <button type="button" onClick={() => tripStart.request(ITINERARY)}>
@@ -123,6 +125,23 @@ describe("useTripStart", () => {
     expect(onStarted).toHaveBeenCalledTimes(1);
     expect(useGuidanceStore.getState().phase).toBe("navigating");
     expect(screen.queryByTestId("trip-start-explainer")).toBeNull();
+  });
+
+  it("rechecks the selected trip before confirming and restores focus if it became unavailable", async () => {
+    const onStarted = vi.fn();
+    const canStart = vi.fn().mockReturnValue(true);
+    render(<Harness onStarted={onStarted} canStart={canStart}
+      pending={async () => ({ location: true, notifications: false })} />);
+    const opener = screen.getByText("choose");
+    opener.focus();
+    fireEvent.click(opener);
+    const confirm = await screen.findByTestId("trip-start-confirm");
+    canStart.mockReturnValue(false);
+    fireEvent.click(confirm);
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(calls.request).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("trip-start-explainer")).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 
   it("lists only the prompt that would appear", async () => {
