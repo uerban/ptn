@@ -372,24 +372,28 @@ export function SearchPage() {
   const ptRouterReady = useGtfsDataStore((s) => s.ptRouter !== null);
   const onDeviceSearchRef = useRef<OnDeviceSearchRun | null>(null);
   // Retries can keep the same query fields. Fence callbacks by execution too.
-  const planningAttemptRef = useRef<object | null>(null);
+  const planningAttemptRef = useRef<AbortController | null>(null);
+  const retirePlanningAttempt = useCallback(() => {
+    const attempt = planningAttemptRef.current;
+    planningAttemptRef.current = null;
+    attempt?.abort();
+  }, []);
   const beginPlanningAttempt = useCallback(() => {
-    onDeviceSearchRef.current?.controller.abort();
-    const attempt = {};
+    retirePlanningAttempt();
+    const attempt = new AbortController();
     planningAttemptRef.current = attempt;
     return attempt;
-  }, []);
+  }, [retirePlanningAttempt]);
   // The auto-search effect keeps a waiting search across its own re-run, so
   // its cleanup does not cancel; the search is cancelled here on unmount.
   useEffect(() => {
     const ref = onDeviceSearchRef;
     return () => {
-      ref.current?.controller.abort();
       ref.current = null;
-      planningAttemptRef.current = null;
+      retirePlanningAttempt();
       remotePrimaryFiredRef.current = null;
     };
-  }, []);
+  }, [retirePlanningAttempt]);
   useEffect(() => {
     if (preferredAdapter === "raptor") {
       useGtfsDataStore.getState().init(cityId);
@@ -592,7 +596,7 @@ export function SearchPage() {
     const runOnDeviceFallback = () => {
       useRoutingStore
         .getState()
-        .search(fromEndpoint, toEndpoint, departureTime, { isActive: () => !stale() })
+        .search(fromEndpoint, toEndpoint, departureTime, { signal: attempt.signal, isActive: () => !stale() })
         .then(() => {
           if (stale()) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
@@ -719,7 +723,7 @@ export function SearchPage() {
     prev?.controller.abort();
     onDeviceSearchRef.current = null;
     if (!fromEndpoint || !toEndpoint) {
-      planningAttemptRef.current = null;
+      retirePlanningAttempt();
       remotePrimaryFiredRef.current = null;
       return;
     }
@@ -745,7 +749,7 @@ export function SearchPage() {
       // synchronous syncing=true set by the init effect that runs first.
       const { syncing, raptorIndex, loadedCityId } = useGtfsDataStore.getState();
       if (!raptorIndex || syncing || loadedCityId !== cityId) {
-        planningAttemptRef.current = null;
+        retirePlanningAttempt();
         remotePrimaryFiredRef.current = null;
         return;
       }
@@ -768,7 +772,7 @@ export function SearchPage() {
       return;
     }
     if (transitousRemotePrimary) {
-      planningAttemptRef.current = null;
+      retirePlanningAttempt();
       remotePrimaryFiredRef.current = null;
       setLoading(false);
       setSearchError(null);
@@ -789,8 +793,8 @@ export function SearchPage() {
     // above. On the failure path (503 / corrupt bytes) ptRouter stays null,
     // re-fire never happens, and the original engine-error surface
     // remains — which is what wasm-engine-failure.spec.ts asserts.
-    beginPlanningAttempt();
-    const run: OnDeviceSearchRun = { query, routerReadyAtStart: ptRouterReady, pending: true, controller: new AbortController() };
+    const controller = beginPlanningAttempt();
+    const run: OnDeviceSearchRun = { query, routerReadyAtStart: ptRouterReady, pending: true, controller };
     let delegatedToRemote = false;
     setLoading(true);
     setSearchError(null);
@@ -866,7 +870,7 @@ export function SearchPage() {
       setLoading(false);
     }
 
-}, [fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels, beginPlanningAttempt]);
+}, [fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels, beginPlanningAttempt, retirePlanningAttempt]);
 
   // The RECOVERY affordance (engine-failure "Search on the server") is the no-wasm user's only
   // route — never gated on the availability probe. If the source is truly down, the real plan()

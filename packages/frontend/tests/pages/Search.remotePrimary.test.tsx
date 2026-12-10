@@ -309,7 +309,28 @@ describe("Search remote-primary flow", () => {
     // Two calls: remote first, then on-device fallback.
     expect(searchSpy).toHaveBeenCalledTimes(2);
     expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, isActive: expect.any(Function) });
-    expect(searchSpy.mock.calls[1][3]).toEqual({ isActive: expect.any(Function) });
+    expect(searchSpy.mock.calls[1][3]).toEqual({ isActive: expect.any(Function), signal: expect.any(AbortSignal) });
+  });
+
+  it("aborts the pending on-device fallback when Search unmounts", async () => {
+    let finishFallback = () => {};
+    const search = vi.fn(async (_from, _to, _at, opts?: { remote?: boolean; signal?: AbortSignal }) => {
+      if (opts?.remote) {
+        useRoutingStore.setState({ results: [], error: "server unavailable", loading: false });
+        return;
+      }
+      await new Promise<void>((resolve) => { finishFallback = resolve; });
+    });
+    useRoutingStore.setState({ search });
+    const mounted = renderSearch();
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+    const signal = search.mock.calls[1]?.[3]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    mounted.unmount();
+
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finishFallback());
   });
 
   // (5) remote rejection, offline → fallback-offline banner.
