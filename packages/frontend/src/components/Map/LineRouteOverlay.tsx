@@ -446,6 +446,7 @@ export function LineRouteOverlay({ map }: LineRouteOverlayProps) {
             cityName={cityName}
             targets={alertTargets}
             includePartial
+            collapsible
             surface="line-view"
           />
         </div>
