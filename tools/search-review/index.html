@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5ciqS6Hkuuzu6s6eLCJqk6pV4wFAamPmxYJjWBc8fbo='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zdrm3yLgnZY9EIoQWJ5f5P/4rfIWGEkvtbxYG0VRgVA='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>PTN journey review</title>
 <style>
 :root{font:16px/1.5 system-ui,sans-serif;color:#172235;background:#f3f5f8;color-scheme:light}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}main{max-width:1320px;margin:auto;padding:24px}h1{margin:0;font-size:1.8rem}h2{font-size:1.2rem;margin:0 0 12px}h3{font-size:1rem}p{margin:8px 0}header{margin-bottom:20px}.muted,small{color:#536174}.toolbar,.navigation,.context{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.panel,.candidate{background:white;border:1px solid #d6dde7;border-radius:12px;padding:18px;margin:14px 0}.toolbar label{min-width:170px}label{display:block;font-weight:600}input,select,textarea,button{font:inherit}input,select,textarea{display:block;max-width:100%;padding:7px;border:1px solid #9ba9bc;border-radius:5px;background:white;color:inherit}textarea{width:100%;min-height:90px}button{cursor:pointer;padding:8px 14px;border:1px solid #8b9ab0;border-radius:6px;background:#fff;color:inherit}button.primary{background:#235edf;border-color:#235edf;color:white}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid #f2b600;outline-offset:2px}#status{min-height:1.5em;padding:8px 0}#status.error{color:#a02020;font-weight:600}.candidates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px}.candidate{margin:0}.timeline{padding-left:20px;list-style:circle}.timeline li{border-left:3px solid #235edf;margin:12px 0;padding-left:12px;overflow-wrap:anywhere}.timeline li.walk{border-color:#218546}.metric{font-variant-numeric:tabular-nums}.reasons{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0}.reasons label{font-weight:400}.reasons input{display:inline}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;background:#f3f5f8;padding:12px}details{margin-top:12px}summary{cursor:pointer;font-weight:600}.history li{margin:10px 0;overflow-wrap:anywhere}.badge{background:#edf2ff;color:#183b80;border-radius:4px;padding:2px 7px}#workspace[hidden]{display:none}.review-grid{display:grid;grid-template-columns:2fr 1fr;gap:16px}.review-grid .panel{margin-top:0}fieldset{border:0;padding:0;margin:0}legend{font-weight:600;margin-bottom:8px}@media(max-width:800px){main{padding:14px}.review-grid{grid-template-columns:1fr}.toolbar{align-items:stretch}.toolbar label{flex:1}button{min-height:44px}}@media(prefers-color-scheme:dark){:root{color:#e5ebf4;background:#101723;color-scheme:dark}.panel,.candidate,input,select,textarea,button{background:#192333;color:inherit;border-color:#50627a}.muted,small{color:#b0bdd0}pre{background:#101723}.badge{background:#243c65;color:#d3e0ff}#status.error{color:#ffb1a8}}
@@ -422,6 +422,7 @@ function drawFrontendCandidate(card,candidate) {
   for(const [index,leg] of itinerary.legs.entries()) {
     const item=element("li","");if(leg.type==="walk")item.className="walk";
     item.append(element("strong",leg.type==="walk"?"Walk":`Transit ${leg.routeShortName??leg.mode??""}`));
+    if(leg.type==="transit"&&leg.inSeat===true)item.append(element("p","Stay on board"));
     item.append(element("p",`${name(leg.fromStopId)} → ${name(leg.toStopId)}`));
     item.append(element("p",`Captured ${clock(leg.departSecs)}–${clock(leg.arriveSecs)} · ${minutes(leg.arriveSecs-leg.departSecs)}`));
     const scheduled=candidate.evidence.scheduled?.find(value=>value.index===index);
@@ -463,6 +464,7 @@ function drawCandidates(ordered) {
     for(const leg of legs) {
       const item=element("li","");if(leg.type==="walk")item.className="walk";
       item.append(element("strong",leg.type==="walk"?"Walk":`Transit ${leg.routeShortName??leg.mode??""}`));
+      if(leg.type==="transit"&&leg.inSeat===true)item.append(element("p","Stay on board"));
       item.append(element("p",`${stopLabel(leg.fromStopId)} → ${stopLabel(leg.toStopId)}`));
       const estimated=leg.type==="transit"&&leg.approximate===true;
       const marker=estimated?"~":"";

@@ -24,6 +24,10 @@ before(async()=>{
    stops:[{stopId:"A",name:unsafe,latE7:540000000,lonE7:250000000}]})));
   const candidates=[0,1,2].map(index=>({legs:[{type:"transit",routeShortName:index===0?unsafe:String(index),tripId:"hidden-engine-trip",
    fromStopId:"A",toStopId:"B",approximate:index===0,departSecs:3660,arriveSecs:3900+index*60,boardStopIdx:0,alightStopIdx:1}],boardSecs:3660,alightSecs:3900+index*60,transfers:0}));
+  candidates[2].legs[0].toStopId="C";
+  candidates[2].legs.push({type:"transit",routeShortName:"2",fromStopId:"C",toStopId:"B",
+   departSecs:4080,arriveSecs:4200,boardStopIdx:0,alightStopIdx:1,inSeat:true});
+  candidates[2].alightSecs=4200;
   const capture={boundary:"stop-level engine",equivalence:"exact",truncated:false};
   retainRun(root,"fixture",{schemaVersion:1,completion:"success",scope:"stop-level compiled engine",classification:"partial capture",replayVerification:"unverified",
    missingDependencies:["fixture"],unsupported:["pedestrian geometry","real-time composition"],artifacts,
@@ -92,6 +96,7 @@ test("local page preserves blind order, drafts and explicit actions through offl
   assert.match(await estimated.textContent(),/Arrival ~01:05:20 · Full duration ~5 min 20 s/);
   assert.match(await estimated.textContent(),/Waiting ~50 s/);
   assert.equal(await page.getByText("01:01:00–01:06:00 · 5 min",{exact:true}).count(),1);
+  assert.equal(await page.locator(".timeline li:nth-child(2)").getByText("Stay on board",{exact:true}).count(),1);
   const order=await page.locator(".candidate").evaluateAll(nodes=>nodes.map(node=>node.dataset.candidateId));
   await page.locator("#notes").fill(unsafe);
   assert.equal((await exported(page)).sessions[0].actions.length,0,"draft is not an exported opinion");
@@ -100,7 +105,7 @@ test("local page preserves blind order, drafts and explicit actions through offl
   assert.equal(await page.locator("#notes").inputValue(),unsafe);
   await page.locator("#notes").press("Control+Enter");await saved(page);
   assert.ok((await page.locator("#query-summary").textContent()).includes(`${unsafe} (A) → B`));
-  assert.ok((await page.locator(".timeline").first().textContent()).includes(`${unsafe} (A) → B`));
+  assert.equal(await page.locator(".timeline").getByText(`${unsafe} (A) → B`,{exact:true}).count(),2);
   assert.equal(await page.locator("#workspace img").count(),0);
   const committed=await exported(page);await validateReviewActions(committed,bundle);
   assert.equal(committed.sessions[0].actions[0].notes,unsafe);
@@ -195,6 +200,7 @@ test("frontend walking geometry and transit timings render offline and keep comp
   assert.equal(await page.locator("img").count(),0);
   assert.match(await page.locator("#candidates").textContent(),/184.2 m/);
   assert.match(await page.locator("#candidates").textContent(),/Planner 01:00:50–01:04:50/);
+  assert.equal(await page.locator(".timeline li:nth-child(2)").getByText("Stay on board",{exact:true}).count(),2);
   assert.equal(await page.locator("#provenance-data").isVisible(),false);
   assert.equal((await exported(page)).sessions[0].actions.length,0);
   await page.reload();await page.locator(".candidate").first().waitFor();

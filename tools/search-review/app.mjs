@@ -92,6 +92,7 @@ function drawFrontendCandidate(card,candidate) {
   for(const [index,leg] of itinerary.legs.entries()) {
     const item=element("li","");if(leg.type==="walk")item.className="walk";
     item.append(element("strong",leg.type==="walk"?"Walk":`Transit ${leg.routeShortName??leg.mode??""}`));
+    if(leg.type==="transit"&&leg.inSeat===true)item.append(element("p","Stay on board"));
     item.append(element("p",`${name(leg.fromStopId)} → ${name(leg.toStopId)}`));
     item.append(element("p",`Captured ${clock(leg.departSecs)}–${clock(leg.arriveSecs)} · ${minutes(leg.arriveSecs-leg.departSecs)}`));
     const scheduled=candidate.evidence.scheduled?.find(value=>value.index===index);
@@ -133,6 +134,7 @@ function drawCandidates(ordered) {
     for(const leg of legs) {
       const item=element("li","");if(leg.type==="walk")item.className="walk";
       item.append(element("strong",leg.type==="walk"?"Walk":`Transit ${leg.routeShortName??leg.mode??""}`));
+      if(leg.type==="transit"&&leg.inSeat===true)item.append(element("p","Stay on board"));
       item.append(element("p",`${stopLabel(leg.fromStopId)} → ${stopLabel(leg.toStopId)}`));
       const estimated=leg.type==="transit"&&leg.approximate===true;
       const marker=estimated?"~":"";
