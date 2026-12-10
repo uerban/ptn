@@ -344,6 +344,71 @@ fn first_ride_constraint_keeps_onward_routes_available() {
 }
 
 #[test]
+fn interruptible_scan_yields_and_rechecks_cancellation_between_rounds() {
+    use alloc::boxed::Box;
+    use core::cell::Cell;
+    use core::future::{poll_fn, Future};
+    use core::task::{Context, Poll, Waker};
+
+    let mut net = Net::new(3, 2);
+    net.trip(0, &[(0, 120), (1, 200)]);
+    net.trip(1, &[(1, 350), (2, 500)]);
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let index = Index::build(&reader, PatternMode::CoveringMerge).unwrap();
+    let query = query(0, 2, 90, 2);
+    let first_ride = super::FirstRide {
+        route: 0,
+        board: 0,
+        alight: 1,
+        trip: Some(0),
+    };
+
+    for first_ride in [None, Some(first_ride)] {
+        let baseline = match first_ride {
+            Some(ride) => super::plan_v2_with_first_ride(&reader, &index, None, &query, ride),
+            None => plan_v2(&reader, &index, None, &query, None),
+        }
+        .unwrap();
+        assert_eq!(frontier(&baseline), vec![(500, 1)]);
+
+        for cancel in [true, false] {
+            let cancelled = Cell::new(false);
+            let mut context = Context::from_waker(Waker::noop());
+            let mut scan = core::pin::pin!(super::plan_v2_interruptible(
+                &reader,
+                &index,
+                None,
+                &query,
+                first_ride,
+                || {
+                    let mut yielded = false;
+                    let cancelled = &cancelled;
+                    Box::pin(poll_fn(move |context| {
+                        if yielded {
+                            Poll::Ready(Ok(cancelled.get()))
+                        } else {
+                            yielded = true;
+                            context.waker().wake_by_ref();
+                            Poll::Pending
+                        }
+                    }))
+                }
+            ));
+
+            assert_eq!(scan.as_mut().poll(&mut context), Poll::Pending);
+            assert_eq!(scan.as_mut().poll(&mut context), Poll::Pending);
+            cancelled.set(cancel);
+            let expected = if cancel {
+                Err(EngineError::Aborted)
+            } else {
+                Ok(baseline.clone())
+            };
+            assert_eq!(scan.as_mut().poll(&mut context), Poll::Ready(expected));
+        }
+    }
+}
+
+#[test]
 fn reader_and_time_resolution_round_trip() {
     let mut n = Net::new(2, 1);
     n.trip(0, &[(0, 36000), (1, 36600)]);
