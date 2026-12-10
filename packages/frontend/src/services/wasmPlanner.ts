@@ -167,7 +167,7 @@ export async function resolveDepartureOnDevice(
   departureUnix: number,
   ctx: WasmPlanContext,
 ): Promise<ResolvedServiceTime> {
-  return withOnDeviceRouter(ctx, (router) => router.resolveTime(departureUnix));
+  return withOnDeviceRouter(ctx, (router) => router.resolveTime(departureUnix, ctx.assertCurrent));
 }
 
 /**

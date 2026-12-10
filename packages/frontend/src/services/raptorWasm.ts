@@ -114,7 +114,7 @@ export interface ResolvedServiceTime {
  */
 export interface PtRouterHandle {
   plan(q: WasmQuery, assertCurrent?: () => void): Promise<WasmItinerary[]>;
-  resolveTime(departureUnix: number): Promise<ResolvedServiceTime>;
+  resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime>;
   setTransfers(bytes: Uint8Array): Promise<void>;
   free(): void;
   isAlive(): boolean;
@@ -169,7 +169,8 @@ function wrapPtRouter(raw: RawPtRouter): PtRouterHandle {
     },
     // Symmetric to `plan` on the post-free contract: a freed handle throws a
     // typed error rather than reaching into the freed wasm object.
-    async resolveTime(departureUnix: number): Promise<ResolvedServiceTime> {
+    async resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime> {
+      assertCurrent?.();
       if (!alive) throw new PtWasmTimeError(new Error("PtRouter has been freed"));
       try {
         return raw.resolveTime(departureUnix);
@@ -361,7 +362,7 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
       }
     });
   };
-  // Keep the worker's FIFO order while giving queued plans one last
+  // Keep the worker's FIFO order while giving queued searches one last
   // ownership check before they cross into synchronous WASM.
   const enqueue = (
     req: WithoutId<PtRouterRequest>,
@@ -438,10 +439,12 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
       if (freed) throw new PtWasmQueryError(new Error("PtRouter has been freed"));
       return await call({ op: "plan", query: q }, asError, undefined, assertCurrent) as WasmItinerary[];
     },
-    async resolveTime(departureUnix: number): Promise<ResolvedServiceTime> {
+    async resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime> {
       return await call(
         { op: "resolveTime", departureUnix },
         (cause) => new PtWasmTimeError(cause),
+        undefined,
+        assertCurrent,
       ) as ResolvedServiceTime;
     },
     async setTransfers(bytes: Uint8Array): Promise<void> {
