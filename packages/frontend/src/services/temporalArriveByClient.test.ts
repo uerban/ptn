@@ -470,6 +470,27 @@ describe("arrive-by channel", () => {
     expect(s.goals()).toEqual(["latest-departure", "latest-departure", ...LATER]);
   });
 
+  it("skips a superseded stage waiting behind a posted stage", async () => {
+    const first = deferred();
+    let n = 0;
+    const s = scripted({ arriveBy: (req) => {
+      const request = (req as { request: ArriveByOwnerRequest }).request;
+      return n++ === 0 ? first.promise : outcome(request, STAGE_OPTIONS[request.goal]!);
+    } });
+    const running = record(s.channel);
+    await vi.waitFor(() => expect(s.goals()).toEqual(["latest-departure"]));
+    const retired = record(s.channel, OTHER);
+    await Promise.resolve();
+    await Promise.resolve();
+    const latest = record(s.channel, INPUT);
+    first.resolve(outcome({ generation: 2, ...body() }, LATEST_OPTIONS));
+
+    expect(await running.search.done).toMatchObject({ status: "cancelled" });
+    expect(await retired.search.done).toMatchObject({ status: "cancelled" });
+    expect(await latest.search.done).toMatchObject({ status: "complete" });
+    expect(s.goals()).toEqual(["latest-departure", "latest-departure", ...LATER]);
+  });
+
   it("reuses a warm-up result once, for the identical request", async () => {
     const s = scripted();
     expect(await s.channel.warm(INPUT)).toBe("ran");
