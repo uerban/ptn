@@ -130,14 +130,17 @@ test.describe("Departure sheet @mock-api", () => {
     const y = box.y + box.height / 2;
     await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(x, y + 60, { steps: 6 });
-    await page.mouse.move(x, y + 120, { steps: 6 });
+    await page.mouse.move(x, y + 60);
+    await page.mouse.move(x, y + 120);
+    await expect.poll(async () => (await handle.boundingBox())?.y ?? box.y).toBeGreaterThan(box.y);
     await onEdge();
     await page.mouse.up();
     await onEdge();
 
-    // Tap to cycle the preset: through the height transition and after.
+    // Check that the tap actually cycles the preset before measuring its edge.
+    const draggedPreset = await sheet.getAttribute("data-sheet-height");
     await handle.click();
+    await expect(sheet).not.toHaveAttribute("data-sheet-height", draggedPreset!);
     await onEdge();
   });
 
