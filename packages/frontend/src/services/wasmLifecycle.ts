@@ -45,6 +45,7 @@ async function attachTransfersIfAvailable(
   gen: number,
   artifact: TransfersArtifactManifest | undefined,
   transfersResolved: boolean,
+  deadlineSignal?: AbortSignal,
 ): Promise<void> {
   // Performance-timeline partition: the cold-start spec
   // (`e2e/core/wasm-engine-coldstart.spec.ts`) measures total wasm bootstrap
@@ -74,9 +75,10 @@ async function attachTransfersIfAvailable(
     // the post-free guard on the wrapper would throw, which would land
     // in the catch below and emit a spurious fallback event. (Covers the
     // readGtfsBundle + artifact-fetch awaits above.)
-    if (useGtfsDataStore.getState().getInitGeneration() !== gen) return;
+    if (deadlineSignal?.aborted || useGtfsDataStore.getState().getInitGeneration() !== gen) return;
     await router.setTransfers(bytes);
   } catch (err) {
+    if (deadlineSignal?.aborted) return;
     console.warn(`[wasmLifecycle] transfers attach failed for city=${cityId}; wasm runs haversine fallback:`, err);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(TRANSFERS_FALLBACK_EVENT, {
@@ -108,7 +110,7 @@ async function attachTransfersIfAvailable(
  */
 export async function initOrSwapPtRouter(
   cityId: string,
-  opts: { preferCache?: boolean } = {},
+  opts: { preferCache?: boolean; signal?: AbortSignal } = {},
 ): Promise<PtRouterHandle> {
   // Snapshot the monotonic generation token (not just ptRouter reference)
   // so reset() mid-build is detected even when ptRouter was null both
@@ -126,13 +128,24 @@ export async function initOrSwapPtRouter(
   const { bytes, transfersArtifact, transfersResolved } = bound ?? (opts.preferCache
     ? await fetchPtbBytesPreferCache(cityId)
     : await fetchPtbBytes(cityId));
+  const signal = opts.signal;
+  signal?.throwIfAborted();
   const router = await buildPtRouter(bytes, cityId);
-  // Attach footpath transfers before the install/free decision so an
-  // orphaned-by-reset router gets freed together with its transfers
-  // bytes — never an installed router with a pending attach. The attach
-  // itself re-checks `gen` before reaching into the router so the
-  // setTransfers call is skipped cheaply on a mid-flight reset.
-  await attachTransfersIfAvailable(router, cityId, gen, transfersArtifact, transfersResolved);
+  if (signal?.aborted) {
+    router.free();
+    return router;
+  }
+
+  // The deadline retires an already built handle even if transfer attachment
+  // is still pending. The generation and context checks also guard publishes.
+  const retire = () => router.free();
+  signal?.addEventListener("abort", retire, { once: true });
+  try {
+    await attachTransfersIfAvailable(router, cityId, gen, transfersArtifact, transfersResolved, signal);
+  } finally {
+    signal?.removeEventListener("abort", retire);
+  }
+  if (signal?.aborted) return router;
   const store = useGtfsDataStore.getState();
   if (store.getInitGeneration() !== gen || useCityDataStore.getState().active !== context) {
     router.free();

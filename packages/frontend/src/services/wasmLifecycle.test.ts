@@ -101,6 +101,57 @@ describe("initOrSwapPtRouter", () => {
     expect(useGtfsDataStore.getState().ptRouter).toBeNull();
   });
 
+  it("frees a late router instead of publishing it after the init deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const context = boundContext("timeout");
+      activateCityData(context);
+      const router = {plan: () => [], free: vi.fn(), isAlive: () => true};
+      let finish!: (value: typeof router) => void;
+      buildPtRouterMock.mockReturnValueOnce(new Promise(resolve => {finish = resolve;}));
+
+      const build = useGtfsDataStore.getState().ensureWasmReady(context.token.cityId);
+      const timedOut = expect(build).rejects.toThrow("wasm init timed out");
+      await vi.advanceTimersByTimeAsync(8_000);
+      await timedOut;
+      finish(router);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(router.free).toHaveBeenCalledOnce();
+      expect(useGtfsDataStore.getState()).toMatchObject({ptRouter: null, wasmEngine: {status: "failed"}});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retires the built router while transfer attachment is still waiting at the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchPtbBytesMock.mockResolvedValueOnce({
+        bytes: new Uint8Array([1]), transfersArtifact: TRANSFERS_ARTIFACT,
+      });
+      const router = {plan: () => [], setTransfers: vi.fn(), free: vi.fn(), isAlive: () => true};
+      buildPtRouterMock.mockResolvedValueOnce(router);
+      let finishTransfers!: (bytes: Uint8Array) => void;
+      fetchTransfersArtifactBytesMock.mockReturnValueOnce(new Promise(resolve => {finishTransfers = resolve;}));
+
+      const build = useGtfsDataStore.getState().ensureWasmReady("vilnius");
+      const timedOut = expect(build).rejects.toThrow("wasm init timed out");
+      await vi.advanceTimersByTimeAsync(8_000);
+      await timedOut;
+      expect(router.free).toHaveBeenCalledOnce();
+      expect(fetchTransfersArtifactBytesMock).toHaveBeenCalledOnce();
+
+      finishTransfers(new Uint8Array([1]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(router.setTransfers).not.toHaveBeenCalled();
+      expect(router.free).toHaveBeenCalledOnce();
+      expect(useGtfsDataStore.getState().ptRouter).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("builds from the installed catalog's exact raw bytes without fetching another generation", async () => {
     const context = boundContext("a");
     activateCityData(context);

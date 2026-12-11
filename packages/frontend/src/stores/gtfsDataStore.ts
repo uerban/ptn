@@ -211,10 +211,14 @@ function bumpInitGeneration(): number {
 const WASM_INIT_TIMEOUT_MS = 8_000;
 
 /** Reject `promise` after `ms` so a hung build can't pin the lifecycle. */
-function withInitTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withInitTimeout<T>(promise: Promise<T>, ms: number, controller: AbortController): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("wasm init timed out")), ms);
+    timer = setTimeout(() => {
+      const error = new Error("wasm init timed out");
+      controller.abort(error);
+      reject(error);
+    }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => {
     if (timer) clearTimeout(timer);
@@ -308,7 +312,9 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
     const initPromise = (async (): Promise<PtRouterHandle> => {
       let router: PtRouterHandle;
       try {
-        router = await withInitTimeout(initOrSwapPtRouter(cityId, opts), WASM_INIT_TIMEOUT_MS);
+        const controller = new AbortController();
+        const build = initOrSwapPtRouter(cityId, { ...opts, signal: controller.signal });
+        router = await withInitTimeout(build, WASM_INIT_TIMEOUT_MS, controller);
       } catch (err) {
         // A reset/city-switch mid-build is staleness, not a failure: don't
         // record `failed` (it must not clobber the post-reset idle state) and
