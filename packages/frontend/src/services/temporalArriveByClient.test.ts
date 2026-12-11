@@ -390,16 +390,33 @@ describe("arrive-by channel", () => {
     expect(s.channel.state()?.generation).toBe(2);
   });
 
+  it("does not post a search invalidated while the owner is enabling", async () => {
+    const enable = deferred();
+    const s = scripted({ setArriveByEnabled: () => enable.promise });
+    const retired = record(s.channel);
+    s.channel.invalidateInputs();
+    const newest = record(s.channel, OTHER);
+    enable.resolve(ownerState(2));
+
+    expect(await retired.search.done).toMatchObject({ status: "failed", failure: { code: "InputChanged" } });
+    expect(retired.statuses()).toEqual(["pending", "failed"]);
+    expect(await newest.search.done).toMatchObject({ status: "complete" });
+    expect(s.goals()).toEqual(["latest-departure", ...LATER]);
+  });
+
   it("does not cache a warm-up that finishes after immediate input invalidation", async () => {
     const reply = deferred();
     const s = scripted({ arriveByWarm: () => reply.promise });
     const warm = s.channel.warm(INPUT);
     await Promise.resolve();
     s.channel.invalidateInputs();
+    expect(s.calls.at(-1)?.op).toBe("arriveByCancelWarm");
+    const replacement = s.channel.search(INPUT);
+    await vi.waitFor(() => expect(s.goals()).toContain("latest-departure"));
     const request = { generation: 2, ...body() };
     reply.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
     expect(await warm).toBe("dropped");
-    expect(await s.channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+    expect(await replacement.done).toMatchObject({ status: "complete", latestSource: "request" });
   });
 
   it.each([

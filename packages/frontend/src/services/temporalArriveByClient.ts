@@ -199,7 +199,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
   // One successful warm-up result, used once by an identical request.
   let warmed: { key: string; body: string; outcome: ArriveByOwnerOutcome } | null = null;
   let warming: { body: string; promise: Promise<ArriveByWarmResult> } | null = null;
-  let active: { cancel(): void; invalidateContext(): void } | null = null;
+  let active: { cancel(): void; invalidateContext(inputsChanged?: boolean): void } | null = null;
   let displayed: { invalidate(): void; invalidateContext(): void } | null = null;
   let contextRevision = 0;
   let stageTail: Promise<void> = Promise.resolve();
@@ -301,8 +301,10 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
       return state;
     };
     const handle = {
-      invalidateContext(): void {
-        if (cancelled || requestGeneration === null) return;
+      invalidateContext(inputsChanged = false): void {
+        // An owner-generation change only affects a query that acquired a
+        // generation. Rider input changes also retire a query awaiting enable.
+        if (cancelled || (!inputsChanged && requestGeneration === null)) return;
         cancelled = true;
         certifiedLatest = [];
         emit(snapshot("failed", [], { stage: "availability", code: "InputChanged", message: "Routing context changed; search again." }));
@@ -401,8 +403,15 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
     invalidateInputs(): void {
       contextRevision++;
       warmed = null;
-      displayed?.invalidateContext(); displayed = null;
-      active?.invalidateContext();
+      if (warming) {
+        warming = null;
+        void call({ op: "arriveByCancelWarm" }).catch(() => {});
+      }
+      const previousDisplay = displayed;
+      const previousSearch = active;
+      displayed = null;
+      previousDisplay?.invalidateContext();
+      previousSearch?.invalidateContext(true);
     },
   };
 }
