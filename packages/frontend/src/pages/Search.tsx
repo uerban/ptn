@@ -1383,7 +1383,7 @@ export function SearchPage() {
 
   const normalResults = (
     <>
-      <RoutingModeIndicator />
+      {!hasRouteRestrictions && (routingProvider !== "transitous" || transitousAllowed) && <RoutingModeIndicator />}
       <RoutingFallbackNotice signal={routingFallback} />
       {ranking === "least_walking" && itineraries.some(itinerary => itinerary.walkingDistanceEstimated) && (
         <p role="status" className="px-4 py-2 text-sm text-fg-muted">{presentationText("search.incompleteWalkingDistance")}</p>

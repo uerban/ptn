@@ -36,6 +36,7 @@ for (const { profile, mode } of [
     await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
     if (profile === "default") {
       await expect.poll(() => transitousRequests).toBe(1);
+      await expect(page.getByTestId("routing-mode-indicator")).toContainText("Routing on server");
       return;
     }
     if (mode === "provider-fallback") {
@@ -46,6 +47,57 @@ for (const { profile, mode } of [
     expect(transitousRequests).toBe(0);
   });
 }
+
+test("vision-impaired Search keeps the rider pace on-device @mock-api", async ({ page }) => {
+  await mockApi(page, { routingFixture: "ptb-matched" });
+  await seedNetworkDecisions(page, { "external.remote-routing@transitous": "allowed" });
+  await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
+  await page.addInitScript(() => {
+    document.addEventListener("readystatechange", () => {
+      localStorage.setItem("ptn-settings", JSON.stringify({
+        state: {
+          routingMode: "remote-primary",
+          routingProvider: "transitous",
+          mobilityProfile: "vision_impaired",
+          routeSearchVariant: "accessible",
+          walkSpeedMps: 0.9,
+        },
+        version: 0,
+      }));
+    }, { once: true });
+    const plans: { profile: string; speed: number }[] = [];
+    Object.assign(window, { visionSearchPlans: plans });
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+      constructor(url: URL | string, options?: WorkerOptions) {
+        super(url, options);
+        const send = this.postMessage.bind(this);
+        this.postMessage = (message, transfer: Transferable[] = []) => {
+          if (message.op === "plan") {
+            plans.push({ profile: message.query.mobilityProfile, speed: message.query.walkSpeedMps });
+          }
+          send(message, transfer);
+        };
+      }
+    };
+  });
+
+  let transitousRequests = 0;
+  await page.route(/\/api\/plan\?.*\badapter=motis\b/, async route => {
+    transitousRequests++;
+    await route.fulfill({ status: 503, json: { error: "fixture Transitous unavailable" } });
+  });
+
+  await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+  await expect(page.getByText("Vision-impaired profile", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("itinerary-card").first()).toBeVisible();
+  const plans = await page.evaluate(() => (window as unknown as {
+    visionSearchPlans: { profile: string; speed: number }[];
+  }).visionSearchPlans);
+  expect(plans).toContainEqual({ profile: "default", speed: 0.9 });
+  await expect(page.getByTestId("routing-mode-indicator")).toHaveCount(0);
+  expect(transitousRequests).toBe(0);
+});
 
 test.describe("Operator-first Search @mock-api", () => {
   test.beforeEach(async ({ page }) => {
