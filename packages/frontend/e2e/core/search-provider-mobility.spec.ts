@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { setFixedDate } from "../helpers/fixed-date";
 import { mockApi, PTB_MATCHED_FIXED_TIME, PTB_MATCHED_STOP_QUERY } from "../helpers/mock-api";
 import { seedNetworkDecisions } from "../helpers/setup-complete";
@@ -99,20 +99,63 @@ test("vision-impaired Search keeps the rider pace on-device @mock-api", async ({
   expect(transitousRequests).toBe(0);
 });
 
-test.describe("Operator-first Search @mock-api", () => {
-  test.beforeEach(async ({ page }) => {
-    await mockApi(page, { routingFixture: "ptb-matched" });
-    await seedNetworkDecisions(page, { "operator.remote-routing": "allowed" });
-    await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
-    await page.addInitScript(() => {
-      document.addEventListener("readystatechange", () => {
-        localStorage.setItem("ptn-settings", JSON.stringify({
-          state: { routingMode: "remote-primary", routingProvider: "operator" },
-          version: 0,
-        }));
-      }, { once: true });
+async function openProviderFixture(page: Page, provider: "operator" | "transitous") {
+  await mockApi(page, { routingFixture: "ptb-matched" });
+  const flow = provider === "operator" ? "operator.remote-routing" : "external.remote-routing@transitous";
+  await seedNetworkDecisions(page, { [flow]: "allowed" });
+  await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
+  await page.addInitScript(provider => {
+    document.addEventListener("readystatechange", () => {
+      localStorage.setItem("ptn-settings", JSON.stringify({
+        state: { routingMode: "remote-primary", routingProvider: provider },
+        version: 0,
+      }));
+    }, { once: true });
+  }, provider);
+}
+
+for (const provider of ["operator", "transitous"] as const) {
+  test(`applying Arrive By aborts an in-flight ${provider} request @mock-api`, async ({ page }) => {
+    test.skip(process.env.PTN_ARRIVE_BY_EXPERIMENT !== "1", "Requires the Arrive By build");
+    await openProviderFixture(page, provider);
+    const planUrl = provider === "operator" ? /\/api\/[^/]+\/plan$/ : /\/api\/plan\?.*\badapter=motis\b/;
+    await page.addInitScript(pattern => {
+      const planUrl = new RegExp(pattern);
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (typeof input === "string" && planUrl.test(input)) {
+          init?.signal?.addEventListener("abort", () => {
+            document.documentElement.dataset.providerPlanAborted = "true";
+          }, { once: true });
+        }
+        return fetch(input, init);
+      };
+    }, planUrl.source);
+    let finish!: () => void;
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    await page.route(planUrl, async route => {
+      await held;
+      await route.fulfill({ json: [] }).catch(() => {});
     });
+    try {
+      const requested = page.waitForRequest(planUrl);
+      await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+      await requested;
+      await page.getByTestId("when-summary").click();
+      await page.getByRole("button", { name: "Arrive by", exact: true }).click();
+      await page.getByTestId("arrive-by-date").fill("2026-05-05");
+      await page.getByTestId("arrive-by-time").fill("11:11");
+      await page.getByTestId("arrive-by-apply").click();
+      await expect(page.getByTestId("arrive-by-results")).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
+      await expect(page.locator("html")).toHaveAttribute("data-provider-plan-aborted", "true");
+    } finally {
+      finish();
+    }
   });
+}
+
+test.describe("Operator-first Search @mock-api", () => {
+  test.beforeEach(async ({ page }) => { await openProviderFixture(page, "operator"); });
 
   test("renders the pt-serve wire itinerary", async ({ page }) => {
     await page.route(/\/api\/[^/]+\/plan$/, route => route.fulfill({ json: [{
@@ -154,41 +197,6 @@ test.describe("Operator-first Search @mock-api", () => {
     await expect(page.getByTestId("itinerary-card").first()).toContainText(/0?7:00/);
     await expect(page.getByTestId("routing-fallback-notice")).toContainText("Showing on-device routes");
     expect(calls).toBe(1);
-  });
-
-  test("applying Arrive By aborts an in-flight operator request", async ({ page }) => {
-    test.skip(process.env.PTN_ARRIVE_BY_EXPERIMENT !== "1", "Requires the Arrive By build");
-    await page.addInitScript(() => {
-      const fetch = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        if (typeof input === "string" && /\/api\/[^/]+\/plan$/.test(input)) {
-          init?.signal?.addEventListener("abort", () => {
-            document.documentElement.dataset.operatorPlanAborted = "true";
-          }, { once: true });
-        }
-        return fetch(input, init);
-      };
-    });
-    let finish!: () => void;
-    const held = new Promise<void>(resolve => { finish = resolve; });
-    await page.route(/\/api\/[^/]+\/plan$/, async route => {
-      await held;
-      await route.fulfill({ json: [] }).catch(() => {});
-    });
-    try {
-      const requested = page.waitForRequest(/\/api\/[^/]+\/plan$/);
-      await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
-      await requested;
-      await page.getByTestId("when-summary").click();
-      await page.getByRole("button", { name: "Arrive by", exact: true }).click();
-      await page.getByTestId("arrive-by-date").fill("2026-05-05");
-      await page.getByTestId("arrive-by-time").fill("11:11");
-      await page.getByTestId("arrive-by-apply").click();
-      await expect(page.getByTestId("arrive-by-results")).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
-      await expect(page.locator("html")).toHaveAttribute("data-operator-plan-aborted", "true");
-    } finally {
-      finish();
-    }
   });
 
   test("does not search the operator behind applied Arrive By results", async ({ page }) => {
