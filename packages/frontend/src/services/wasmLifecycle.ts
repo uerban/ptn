@@ -65,9 +65,8 @@ async function attachTransfersIfAvailable(
       manifest = getTransfersManifest(await readGtfsBundle(cityId));
     }
     if (!manifest?.url || !manifest?.hash) return;
-    // F9: abort the byte fetch if a reset()/city switch bumps the generation
-    // mid-download (the post-await gen guard below still handles installs).
-    const signal = useGtfsDataStore.getState().getInitAbortSignal();
+    // Both city changes and the startup deadline retire this transfer read.
+    const signal = deadlineSignal ?? useGtfsDataStore.getState().getInitAbortSignal();
     const bytes = await fetchTransfersArtifactBytes(manifest.url, manifest.hash, { signal });
     // Re-check before reaching into the freshly-built (possibly soon-to-
     // be-freed) router. Without this, a reset() mid-fetch pays the

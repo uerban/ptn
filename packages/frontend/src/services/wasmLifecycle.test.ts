@@ -141,6 +141,7 @@ describe("initOrSwapPtRouter", () => {
       await timedOut;
       expect(router.free).toHaveBeenCalledOnce();
       expect(fetchTransfersArtifactBytesMock).toHaveBeenCalledOnce();
+      expect(fetchTransfersArtifactBytesMock.mock.calls[0]?.[2].signal?.aborted).toBe(true);
 
       finishTransfers(new Uint8Array([1]));
       await vi.advanceTimersByTimeAsync(0);

@@ -313,8 +313,15 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
       let router: PtRouterHandle;
       try {
         const controller = new AbortController();
-        const build = initOrSwapPtRouter(cityId, { ...opts, signal: controller.signal });
-        router = await withInitTimeout(build, WASM_INIT_TIMEOUT_MS, controller);
+        const generationSignal = get().getInitAbortSignal();
+        const retire = () => controller.abort(generationSignal?.reason);
+        generationSignal?.addEventListener("abort", retire, { once: true });
+        try {
+          const build = initOrSwapPtRouter(cityId, { ...opts, signal: controller.signal });
+          router = await withInitTimeout(build, WASM_INIT_TIMEOUT_MS, controller);
+        } finally {
+          generationSignal?.removeEventListener("abort", retire);
+        }
       } catch (err) {
         // A reset/city-switch mid-build is staleness, not a failure: don't
         // record `failed` (it must not clobber the post-reset idle state) and
