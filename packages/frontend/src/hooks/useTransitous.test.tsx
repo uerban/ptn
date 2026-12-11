@@ -37,6 +37,24 @@ describe("useTransitous", () => {
     expect(telemetryMock).toHaveBeenCalledWith("transitous_action", { outcome: "results" });
   });
 
+  it("aborts superseded and unmounted requests without reporting stale outcomes", async () => {
+    const signals: AbortSignal[] = [];
+    const finish: (() => void)[] = [];
+    planMock.mockImplementation((_args, _isAllowed, signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise(resolve => finish.push(() => resolve({ itineraries: [] })));
+    });
+    const { result, unmount } = renderHook(() => useTransitous());
+    act(() => { void result.current.run(args); });
+    act(() => { void result.current.run({ ...args, departAtIso: "2026-06-26T09:00:00Z" }); });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    unmount();
+    expect(signals[1]?.aborted).toBe(true);
+    await act(async () => { finish.forEach(resolve => resolve()); });
+    expect(telemetryMock).not.toHaveBeenCalled();
+  });
+
   it("maps a thrown HttpError to a failure outcome", async () => {
     const { HttpError } = await import("../services/api.ts");
     planMock.mockRejectedValue(new HttpError(502, "up"));

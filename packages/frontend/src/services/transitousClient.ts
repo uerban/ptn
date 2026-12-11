@@ -81,10 +81,14 @@ export function buildTransitousQuery(
 export async function planViaTransitous(
   args: TransitousPlanArgs,
   isAllowed: () => boolean = isTransitousAllowed,
+  signal?: AbortSignal,
 ): Promise<TripResult> {
   if (!isAllowed()) throw new RoutingNotAllowedError();
 
+  signal?.throwIfAborted();
   const controller = new AbortController();
+  const retire = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", retire, { once: true });
   const timer = setTimeout(() => controller.abort(), TRANSITOUS_TIMEOUT_MS);
   try {
     const body = await fetchJson<{ data: TripResult; meta: unknown }>(
@@ -95,5 +99,6 @@ export async function planViaTransitous(
     return body.data;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", retire);
   }
 }

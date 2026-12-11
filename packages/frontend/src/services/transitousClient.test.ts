@@ -13,6 +13,20 @@ const args = { from: { lat: 1, lon: 2 }, to: { lat: 3, lon: 4 }, departAtIso: "2
 afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("planViaTransitous", () => {
+  it("passes caller cancellation through to the pending fetch", async () => {
+    const fetchSpy = vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const controller = new AbortController();
+    const request = planViaTransitous(args, allow, controller.signal);
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    controller.abort(new Error("Search retired"));
+    await expect(request).rejects.toThrow("Search retired");
+    await expect(planViaTransitous(args, allow, controller.signal)).rejects.toThrow("Search retired");
+    expect(fetchSpy).toHaveBeenCalledOnce();
+  });
+
   it("GETs the FLAT /api/plan with adapter=motis + coords, unwrapping data", async () => {
     const fetchSpy = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ data: { itineraries: [] }, meta: {} }),
