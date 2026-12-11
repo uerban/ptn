@@ -420,6 +420,9 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
       if (gen !== initGeneration) return;
       const index = await measureCityStage(cityId, "index-build", () => buildRaptorIndex({signal, cityId, wire: prepared.context.wire}));
       if (gen !== initGeneration) return;
+      // Direct Arrive By consumers must not pair the new index with the
+      // previous timetable's router while its replacement is building.
+      get().setPtRouter(null);
       activateCityData(prepared.context);
       set({raptorIndex: index, stopNames: new Map(prepared.context.wire.stops.map(stop => [stop.id, stop.name])),
         loadedCityId: cityId, bundleCityTzIana: index.cityTzIana ?? null, syncing: false, error: null});
@@ -464,6 +467,9 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
       // A search can build from the resident cache during refresh. Retire that
       // generation before publishing the replacement timetable.
       if (get().wasmEngine.initGeneration === gen) gen = bumpInitGeneration();
+      // Direct Arrive By consumers must not pair the new index with the
+      // previous timetable's router while its replacement is building.
+      get().setPtRouter(null);
       activateCityData(prepared.context);
       set({raptorIndex: index, stopNames: new Map(prepared.context.wire.stops.map(stop => [stop.id, stop.name])),
         loadedCityId: cityId, syncing: false, refreshing: false, error: null, bundleCityTzIana: index.cityTzIana ?? null});

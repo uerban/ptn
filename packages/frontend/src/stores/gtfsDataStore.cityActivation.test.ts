@@ -207,6 +207,26 @@ it("passes explicit download selection and required-network updates to acquisiti
   expect(mocks.sync).not.toHaveBeenCalled();
 });
 
+it("removes the old router when the replacement timetable becomes active", async () => {
+  const initial = prepared("a");
+  const changed = prepared("b");
+  const oldRouter = {free: vi.fn()};
+  mocks.engine.mockImplementationOnce(async () => {
+    useGtfsDataStore.getState().setPtRouter(oldRouter as never);
+    return oldRouter;
+  });
+  mocks.prepare.mockResolvedValueOnce(initial).mockResolvedValueOnce(changed);
+
+  await useGtfsDataStore.getState().init(originalCity.id);
+  await vi.waitFor(() => expect(useGtfsDataStore.getState().wasmEngine.status).toBe("ready"));
+  await useGtfsDataStore.getState().refresh(originalCity.id);
+
+  expect(useCityDataStore.getState().active).toBe(changed.context);
+  expect(useGtfsDataStore.getState().wasmEngine.status).toBe("loading");
+  expect(useGtfsDataStore.getState().ptRouter).toBeNull();
+  expect(oldRouter.free).toHaveBeenCalledOnce();
+});
+
 it("preserves index, context, and ready engine on unchanged revalidation", async () => {
   const city = prepared();
   const router = {free: vi.fn(), isAlive: () => true, plan: () => []};
