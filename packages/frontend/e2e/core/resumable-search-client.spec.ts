@@ -7,7 +7,7 @@ test.use({ timezoneId: "Europe/Vilnius" });
 test("superseded Search signals the posted plan and skips its queued service-time read @mock-api", async ({ page }) => {
   await mockApi(page, { routingFixture: "ptb-matched" });
   await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
-  await page.addInitScript(() => {
+  await page.addInitScript(({ leaveNowUnix }) => {
     const BrowserWorker = globalThis.Worker;
     const calls: string[] = [];
     const cancellations: number[] = [];
@@ -32,12 +32,16 @@ test("superseded Search signals the posted plan and skips its queued service-tim
             plans.push(message.id);
           }
           if (message.op === "cancel") cancellations.push(message.id);
-          if (message.op === "plan" || message.op === "resolveTime") calls.push(message.op);
+          // The opt-in Arrive By toolbar also resolves its window start after
+          // results render. Count only reads for the fixed Leave Now departure.
+          if (message.op === "plan" || (message.op === "resolveTime" && message.departureUnix === leaveNowUnix)) {
+            calls.push(message.op);
+          }
           post(message, transfer);
         };
       }
     };
-  });
+  }, { leaveNowUnix: PTB_MATCHED_FIXED_TIME.getTime() / 1000 });
 
   await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
   const marks = () => page.evaluate(() => performance.getEntriesByName("ptn:search-start").length);
