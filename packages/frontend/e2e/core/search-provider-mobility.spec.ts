@@ -156,6 +156,41 @@ test.describe("Operator-first Search @mock-api", () => {
     expect(calls).toBe(1);
   });
 
+  test("applying Arrive By aborts an in-flight operator request", async ({ page }) => {
+    test.skip(process.env.PTN_ARRIVE_BY_EXPERIMENT !== "1", "Requires the Arrive By build");
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (typeof input === "string" && /\/api\/[^/]+\/plan$/.test(input)) {
+          init?.signal?.addEventListener("abort", () => {
+            document.documentElement.dataset.operatorPlanAborted = "true";
+          }, { once: true });
+        }
+        return fetch(input, init);
+      };
+    });
+    let finish!: () => void;
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    await page.route(/\/api\/[^/]+\/plan$/, async route => {
+      await held;
+      await route.fulfill({ json: [] }).catch(() => {});
+    });
+    try {
+      const requested = page.waitForRequest(/\/api\/[^/]+\/plan$/);
+      await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+      await requested;
+      await page.getByTestId("when-summary").click();
+      await page.getByRole("button", { name: "Arrive by", exact: true }).click();
+      await page.getByTestId("arrive-by-date").fill("2026-05-05");
+      await page.getByTestId("arrive-by-time").fill("11:11");
+      await page.getByTestId("arrive-by-apply").click();
+      await expect(page.getByTestId("arrive-by-results")).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
+      await expect(page.locator("html")).toHaveAttribute("data-operator-plan-aborted", "true");
+    } finally {
+      finish();
+    }
+  });
+
   test("does not search the operator behind applied Arrive By results", async ({ page }) => {
     test.skip(process.env.PTN_ARRIVE_BY_EXPERIMENT !== "1", "Requires the Arrive By build");
     const requests: string[] = [];

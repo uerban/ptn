@@ -228,7 +228,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
           if (route.id !== firstRide.routeId) excludedRouteIds.push(route.id);
         }
       }
-      const remotePlanner = !probe && opts?.remote ? makeRemoteStopPlanner(api.plan.bind(api)) : undefined;
+      const remotePlanner = !probe && opts?.remote ? makeRemoteStopPlanner(request => api.plan(request, signal)) : undefined;
       let receivedRemoteCandidates = false;
       const config: SearchConfig = {
         signal,

@@ -536,7 +536,7 @@ export function SearchPage() {
     setActiveField(null);
     useRoutingStore
       .getState()
-      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, isActive: () => !stale() })
+      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, signal: attempt.signal, isActive: () => !stale() })
       .then(() => {
         if (stale()) return;
         const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
@@ -629,7 +629,7 @@ export function SearchPage() {
 
     useRoutingStore
       .getState()
-      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, isActive: () => !stale() })
+      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, signal: attempt.signal, isActive: () => !stale() })
       .then(() => {
         if (stale()) return;
         const { results, error, engineError: engineErr, remoteCandidatesRejected } = useRoutingStore.getState();

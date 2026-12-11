@@ -306,10 +306,10 @@ export const api = {
    * parses to `RaptorItinerary[]` (`200 []` → `[]`); a non-2xx (400/500) or a
    * network error throws (the caller catches → `[]`).
    */
-  async plan(req: PlanRequest): Promise<RaptorItinerary[]> {
+  async plan(req: PlanRequest, signal?: AbortSignal): Promise<RaptorItinerary[]> {
     const itineraries = await postJson<Array<Omit<RaptorItinerary, "legs"> & {
       legs: Array<OperatorPlanLeg | RaptorLeg>;
-    }>>(`${getBaseUrl()}/plan`, req);
+    }>>(`${getBaseUrl()}/plan`, req, signal);
     return itineraries.map(itinerary => ({ ...itinerary, legs: itinerary.legs.map(readPlanLeg) }));
   },
 
