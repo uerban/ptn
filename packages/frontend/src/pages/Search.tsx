@@ -238,6 +238,7 @@ export function SearchPage() {
   const dismissOnScroll = useSettingsStore((s) => s.searchDismissOnScroll);
   const routingMode = useSettingsStore((s) => s.routingMode);
   const routingProvider = useSettingsStore((s) => s.routingProvider);
+  const mobilityProfile = useSettingsStore((s) => s.mobilityProfile);
   const ranking = useRoutingStore((s) => s.ranking);
   const setRanking = useRoutingStore((s) => s.setRanking);
   const excludedModes = useEffectiveExcludedModes();
@@ -357,7 +358,9 @@ export function SearchPage() {
   // Standing remote use needs an allowed routing flow; a per-search grant on
   // an on-device setup must not turn into automatic remote searches.
   const remoteAllowed = useCanUseRemoteRouting("operator") && routingMode !== "on-device";
-  const transitousAllowed = useCanUseRemoteRouting("transitous") && routingMode !== "on-device";
+  // Transitous cannot enforce the constraints of a non-default mobility profile.
+  const transitousAllowed = useCanUseRemoteRouting("transitous") &&
+    routingMode !== "on-device" && mobilityProfile === "default";
   // Availability of the remote routing source — a cached,
   // fail-closed up/down hint refreshed OFF the search hot path. Gates only the
   // recovery affordance; the standing modes are NOT gated on it.
