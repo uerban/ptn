@@ -6,6 +6,7 @@ import type { BaseEndpoint, Itinerary } from "@pt/shared";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useGtfsDataStore } from "../../stores/gtfsDataStore.ts";
 import { useRoutingStore } from "../../stores/routingStore.ts";
+import { useSettingsStore } from "../../stores/settingsStore.ts";
 import type { PtRouterHandle } from "../../services/raptorWasm.ts";
 import type {
   ArriveByChannel, ArriveBySearchInput, ArriveBySearchState,
@@ -118,6 +119,7 @@ async function applyDefault(): Promise<void> {
 beforeEach(() => {
   useArriveByUi.setState({ cityId: null, mode: "leave", leaveOption: "now", leaveAtMs: null, draftMs: null, edited: false, draftVersion: 0, appliedMs: null, defaults: {} });
   useRoutingStore.setState({ ranking: "fastest" });
+  useSettingsStore.setState({ searchPowerMode: "balanced" });
   useCityStore.setState({ activeCity: { ...useCityStore.getState().activeCity, tz: TZ } });
   vi.mocked(prepareArriveBy).mockReset().mockResolvedValue({
     kind: "ready",
@@ -133,6 +135,24 @@ afterEach(() => {
 });
 
 describe("Arrive-by toolbar", () => {
+  it("skips both speculative warm-ups in Battery saver and searches on Apply", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    useSettingsStore.setState({ searchPowerMode: "battery-saver" });
+    render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
+    await act(async () => {});
+    expect(prepareArriveBy).not.toHaveBeenCalled();
+
+    chooseArriveBy();
+    await act(async () => {});
+    expect(prepareArriveBy).not.toHaveBeenCalled();
+    expect(channel.warm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("arrive-by-apply"));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect(prepareArriveBy).toHaveBeenCalledTimes(1);
+    expect(channel.warm).not.toHaveBeenCalled();
+  });
+
   it("fills the default from the initial Recommended page and warms that query once, in Leave now (H75)", async () => {
     render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
     const deadline = Date.parse("2026-10-12T07:13:00Z");

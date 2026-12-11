@@ -16,6 +16,7 @@ import type { BaseEndpoint, Itinerary } from "@pt/shared";
 import { useTranslation } from "../../i18n/index.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useGtfsDataStore } from "../../stores/gtfsDataStore.ts";
+import { useSettingsStore } from "../../stores/settingsStore.ts";
 import type { PtRouterHandle } from "../../services/raptorWasm.ts";
 import { defaultDeadlineMs, fromCityWallClock, toCityWallClock } from "./arriveByDeadline.ts";
 import { ARRIVE_BY_MARKS, markArriveBy, type ArriveByCaller } from "./arriveByMarks.ts";
@@ -71,6 +72,8 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
   const cityId = useCityStore((s) => s.activeCity.id);
   const tz = useCityStore((s) => s.activeCity.tz) ?? deviceTz();
   const router = useGtfsDataStore((s) => s.ptRouter);
+  const batterySaver = useSettingsStore((s) => import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1" &&
+    s.searchPowerMode === "battery-saver");
   const mode = useArriveByUi((s) => s.mode);
   const draftMs = useArriveByUi((s) => s.draftMs);
   const draftVersion = useArriveByUi((s) => s.draftVersion);
@@ -103,7 +106,7 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
   // delays a normal search.
   useEffect(() => {
     const key = pairRef.current;
-    if (mode !== "leave" || !recommendedInitial || recommended.length === 0 || !key) return;
+    if (batterySaver || mode !== "leave" || !recommendedInitial || recommended.length === 0 || !key) return;
     if (!origin || !destination || !router?.arriveBy) return;
     const deadline = useArriveByUi.getState().defaults[key];
     if (deadline === undefined) return;
@@ -112,19 +115,19 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
     return warmArriveBy(origin, destination, deadline, router, "results", () => {
       warmedList.current = { list: recommended, deadline, key, router };
     });
-  }, [mode, recommended, recommendedInitial, origin, destination, router]);
+  }, [batterySaver, mode, recommended, recommendedInitial, origin, destination, router]);
 
   // H72: warm on arrive-by intent (the choice, or that mode restored) once
   // the endpoints are known, unless the shown list's query is already warm.
   // Editing the deadline posts nothing more.
   useEffect(() => {
-    if (mode !== "arrive-by" || appliedMs !== null || !origin || !destination || !router?.arriveBy) return;
+    if (batterySaver || mode !== "arrive-by" || appliedMs !== null || !origin || !destination || !router?.arriveBy) return;
     const deadline = useArriveByUi.getState().draftMs;
     if (deadline === null) return;
     const warmed = warmedList.current;
     if (warmed?.list === shownList.current && warmed.deadline === deadline && warmed.key === pairRef.current && warmed.router === router) return;
     return warmArriveBy(origin, destination, deadline, router, "choice");
-  }, [mode, appliedMs, origin, destination, router]);
+  }, [batterySaver, mode, appliedMs, origin, destination, router]);
 
   // Tell Search when the rider changes the departure time (not on first render,
   // so returning to Search never clobbers a time that Earlier/Later moved).
