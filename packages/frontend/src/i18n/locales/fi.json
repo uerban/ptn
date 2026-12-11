@@ -336,6 +336,7 @@
   "routing.indicator_fallback": "Palvelimen varajärjestelmä käytössä",
   "routing.indicator_remote_primary": "Reitinlaskenta palvelimella",
   "routing.fallback_offline": "Ei verkkoyhteyttä — reittien näyttäminen laitteella",
+  "routing.fallback_validation": "Palvelimen reittejä ei voitu varmistaa. Näytetään laitteella lasketut reitit.",
   "routing.fallback_server": "Palvelin ei ole käytettävissä — reitit näytetään laitteella",
   "routing.server_no_route": "Palvelin ei löytänyt reittiä tälle matkalle.",
   "routing.indicator_change": "Muuta",

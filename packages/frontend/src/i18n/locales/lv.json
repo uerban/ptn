@@ -337,6 +337,7 @@
   "routing.indicator_fallback": "Servera rezerves risinājums",
   "routing.indicator_remote_primary": "Maršruta plānošana serverī",
   "routing.fallback_offline": "Bezsaistē — maršrutu parādīšana ierīcē",
+  "routing.fallback_validation": "Servera maršrutus neizdevās pārbaudīt. Tiek rādīti ierīcē aprēķinātie maršruti.",
   "routing.fallback_server": "Serveris nav pieejams — tiek parādīti maršruti ierīcē",
   "routing.server_no_route": "Serveris neatrada maršrutu šim braucienam.",
   "routing.indicator_change": "Mainīt",

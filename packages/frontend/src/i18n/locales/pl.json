@@ -337,6 +337,7 @@
   "routing.indicator_fallback": "Rezerwowy serwer włączony",
   "routing.indicator_remote_primary": "Trasowanie na serwerze",
   "routing.fallback_offline": "Offline — pokazuję trasy z urządzenia",
+  "routing.fallback_validation": "Nie udało się zweryfikować tras z serwera. Wyświetlamy trasy obliczone na urządzeniu.",
   "routing.fallback_server": "Serwer niedostępny — pokazuję trasy z urządzenia",
   "routing.server_no_route": "Serwer nie znalazł trasy dla tej podróży.",
   "routing.indicator_change": "Zmień",

@@ -347,6 +347,7 @@
   "routing.indicator_fallback": "Резервний сервер увімкнено",
   "routing.indicator_remote_primary": "Маршрутизація на сервері",
   "routing.fallback_offline": "Офлайн — показуються маршрути з пристрою",
+  "routing.fallback_validation": "Не вдалося перевірити маршрути із сервера. Показуємо маршрути, розраховані на пристрої.",
   "routing.fallback_server": "Сервер недоступний — показуються маршрути з пристрою",
   "routing.server_no_route": "Сервер не знайшов маршруту для цієї поїздки.",
   "routing.indicator_change": "Змінити",

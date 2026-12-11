@@ -342,6 +342,7 @@
   "routing.indicator_fallback": "Atsarginis serveris įjungtas",
   "routing.indicator_remote_primary": "Maršrutizavimas serveryje",
   "routing.fallback_offline": "Neprisijungus — rodomi įrenginio maršrutai",
+  "routing.fallback_validation": "Nepavyko patikrinti serverio maršrutų. Rodomi įrenginyje apskaičiuoti maršrutai.",
   "routing.fallback_server": "Serveris nepasiekiamas — rodomi įrenginio maršrutai",
   "routing.server_no_route": "Serveris nerado maršruto šiai kelionei.",
   "routing.indicator_change": "Keisti",

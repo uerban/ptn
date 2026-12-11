@@ -338,6 +338,7 @@
   "routing.indicator_fallback": "Serverfallback aktiverad",
   "routing.indicator_remote_primary": "Ruttplanering på servern",
   "routing.fallback_offline": "Offline – visar rutter på enheten",
+  "routing.fallback_validation": "Det gick inte att verifiera rutterna från servern. Visar rutter beräknade på enheten.",
   "routing.fallback_server": "Servern är inte tillgänglig – visar rutter på enheten",
   "routing.server_no_route": "Servern hittade ingen rutt för denna resa.",
   "routing.indicator_change": "Ändra",

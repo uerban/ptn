@@ -337,6 +337,7 @@
   "routing.indicator_fallback": "Serveri varuvariant",
   "routing.indicator_remote_primary": "Marsruudi arvutamine serveris",
   "routing.fallback_offline": "Võrguühenduseta — seadmes kuvatavad marsruudid",
+  "routing.fallback_validation": "Serveri marsruute ei saanud kontrollida. Kuvame seadmes arvutatud marsruute.",
   "routing.fallback_server": "Server pole kättesaadav — kuvatakse seadmes olevaid marsruute",
   "routing.server_no_route": "Server ei leidnud selle reisi jaoks ühtegi marsruuti.",
   "routing.indicator_change": "Muuda",
