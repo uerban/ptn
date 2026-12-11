@@ -56,6 +56,29 @@ it("distinguishes null-path evidence from typed graph unavailability", async () 
   expect(await replaySearchComposition(unavailable)).toEqual(unavailable.output);
 });
 
+it("uses retained transfer timing for a slower provider query when the graph is unavailable", async () => {
+  const planned = {
+    ...input(),
+    walkSpeedMps: 0.75,
+    transferWalkTimes: [{ fromStopId: "B", toStopId: "C", walkSecs: 192 }],
+  };
+  const unavailable = async () => { throw new WalkGraphUnavailableError("fixture", "transient"); };
+  const noDelay = () => null;
+  const transferFloor = () => 120;
+  let record!: CompositionCapture;
+  expect(await composeSearchResults(planned, unavailable, noDelay, transferFloor, value => { record = value; })).toEqual([]);
+  expect(await replaySearchComposition(record)).toEqual([]);
+
+  const reverseOnly = {
+    ...planned,
+    transferWalkTimes: [{ fromStopId: "C", toStopId: "B", walkSecs: 192 }],
+  };
+  const retained = await composeSearchResults(reverseOnly, unavailable, noDelay, transferFloor);
+  expect(retained).toHaveLength(1);
+  expect(retained[0].legs[1]).toMatchObject({ departSecs: 300, arriveSecs: 420 });
+  expect(retained[0].totalWalkMeters).toBeUndefined();
+});
+
 it("preserves per-pair dedup and rejects changed geometry, arguments, extra reads or composition", async () => {
   const value = input();value.itineraries.push(structuredClone(value.itineraries[0]));
   const provider = vi.fn(async () => ({...route(100), coords: [...route(100).coords]}));

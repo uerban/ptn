@@ -7,6 +7,7 @@ import { effectiveTransferFloor } from "./effectiveTransferRule.ts";
 import type { RaptorTransitLeg } from "@pt/shared";
 import { type FinalizationCapture } from "./searchFinalization.ts";
 import { optionalPedestrianRoute } from "./pedestrianEvidence.ts";
+import type { TransferWalkTime } from "./transferWalkEvidence.ts";
 import { composeSearchResults, type CompositionCapture } from "./searchComposition.ts";
 import { serviceDayFrame } from "./serviceDayFrame.ts";
 /**
@@ -283,7 +284,23 @@ export class SearchOrchestrator {
   private compose(results: RaptorItinerary[], entry: ReachableStop[], exit: ReachableStop[], departureSecs: number,
     walking: RtComposedItinerary | null, ranking: RankingCriteria,
     floor?: (from: RaptorTransitLeg, to: RaptorTransitLeg) => number | null, trace?: SearchPipelineCapture): Promise<RtComposedItinerary[]> {
+    const transferWalkTimes: TransferWalkTime[] = [];
+    // The operator plans at its default pace. Use the local directed timetable
+    // of footpaths when the detailed graph cannot revalidate a transfer.
+    const lookup = this.config.stopPlanner && makeOsmTransferLookup(this.config.raptorIndex.footTransfers);
+    if (lookup) {
+      for (const { legs } of results) {
+        for (const leg of legs) {
+          if (leg.type !== "walk") continue;
+          const walkSecs = lookup.getWalkSecs(leg.fromStopId, leg.toStopId);
+          if (walkSecs !== undefined) {
+            transferWalkTimes.push({ fromStopId: leg.fromStopId, toStopId: leg.toStopId, walkSecs });
+          }
+        }
+      }
+    }
     return composeSearchResults({itineraries: results,
+      ...(transferWalkTimes.length ? { transferWalkTimes } : {}),
       entryWalks: entry.map(s => ({stopId: s.stopId, walkSecs: s.walkSecs, distanceMeters: s.distanceMeters,
         ...(s.runToCatch ? {runToCatch: true} : {})})),
       exitWalks: exit.map(s => ({stopId: s.stopId, walkSecs: s.walkSecs, distanceMeters: s.distanceMeters})),

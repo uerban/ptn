@@ -1,17 +1,28 @@
+import { DEFAULT_WALK_SPEED_MPS } from "@pt/shared/constants";
 import { WalkGraphUnavailableError } from "./walkGraphAvailability.ts";
 import { validPedestrianRoute } from "./pedestrianEvidence.ts";
 import type { LatLon, RaptorItinerary } from "@pt/shared";
 import type { WalkRoute } from "./walkGraphClient.ts";
+
+export interface TransferWalkTime {
+  fromStopId: string;
+  toStopId: string;
+  /** Retained PTFT timing at the producer's default walking speed. */
+  walkSecs: number;
+}
 
 /** Revalidate transfer walks against the same local pedestrian provider as
  * direct walking. Keep transfer buffers; do not turn buffered time into metres. */
 export async function transferWalkEvidence(
   itineraries: RaptorItinerary[], stops: {id:string;lat:number;lon:number}[],
   routeFor: (from:LatLon,to:LatLon)=>Promise<WalkRoute|null>, speed:number,
+  transferWalkTimes: readonly TransferWalkTime[] = [],
 ): Promise<RaptorItinerary[]> {
   if (!Number.isFinite(speed) || speed <= 0) throw new Error("Invalid pedestrian speed");
   const locations=new Map(stops.map(s=>[s.id,{lat:s.lat,lon:s.lon}]));
   const routes=new Map<string,Promise<WalkRoute|null>>();
+  const retainedTimes = new Map(transferWalkTimes.map(({ fromStopId, toStopId, walkSecs }) =>
+    [JSON.stringify([fromStopId, toStopId]), walkSecs]));
   const retained:RaptorItinerary[]=[];
   for(const itinerary of itineraries) {
     const legs=[];
@@ -26,9 +37,12 @@ export async function transferWalkEvidence(
       try { route=await routes.get(key)!; }
       catch (error) {
         if (!(error instanceof WalkGraphUnavailableError)) throw error;
-        // Temporary absence is not proof that the engine's footpath is invalid.
-        // Keep it without invented physical distance.
-        legs.push(leg);
+        // The retained time can extend the planned walk without claiming a
+        // physical distance or shortening time already reserved by the planner.
+        const retainedSecs = retainedTimes.get(key);
+        const arriveSecs = retainedSecs === undefined ? leg.arriveSecs :
+          Math.max(leg.arriveSecs, leg.departSecs + Math.round(retainedSecs * DEFAULT_WALK_SPEED_MPS / speed));
+        legs.push(arriveSecs === leg.arriveSecs ? leg : { ...leg, arriveSecs });
         continue;
       }
       if(!validPedestrianRoute(route)) {

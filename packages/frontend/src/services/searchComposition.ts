@@ -2,7 +2,7 @@ import type {TransferFloorState} from "./transferFloorState.ts";
 import type {LatLon, RaptorItinerary, RankingCriteria} from "@pt/shared";
 import type {WalkRoute} from "./walkGraphClient.ts";
 import {WalkGraphUnavailableError} from "./walkGraphAvailability.ts";
-import {transferWalkEvidence} from "./transferWalkEvidence.ts";
+import {transferWalkEvidence, type TransferWalkTime} from "./transferWalkEvidence.ts";
 import {composeItineraries} from "./raptorComposer.ts";
 import {finalizeSearch, replayFinalization, type FinalizationCapture} from "./searchFinalization.ts";
 import type {RtComposedItinerary} from "./rtOverlay.ts";
@@ -15,6 +15,7 @@ export interface CompositionInput {
   departureSecs: number;
   stops: {id: string; lat: number; lon: number}[];
   walkSpeedMps: number;
+  transferWalkTimes?: TransferWalkTime[];
   walking: RtComposedItinerary | null;
   ranking: RankingCriteria;
   maxResults: number;
@@ -44,7 +45,7 @@ export interface CompositionCapture {
 async function composed(input: CompositionInput, routeFor?: RouteFor) {
   if (!input.itineraries.length) return [];
   const evidenced = routeFor && input.itineraries.length
-    ? await transferWalkEvidence(input.itineraries, input.stops, routeFor, input.walkSpeedMps)
+    ? await transferWalkEvidence(input.itineraries, input.stops, routeFor, input.walkSpeedMps, input.transferWalkTimes)
     : input.itineraries;
   return composeItineraries(evidenced, input.entryWalks, input.exitWalks, input.departureSecs);
 }
