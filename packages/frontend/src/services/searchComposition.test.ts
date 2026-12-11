@@ -32,6 +32,20 @@ it("captures physical transfer evidence before composition and frozen RT feasibi
   expect(Object.isFrozen(record.reads[0])).toBe(true);
 });
 
+it("rejects a provider transfer that cannot be walked at the rider's speed", async () => {
+  const planned = input();
+  const provider = async () => ({ ...route(240), coords: [...route(240).coords] });
+  const noDelay = () => null;
+  const transferFloor = () => 120;
+
+  const feasible = await composeSearchResults(planned, provider, noDelay, transferFloor);
+  expect(feasible).toHaveLength(1);
+  expect(feasible[0].legs[1]).toMatchObject({ departSecs: 300, arriveSecs: 492, distanceMeters: 240 });
+
+  const slowerRider = { ...planned, walkSpeedMps: 0.75 };
+  expect(await composeSearchResults(slowerRider, provider, noDelay, transferFloor)).toEqual([]);
+});
+
 it("distinguishes null-path evidence from typed graph unavailability", async () => {
   let noPath!: CompositionCapture, unavailable!: CompositionCapture;
   expect(await composeSearchResults(input(), async () => null, () => null, () => 120, r => { noPath = r; })).toEqual([]);
