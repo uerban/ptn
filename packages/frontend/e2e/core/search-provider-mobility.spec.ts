@@ -156,6 +156,37 @@ test.describe("Operator-first Search @mock-api", () => {
     expect(calls).toBe(1);
   });
 
+  test("does not search the operator behind applied Arrive By results", async ({ page }) => {
+    test.skip(process.env.PTN_ARRIVE_BY_EXPERIMENT !== "1", "Requires the Arrive By build");
+    const requests: string[] = [];
+    await page.route(/\/api\/[^/]+\/plan$/, route => {
+      requests.push(route.request().postDataJSON().entryStops[0].stopId);
+      return route.fulfill({ json: [] });
+    });
+    await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+    await expect(page.getByTestId("server-no-route")).toBeVisible();
+    expect(requests).toEqual(["S1"]);
+
+    await page.getByTestId("when-summary").click();
+    await page.getByRole("button", { name: "Arrive by", exact: true }).click();
+    await page.getByTestId("arrive-by-date").fill("2026-05-05");
+    await page.getByTestId("arrive-by-time").fill("11:11");
+    await page.getByTestId("arrive-by-apply").click();
+    const results = page.getByTestId("arrive-by-results");
+    await expect(results).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
+
+    const attempts = () => page.evaluate(() => performance.getEntriesByName("ptn:arrive-by:effect").length);
+    const beforeSwap = await attempts();
+    await page.getByRole("button", { name: "Swap origin and destination" }).click();
+    await expect.poll(attempts).toBeGreaterThan(beforeSwap);
+    await expect(results).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
+    expect(requests).toEqual(["S1"]);
+
+    await page.getByTestId("when-summary").click();
+    await page.getByRole("button", { name: "Leave", exact: true }).click();
+    await expect.poll(() => requests).toEqual(["S1", "S3"]);
+  });
+
   test("keeps a genuinely empty operator response terminal", async ({ page }) => {
     await page.route(/\/api\/[^/]+\/plan$/, route => route.fulfill({ json: [] }));
     await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);

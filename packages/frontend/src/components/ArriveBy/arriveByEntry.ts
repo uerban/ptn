@@ -10,3 +10,5 @@ import type { ArriveByResultsProps, ArriveByToolbarProps } from "./arriveByTypes
 
 export const ArriveByToolbar: ComponentType<ArriveByToolbarProps> | null = null;
 export const ArriveByResults: ComponentType<ArriveByResultsProps> | null = null;
+
+export const useAppliedArriveBy = (): boolean => false;

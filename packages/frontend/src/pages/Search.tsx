@@ -63,7 +63,7 @@ import { RecentRow } from "../components/Search/RecentRow.tsx";
 import { RecentNotice, type RecentNoticeState } from "../components/Search/RecentNotice.tsx";
 import { VehicleFilters, type VehicleFilter } from "../components/Search/VehicleFilters.tsx";
 import { SortChip } from "../components/Search/SortChip.tsx";
-import { ArriveByResults, ArriveByToolbar } from "../components/ArriveBy/arriveByEntry.ts";
+import { ArriveByResults, ArriveByToolbar, useAppliedArriveBy } from "../components/ArriveBy/arriveByEntry.ts";
 import { convertRaptorResults, serviceDateYmdFor } from "../services/convertRaptorResults.ts";
 export { convertRaptorResults } from "../services/convertRaptorResults.ts";
 
@@ -714,11 +714,13 @@ export function SearchPage() {
       ? `${fromLat}:${fromLon}:${toLat}:${toLon}:${transitousDepartAtIso}`
       : null;
 
+  const arriveByApplied = useAppliedArriveBy();
+
   // Auto-search routes if both locations are set.
   // When preferredAdapter is "raptor", uses on-device RAPTOR engine (no network calls).
   // Otherwise falls back to server-side adapter (e.g. MOTIS via Transitous API).
   useEffect(() => {
-    const query = [fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
+    const query = [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
     const prev = onDeviceSearchRef.current;
     // The engine landing re-runs this effect. A search that started before it
     // was ready waits for that same build (`withOnDeviceRouter` awaits
@@ -728,7 +730,7 @@ export function SearchPage() {
     if (ptRouterReady && prev?.pending && !prev.routerReadyAtStart && sameValues(prev.query, query)) return;
     prev?.controller.abort();
     onDeviceSearchRef.current = null;
-    if (!fromEndpoint || !toEndpoint) {
+    if (arriveByApplied || !fromEndpoint || !toEndpoint) {
       retirePlanningAttempt();
       remotePrimaryFiredRef.current = null;
       return;
@@ -876,7 +878,7 @@ export function SearchPage() {
       setLoading(false);
     }
 
-}, [fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels, beginPlanningAttempt, retirePlanningAttempt]);
+}, [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels, beginPlanningAttempt, retirePlanningAttempt]);
 
   // The RECOVERY affordance (engine-failure "Search on the server") is the no-wasm user's only
   // route — never gated on the availability probe. If the source is truly down, the real plan()
