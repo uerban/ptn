@@ -60,6 +60,7 @@ interface LiveTransferProbe {
 
 interface RoutingState {
   results: RtComposedItinerary[];
+  remoteCandidatesRejected: boolean;
   loading: boolean;
   error: string | null;
   /**
@@ -116,6 +117,7 @@ let latestSearchToken = 0;
 
 export const useRoutingStore = create<RoutingState>()((set, get) => ({
   results: [],
+  remoteCandidatesRejected: false,
   loading: false,
   error: null,
   engineError: null,
@@ -173,11 +175,11 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
     const {raptorIndex, loadedCityId} = useGtfsDataStore.getState();
     if (!raptorIndex || (loadedCityId != null && loadedCityId !== useCityStore.getState().activeCity.id)) {
       if (!probe) set({ error: "GTFS data not loaded. Please wait for sync to complete.", loading: false,
-        results: [], engineError: null, engineFailureKind: null });
+        results: [], remoteCandidatesRejected: false, engineError: null, engineFailureKind: null });
       return;
     }
 
-    if (!probe) set({ loading: true, error: null, engineError: null, engineFailureKind: null, results: [] });
+    if (!probe) set({ loading: true, error: null, engineError: null, engineFailureKind: null, results: [], remoteCandidatesRejected: false });
 
     const releaseWalkGraph = walkGraphClient.retainForSearch();
     let pedestrianGeneration: number | undefined;
@@ -226,6 +228,8 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
           if (route.id !== firstRide.routeId) excludedRouteIds.push(route.id);
         }
       }
+      const remotePlanner = !probe && opts?.remote ? makeRemoteStopPlanner(api.plan.bind(api)) : undefined;
+      let receivedRemoteCandidates = false;
       const config: SearchConfig = {
         signal,
         assertCurrent: () => {
@@ -268,9 +272,11 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
           enabled: backendAssist,
           plan: api.plan.bind(api),
         },
-        stopPlanner: !probe && opts?.remote
-          ? makeRemoteStopPlanner(api.plan.bind(api))
-          : undefined,
+        stopPlanner: remotePlanner && (async (query, date) => {
+          const candidates = await remotePlanner(query, date);
+          receivedRemoteCandidates = candidates.length > 0;
+          return candidates;
+        }),
       };
 
       if (originStops.length === 0 || destStops.length === 0) {
@@ -314,6 +320,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       assertPedestrianCurrent();
       if (probe) return itineraries;
       set({ results: itineraries, loading: false,
+        remoteCandidatesRejected: receivedRemoteCandidates && itineraries.length === 0,
         error: itineraries.length === 0 && (originStops.length === 0 || destStops.length === 0)
           ? "No transit stops within walking distance of origin or destination, and no pedestrian route available."
           : null,
@@ -381,6 +388,6 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
 
   clear() {
     ++latestSearchToken;
-    set({ results: [], error: null, engineError: null, engineFailureKind: null, loading: false });
+    set({ results: [], remoteCandidatesRejected: false, error: null, engineError: null, engineFailureKind: null, loading: false });
   },
 }));

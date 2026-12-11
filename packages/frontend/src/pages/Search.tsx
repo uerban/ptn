@@ -568,8 +568,8 @@ export function SearchPage() {
 
   // Remote-primary: the SERVER is the primary planner.
   // On any plan() rejection we fall back to on-device and SIGNAL it (the banner).
-  // A reachable-but-empty remote result is the distinct `serverEmpty` state and
-  // does NOT retry on-device. Only reached when remoteAllowed (the effect
+  // An empty server response remains terminal. If local validation rejects all
+  // returned candidates, retry on-device. Only reached when remoteAllowed (the effect
   // computes `remotePrimary` with the ceiling gate); the gateRemoteRouting
   // dispatch backstop is the final guard. Uses `stale()` (ref-based), so it is
   // safe to invoke outside the effect's cancel lifecycle.
@@ -632,7 +632,7 @@ export function SearchPage() {
       .search(fromEndpoint, toEndpoint, departureTime, { remote: true, isActive: () => !stale() })
       .then(() => {
         if (stale()) return;
-        const { results, error, engineError: engineErr } = useRoutingStore.getState();
+        const { results, error, engineError: engineErr, remoteCandidatesRejected } = useRoutingStore.getState();
         if (error != null || engineErr != null) {
           // plan() rejection: fall back to on-device. The local index is
           // loaded (the effect's GTFS-ready guard gates this path), so on-device
@@ -644,9 +644,12 @@ export function SearchPage() {
           runOnDeviceFallback(); // owns `loading` until it settles
           return;
         }
-        // Remote OK. Reachable-but-empty — results.length===0 with error==null is
-        // the ONLY empty signal — is a distinct state: show "server has no
-        // route" and do NOT retry on-device (it may also be empty / stale).
+        if (remoteCandidatesRejected) {
+          setRoutingFallback("fallback-validation");
+          runOnDeviceFallback();
+          return;
+        }
+        // The operator actually returned no routes.
         if (results.length === 0) {
           setServerEmpty(true);
           setItineraries([]);

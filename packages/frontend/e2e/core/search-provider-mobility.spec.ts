@@ -47,33 +47,68 @@ for (const { profile, mode } of [
   });
 }
 
-test("operator-first Search renders the pt-serve wire itinerary @mock-api", async ({ page }) => {
-  await mockApi(page, { routingFixture: "ptb-matched" });
-  await seedNetworkDecisions(page, { "operator.remote-routing": "allowed" });
-  await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
-  await page.addInitScript(() => {
-    document.addEventListener("readystatechange", () => {
-      localStorage.setItem("ptn-settings", JSON.stringify({
-        state: { routingMode: "remote-primary", routingProvider: "operator" },
-        version: 0,
-      }));
-    }, { once: true });
+test.describe("Operator-first Search @mock-api", () => {
+  test.beforeEach(async ({ page }) => {
+    await mockApi(page, { routingFixture: "ptb-matched" });
+    await seedNetworkDecisions(page, { "operator.remote-routing": "allowed" });
+    await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
+    await page.addInitScript(() => {
+      document.addEventListener("readystatechange", () => {
+        localStorage.setItem("ptn-settings", JSON.stringify({
+          state: { routingMode: "remote-primary", routingProvider: "operator" },
+          version: 0,
+        }));
+      }, { once: true });
+    });
   });
 
-  await page.route(/\/api\/[^/]+\/plan$/, route => route.fulfill({ json: [{
-    boardSecs: 28800, alightSecs: 29400, transfers: 0,
-    legs: [{
-      type: "transit", from_stop_id: "S1", to_stop_id: "S3",
-      depart_secs: 28800, arrive_secs: 29400, mode: "BUS",
-      route_id: "R1", trip_id: "T2", board_stop_idx: 0, alight_stop_idx: 2,
-      intermediate_stops: 1,
-    }],
-  }] }));
+  test("renders the pt-serve wire itinerary", async ({ page }) => {
+    await page.route(/\/api\/[^/]+\/plan$/, route => route.fulfill({ json: [{
+      boardSecs: 28800, alightSecs: 29400, transfers: 0,
+      legs: [{
+        type: "transit", from_stop_id: "S1", to_stop_id: "S3",
+        depart_secs: 28800, arrive_secs: 29400, mode: "BUS",
+        route_id: "R1", trip_id: "T2", board_stop_idx: 0, alight_stop_idx: 2,
+        intermediate_stops: 1,
+      }],
+    }] }));
 
-  const planned = page.waitForResponse(/\/api\/[^/]+\/plan$/);
-  await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
-  expect((await planned).ok()).toBe(true);
-  await expect(page.getByTestId("itinerary-card")).toHaveCount(1);
-  // The local router would offer the earlier 07:00 fixture trip.
-  await expect(page.getByTestId("itinerary-card")).toContainText(/0?8:00/);
+    const planned = page.waitForResponse(/\/api\/[^/]+\/plan$/);
+    await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+    expect((await planned).ok()).toBe(true);
+    await expect(page.getByTestId("itinerary-card")).toHaveCount(1);
+    // The local router would offer the earlier 07:00 fixture trip.
+    await expect(page.getByTestId("itinerary-card")).toContainText(/0?8:00/);
+  });
+
+  test("recovers locally when an operator transfer fails validation", async ({ page }) => {
+    let calls = 0;
+    await page.route(/\/api\/[^/]+\/plan$/, route => {
+      calls++;
+      return route.fulfill({ json: [{
+        boardSecs: 25200, alightSecs: 25800, transfers: 1,
+        legs: [
+          { type: "transit", from_stop_id: "S1", to_stop_id: "S2", depart_secs: 25200,
+            arrive_secs: 25500, mode: "BUS", route_id: "R1", trip_id: "T1",
+            board_stop_idx: 0, alight_stop_idx: 1, intermediate_stops: 0 },
+          { type: "transit", from_stop_id: "S2", to_stop_id: "S3", depart_secs: 25400,
+            arrive_secs: 25800, mode: "BUS", route_id: "R1", trip_id: "T2",
+            board_stop_idx: 1, alight_stop_idx: 2, intermediate_stops: 0 },
+        ],
+      }] });
+    });
+
+    await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+    await expect(page.getByTestId("itinerary-card").first()).toContainText(/0?7:00/);
+    await expect(page.getByTestId("routing-fallback-notice")).toContainText("Showing on-device routes");
+    expect(calls).toBe(1);
+  });
+
+  test("keeps a genuinely empty operator response terminal", async ({ page }) => {
+    await page.route(/\/api\/[^/]+\/plan$/, route => route.fulfill({ json: [] }));
+    await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+    await expect(page.getByTestId("server-no-route")).toBeVisible();
+    await expect(page.getByTestId("itinerary-card")).toHaveCount(0);
+    await expect(page.getByTestId("routing-fallback-notice")).toHaveCount(0);
+  });
 });

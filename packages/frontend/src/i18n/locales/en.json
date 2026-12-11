@@ -362,6 +362,7 @@
   "routing.indicator_fallback": "Server fallback on",
   "routing.indicator_remote_primary": "Routing on server",
   "routing.fallback_offline": "Offline — showing on-device routes",
+  "routing.fallback_validation": "Server routes could not be verified. Showing on-device routes.",
   "routing.fallback_server": "Server unavailable — showing on-device routes",
   "routing.server_no_route": "The server found no route for this trip.",
   "routing.indicator_change": "Change",
