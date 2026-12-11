@@ -127,8 +127,9 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
       await act(async () => { useGtfsDataStore.setState({ syncing: false }); });
       await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(2));
       const [remoteArgs, localArgs] = searchSpy.mock.calls;
-      expect(remoteArgs[3]).toEqual({ remote: true, isActive: expect.any(Function) });
+      expect(remoteArgs[3]).toEqual({ remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) });
       expect(localArgs[3]).toEqual({ isActive: expect.any(Function), signal: expect.any(AbortSignal) });
+      expect(remoteArgs[3]?.signal?.aborted).toBe(true);
       expect(localArgs[0]).toBe(remoteArgs[0]);
       expect(localArgs[1]).toBe(remoteArgs[1]);
       expect(view.container.querySelectorAll(".h-20.animate-pulse")).toHaveLength(3);
@@ -182,7 +183,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
       expect.objectContaining({ kind: "stop", stopId: "stop-a" }),
       expect.objectContaining({ kind: "stop", stopId: "stop-b" }),
       expect.any(Date),
-      { remote: true, isActive: expect.any(Function) },
+      { remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) },
     );
     const remoteOwnership = searchSpy.mock.calls[0][3]?.isActive;
     expect(localOwnership?.()).toBe(false);
@@ -246,7 +247,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
     fireEvent.click(serverButton);
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
-        expect.anything(), expect.anything(), expect.any(Date), { remote: true, isActive: expect.any(Function) },
+        expect.anything(), expect.anything(), expect.any(Date), { remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) },
       ),
     );
 

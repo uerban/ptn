@@ -136,7 +136,7 @@ describe("Search remote-primary flow", () => {
 
     await waitFor(() => expect(searchSpy).toHaveBeenCalled());
     // The FIRST search call is the remote one (server primary): 4th arg { remote: true }.
-    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, isActive: expect.any(Function) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) });
     expect(searchSpy.mock.calls[0][0]).toEqual(expect.objectContaining({ kind: "stop", stopId: "stop-a" }));
     expect(searchSpy.mock.calls[0][1]).toEqual(expect.objectContaining({ kind: "stop", stopId: "stop-b" }));
     expect(searchSpy.mock.calls[0][2]).toEqual(expect.any(Date));
@@ -308,7 +308,7 @@ describe("Search remote-primary flow", () => {
     });
     // Two calls: remote first, then on-device fallback.
     expect(searchSpy).toHaveBeenCalledTimes(2);
-    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, isActive: expect.any(Function) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) });
     expect(searchSpy.mock.calls[1][3]).toEqual({ isActive: expect.any(Function), signal: expect.any(AbortSignal) });
   });
 
@@ -406,7 +406,7 @@ describe("Search remote-primary flow", () => {
       useGtfsDataStore.setState({ raptorIndex: emptyRaptorIndex });
     });
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
-    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, isActive: expect.any(Function) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) });
   });
 
   // (7) remote-primary without an allowed decision behaves as on-device-first; no indicator.
@@ -464,7 +464,7 @@ describe("Search remote-primary flow", () => {
     // The remote search fired and is pending.
     await waitFor(() =>
       expect(searchSpy).toHaveBeenCalledWith(
-        expect.anything(), expect.anything(), expect.any(Date), { remote: true, isActive: expect.any(Function) },
+        expect.anything(), expect.anything(), expect.any(Date), { remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) },
       ),
     );
 
@@ -580,7 +580,7 @@ describe("Search remote-primary flow", () => {
     renderSearch();
 
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
-    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, isActive: expect.any(Function) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) });
 
     // Flip ONLY a readiness dep (ptRouter lands). The query is unchanged → the
     // dedup latch must suppress a re-fire.
@@ -617,7 +617,7 @@ describe("Search remote-primary flow", () => {
 
     // Initial remote-primary fire for query Q.
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
-    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, isActive: expect.any(Function) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) });
 
     // Flip to on-device — the on-device path runs and clears the dedup latch.
     await act(async () => {
@@ -638,6 +638,6 @@ describe("Search remote-primary flow", () => {
     );
     // The newest call is a remote one.
     const lastCall = searchSpy.mock.calls[searchSpy.mock.calls.length - 1];
-    expect(lastCall[3]).toEqual({ remote: true, isActive: expect.any(Function) });
+    expect(lastCall[3]).toEqual({ remote: true, signal: expect.any(AbortSignal), isActive: expect.any(Function) });
   });
 });
