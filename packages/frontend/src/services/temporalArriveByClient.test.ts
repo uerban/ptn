@@ -714,6 +714,29 @@ describe("buildPtRouter in an opt-in build", () => {
     expect(await search).toMatchObject({ status: "complete" });
   });
 
+  it("retires queued warm-up and search when the router replaces transfers during enable", async () => {
+    const runtime = deferred<void>();
+    FakeOwnerWorker.gate = runtime.promise;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    const warm = channel.warm(INPUT);
+    const old = record(channel);
+    const updated = router.setTransfers(new Uint8Array([4, 5]));
+
+    expect(old.updates.at(-1)).toMatchObject({ status: "failed", failure: { code: "InputChanged" } });
+    expect(owners[0]!.received.map((request) => request.op)).toEqual([
+      "init", "setArriveByEnabled", "arriveByWarm", "arriveByCancelWarm", "invalidateTransfers",
+    ]);
+    runtime.resolve();
+    await updated;
+    expect(await warm).toBe("dropped");
+    expect(await old.search.done).toMatchObject({ status: "failed", failure: { code: "InputChanged" } });
+    expect(owners[0]!.received.some((request) => request.op === "arriveBy")).toBe(false);
+
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+    expect(channel.state()).toMatchObject({ enabled: true, transfersReady: true, constructions: 1 });
+  });
+
   it("a warm-up answers the identical search; a different search drops a warm-up that has not started", async () => {
     const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
     expect(await router.arriveBy!.warm(INPUT)).toBe("ran");
