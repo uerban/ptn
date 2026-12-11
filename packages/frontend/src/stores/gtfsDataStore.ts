@@ -424,8 +424,10 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
       set({raptorIndex: index, stopNames: new Map(prepared.context.wire.stops.map(stop => [stop.id, stop.name])),
         loadedCityId: cityId, bundleCityTzIana: index.cityTzIana ?? null, syncing: false, error: null});
       finishCityActivation(prepared, gen);
-      startEagerInitForCity(cityId);
+      // Start revalidation first so the cached router build belongs to the
+      // same generation as searches that run while that request is pending.
       if (prepared.fromCache && navigator.onLine !== false && !opts.preferDownload) void get().refresh(cityId);
+      startEagerInitForCity(cityId);
     } catch (error) {
       if (gen !== initGeneration || signal?.aborted) return;
       set({syncing: false, error: error instanceof StaleCityDataError ? null : String(error)});
@@ -434,7 +436,7 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
 
   async refresh(cityId: string, opts: {requireNetwork?: boolean} = {}) {
     syncingCityId = cityId;
-    const gen = bumpInitGeneration();
+    let gen = bumpInitGeneration();
     const signal = initAbort?.signal;
     invalidateResidentCity(cityId);
     const hasActiveCatalog = !!useCityDataStore.getState().active?.artifact && get().loadedCityId === cityId && !!get().raptorIndex;
@@ -459,13 +461,16 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
       }
       const index = await measureCityStage(cityId, "index-build", () => buildRaptorIndex({signal, cityId, wire: prepared.context.wire}));
       if (gen !== initGeneration) return;
+      // A search can build from the resident cache during refresh. Retire that
+      // generation before publishing the replacement timetable.
+      if (get().wasmEngine.initGeneration === gen) gen = bumpInitGeneration();
       activateCityData(prepared.context);
       set({raptorIndex: index, stopNames: new Map(prepared.context.wire.stops.map(stop => [stop.id, stop.name])),
         loadedCityId: cityId, syncing: false, refreshing: false, error: null, bundleCityTzIana: index.cityTzIana ?? null});
       finishCityActivation(prepared, gen);
       startEagerInitForCity(cityId);
     } catch (error) {
-      if (gen !== initGeneration || signal?.aborted) return;
+      if (gen !== initGeneration) return;
       set({syncing: false, refreshing: false, error: error instanceof StaleCityDataError ? null : String(error)});
     }
   },
