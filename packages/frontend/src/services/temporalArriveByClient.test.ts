@@ -13,13 +13,14 @@ import { ARRIVE_BY_SELECTORS } from "./temporalArriveByResults.ts";
 const hoisted = vi.hoisted(() => ({
   makeRouterWorker: null as null | (() => unknown),
   makeOwnerWorker: null as null | (() => unknown),
+  deferOwner: false,
 }));
 vi.mock("./ptRouterWorkerEntry.ts", async () => {
   const { createArriveByLink: create } = await import("./temporalArriveByLink.ts");
   return {
     ROUTER_WORKER_KIND: "arrive-by",
     createRouterWorker: () => hoisted.makeRouterWorker!(),
-    createArriveByLink: (bundle: Parameters<typeof create>[1]) => create(() => hoisted.makeOwnerWorker!() as Worker, bundle),
+    createArriveByLink: (bundle: Parameters<typeof create>[1]) => create(() => hoisted.makeOwnerWorker!() as Worker, bundle, hoisted.deferOwner),
   };
 });
 import { buildPtRouter } from "./raptorWasm.ts";
@@ -666,7 +667,7 @@ describe("buildPtRouter in an opt-in build", () => {
   let owners: FakeOwnerWorker[] = [];
   const query = { entryStops: [], exitStops: [], date: "20261012", departureSecs: 0 };
   beforeEach(() => {
-    routers = []; owners = []; FakeOwnerWorker.gate = undefined;
+    routers = []; owners = []; FakeOwnerWorker.gate = undefined; hoisted.deferOwner = false;
     hoisted.makeRouterWorker = () => { const w = new FakeRouterWorker(); routers.push(w); return w; };
     hoisted.makeOwnerWorker = () => { const w = new FakeOwnerWorker(); owners.push(w); return w; };
     vi.stubGlobal("Worker", FakeRouterWorker);
@@ -689,6 +690,46 @@ describe("buildPtRouter in an opt-in build", () => {
       .toEqual([["init", "invalidateTransfers", "replaceTransfers", "setArriveByEnabled", "arriveBy", "arriveBy", "arriveBy", "arriveBy"]]);
     expect(owners[0]!.received[0]).toMatchObject({ op: "init", mode: "covering-merge", city: "vilnius" });
     expect(await router.plan(query)).toEqual(["normal"]);
+  });
+
+  it("defers the owner until search and hands it only the latest accepted transfers", async () => {
+    hoisted.deferOwner = true;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    await router.setTransfers(new Uint8Array([2]));
+    await router.setTransfers(new Uint8Array([3, 4]));
+    expect(await router.plan(query)).toEqual(["normal"]);
+    expect(owners).toHaveLength(0);
+
+    expect(await router.arriveBy!.search(INPUT).done).toMatchObject({ status: "complete" });
+    expect(owners).toHaveLength(1);
+    expect(owners[0]!.received.map((request) => request.op).slice(0, 4)).toEqual([
+      "init", "invalidateTransfers", "replaceTransfers", "setArriveByEnabled",
+    ]);
+    const update = owners[0]!.received.find(request => request.op === "replaceTransfers");
+    expect(update?.op === "replaceTransfers" && [...new Uint8Array(update.bytes)]).toEqual([3, 4]);
+  });
+
+  it("preserves transfer invalidation if a deferred owner's router update fails", async () => {
+    hoisted.deferOwner = true;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    await router.setTransfers(new Uint8Array([2]));
+    FakePtRouter.transfersFault = new Error("bad PTFT");
+    await expect(router.setTransfers(new Uint8Array([3]))).rejects.toThrow("bad PTFT");
+    expect(owners).toHaveLength(0);
+
+    expect(await router.arriveBy!.search(INPUT).done).toMatchObject({
+      status: "failed", failure: { stage: "availability", code: "TransfersUnavailable" },
+    });
+    expect(owners[0]!.received.some(request => request.op === "replaceTransfers")).toBe(false);
+  });
+
+  it("does not start a deferred owner when the router is freed", async () => {
+    hoisted.deferOwner = true;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    await router.setTransfers(new Uint8Array([2]));
+    router.free();
+    expect(await router.arriveBy!.search(INPUT).done).toMatchObject({ status: "failed" });
+    expect(owners).toHaveLength(0);
   });
 
   it("a failed router transfer update never hands the owner the new transfers", async () => {

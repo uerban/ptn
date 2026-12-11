@@ -36,12 +36,17 @@ type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 
 function message(err: unknown): string { return err instanceof Error ? err.message : String(err); }
 
-export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByOwnerBundle): ArriveByLink {
+export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByOwnerBundle, deferStart = false): ArriveByLink {
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>();
   let nextId = 0;
   let freed = false;
   let crashed: Error | null = null;
   let worker: Worker | null = null;
+  let initBytes: ArrayBuffer | null = bundle.bytes.slice().buffer;
+  const { mode, city } = bundle;
+  // Undefined is the initial empty table. Null is an invalidated table with no
+  // accepted replacement. A buffer is the latest accepted snapshot.
+  let deferredTransfers: ArrayBuffer | null | undefined;
   let invalidateChannel = (): void => {};
 
   const crash = (text: string): void => {
@@ -55,27 +60,6 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
   const terminateIfDrained = (): void => {
     if (freed && pending.size === 0) worker?.terminate();
   };
-
-  try {
-    worker = createWorker();
-  } catch (err) {
-    crashed = new Error(`arrive-by worker failed to start: ${message(err)}`);
-  }
-  if (worker) {
-    worker.onmessage = (event: MessageEvent<ArriveByOwnerWorkerReply>) => {
-      const entry = pending.get(event.data.id);
-      if (!entry) return;
-      pending.delete(event.data.id);
-      if (event.data.ok) entry.resolve(event.data.value);
-      else entry.reject(new Error(event.data.error));
-      terminateIfDrained();
-    };
-    worker.onerror = (event) => {
-      event.preventDefault();
-      crash(event.message || "arrive-by owner worker failed");
-    };
-    worker.onmessageerror = () => crash("arrive-by owner worker sent an unreadable reply");
-  }
 
   const send = (req: WithoutId<ArriveByOwnerWorkerRequest>, transfer: Transferable[] = []): Promise<unknown> => {
     if (crashed) return Promise.reject(crashed);
@@ -93,28 +77,74 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     });
   };
 
-  // Queued first, so every later request reaches an attached owner. A failed
-  // attach answers each later request with its error.
-  const initBytes = bundle.bytes.slice().buffer;
-  void send({ op: "init", bytes: initBytes, mode: bundle.mode, city: bundle.city }, [initBytes]).catch(() => {});
+  const start = (): void => {
+    if (worker || freed || crashed || !initBytes) return;
+    try {
+      worker = createWorker();
+    } catch (err) {
+      crashed = new Error(`arrive-by worker failed to start: ${message(err)}`);
+      initBytes = null;
+      deferredTransfers = undefined;
+      return;
+    }
+    worker.onmessage = (event: MessageEvent<ArriveByOwnerWorkerReply>) => {
+      const entry = pending.get(event.data.id);
+      if (!entry) return;
+      pending.delete(event.data.id);
+      if (event.data.ok) entry.resolve(event.data.value);
+      else entry.reject(new Error(event.data.error));
+      terminateIfDrained();
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      crash(event.message || "arrive-by owner worker failed");
+    };
+    worker.onmessageerror = () => crash("arrive-by owner worker sent an unreadable reply");
 
-  const channel = createArriveByChannel((req) => send(req));
+    // The owner handles these in FIFO order before the first user request.
+    const bytes = initBytes;
+    initBytes = null;
+    void send({ op: "init", bytes, mode, city }, [bytes]).catch(() => {});
+    const transfers = deferredTransfers;
+    deferredTransfers = undefined;
+    if (transfers !== undefined) {
+      void send({ op: "invalidateTransfers" }).catch(() => {});
+      if (transfers) void send({ op: "replaceTransfers", bytes: transfers }, [transfers]).catch(() => {});
+    }
+  };
+
+  const channel = createArriveByChannel((req) => {
+    start();
+    return send(req);
+  });
   invalidateChannel = () => channel.invalidateInputs();
+  if (!deferStart) start();
 
   return {
     channel,
     invalidateTransfers(): void {
       channel.invalidateInputs();
+      if (initBytes) {
+        deferredTransfers = null;
+        return;
+      }
       void send({ op: "invalidateTransfers" }).then((value) => channel.observeTransfers(value), () => {});
     },
     async replaceTransfers(bytes: Uint8Array): Promise<void> {
+      if (freed || crashed) return;
       const buffer = bytes.slice().buffer;
+      if (initBytes) {
+        deferredTransfers = buffer;
+        return;
+      }
       try { channel.observeTransfers(await send({ op: "replaceTransfers", bytes: buffer }, [buffer])); }
       catch { /* The owner stays without transfers; its requests fail typed. */ }
     },
     free(): void {
       if (freed) return;
       freed = true;
+      initBytes = null;
+      deferredTransfers = undefined;
       channel.invalidateInputs();
       terminateIfDrained();
     },

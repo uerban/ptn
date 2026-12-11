@@ -402,8 +402,8 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
     return reply.value;
   };
   const asError = (cause: unknown): Error => (cause instanceof Error ? cause : new Error(String(cause)));
-  // Opt-in build only: the arrive-by owner's worker, bound to the city. It
-  // starts with the router and fetches its WASM on the first enable.
+  // Opt-in build only: the city-bound Arrive By owner fetches its WASM on
+  // first enable. Battery saver can also defer starting the worker.
   const arriveBy = city ? createArriveByLink?.({ bytes, mode: PATTERN_MODE, city }) : undefined;
 
   return {
