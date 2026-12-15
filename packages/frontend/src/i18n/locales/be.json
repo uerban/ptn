@@ -223,7 +223,7 @@
   "settings.profile_vision": "Слабабачны",
   "settings.profile_bicycle": "Ровар",
   "settings.walk_speed": "Хуткасць хады",
-  "settings.max_walk": "Макс. час хады",
+  "settings.max_walk": "Макс. час хады да прыпынку або ад яго",
   "settings.run_to_catch": "Бегчы, каб паспець",
   "settings.run_to_catch_desc": "Дабірайцеся да прыпынкаў подбегам, каб паспець на адпраўленні, якія ўжо адыходзяць",
   "search.filter_modes": "Фільтраваць па тыпу транспарту",

@@ -215,7 +215,7 @@
   "settings.profile_vision": "Synskadade",
   "settings.profile_bicycle": "Cykel",
   "settings.walk_speed": "Gåhastighet",
-  "settings.max_walk": "Maximal gångtid",
+  "settings.max_walk": "Maximal gångtid till eller från en hållplats",
   "settings.run_to_catch": "Spring för att hinna",
   "settings.run_to_catch_desc": "Nå hållplatserna i löpfart för att hinna med avgående fordon",
   "search.filter_modes": "Filtrera efter fordonstyp",

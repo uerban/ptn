@@ -223,7 +223,7 @@
   "settings.profile_vision": "Слабовидящий",
   "settings.profile_bicycle": "Велосипед",
   "settings.walk_speed": "Скорость ходьбы",
-  "settings.max_walk": "Макс. время ходьбы",
+  "settings.max_walk": "Макс. время пешком до остановки или от неё",
   "settings.run_to_catch": "Бежать, чтобы успеть",
   "settings.run_to_catch_desc": "Добирайтесь до остановок бегом, чтобы успеть на уходящие отправления",
   "search.filter_modes": "Фильтр по типу транспорта",

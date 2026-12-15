@@ -237,7 +237,7 @@
   "settings.profile_vision": "Vision impaired",
   "settings.profile_bicycle": "Bicycle",
   "settings.walk_speed": "Walking speed",
-  "settings.max_walk": "Max walking time",
+  "settings.max_walk": "Max walk to or from a stop",
   "settings.run_to_catch": "Run to catch",
   "settings.run_to_catch_desc": "Reach stops at a running pace to catch departing vehicles",
   "search.filter_modes": "Filter by vehicle type",

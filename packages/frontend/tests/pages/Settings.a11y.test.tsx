@@ -63,7 +63,7 @@ describe("Settings — every control has an accessible name", () => {
     renderEverything("default");
     expect(screen.getByRole("slider", { name: "Walking speed" })).toHaveAttribute("aria-valuetext", "4.5 km/h");
     // Seconds underneath; minutes on screen and in speech.
-    expect(screen.getByRole("slider", { name: "Max walking time" })).toHaveAttribute("aria-valuetext", "15 min");
+    expect(screen.getByRole("slider", { name: "Max walk to or from a stop" })).toHaveAttribute("aria-valuetext", "15 min");
     expect(screen.getByRole("slider", { name: "Pre-stop buffer" })).toHaveAttribute("aria-valuetext", "5 min");
   });
 

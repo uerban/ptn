@@ -213,7 +213,7 @@
   "settings.profile_vision": "Näkövammaiset",
   "settings.profile_bicycle": "Polkupyörä",
   "settings.walk_speed": "Kävelynopeus",
-  "settings.max_walk": "Enimmäiskävelyaika",
+  "settings.max_walk": "Enimmäiskävelyaika pysäkille tai pysäkiltä",
   "settings.run_to_catch": "Juokse kiinni",
   "settings.run_to_catch_desc": "Saavu pysäkeille juoksuvauhdilla, jotta ehdit lähteviin kulkuneuvoihin",
   "search.filter_modes": "Suodata ajoneuvotyypin mukaan",

@@ -214,7 +214,7 @@
   "settings.profile_vision": "Synshemmede",
   "settings.profile_bicycle": "Sykkel",
   "settings.walk_speed": "Ganghastighet",
-  "settings.max_walk": "Maksimal gangtid",
+  "settings.max_walk": "Maksimal gangtid til eller fra en holdeplass",
   "settings.run_to_catch": "Løp for å rekke det",
   "settings.run_to_catch_desc": "Nå holdeplassene i løpetempo for å rekke avgangene",
   "search.filter_modes": "Filtrer etter kjøretøytype",

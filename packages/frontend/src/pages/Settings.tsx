@@ -574,7 +574,7 @@ export function SettingsPage() {
             </div>
             <div className="border-t border-divider py-3">
               <div className="flex justify-between">
-                <span id="settings-max-walk-label" className="text-sm text-fg">{t("settings.max_walk", "Max walking time")}</span>
+                <span id="settings-max-walk-label" className="text-sm text-fg">{t("settings.max_walk", "Max walk to or from a stop")}</span>
                 <span className="text-sm text-fg-muted">{Math.round(maxWalkSecs / 60)} min</span>
               </div>
               <input type="range" min={60} max={3600} step={60} value={maxWalkSecs}

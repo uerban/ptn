@@ -214,7 +214,7 @@
   "settings.profile_vision": "Redzes traucējumi",
   "settings.profile_bicycle": "Velosipēds",
   "settings.walk_speed": "Gājiena ātrums",
-  "settings.max_walk": "Maksimālais gājiena laiks",
+  "settings.max_walk": "Maksimālais iešanas laiks līdz pieturai vai no tās",
   "settings.run_to_catch": "Skrien, lai paspētu",
   "settings.run_to_catch_desc": "Sasniedziet pieturas skriešanas tempā, lai paspētu uz aizbraucošajiem transportlīdzekļiem",
   "search.filter_modes": "Filtrēt pēc transportlīdzekļa veida",

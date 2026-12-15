@@ -214,7 +214,7 @@
   "settings.profile_vision": "Nägemispuudega inimesed",
   "settings.profile_bicycle": "Jalgratas",
   "settings.walk_speed": "Jalutamiskiirus",
-  "settings.max_walk": "Maksimaalne kõndimisaeg",
+  "settings.max_walk": "Maksimaalne kõndimisaeg peatuseni või peatusest",
   "settings.run_to_catch": "Jookse, et jõuda",
   "settings.run_to_catch_desc": "Jõua peatustesse jooksutempoga, et jõuda väljuvate sõidukite peale",
   "search.filter_modes": "Filtreeri sõidukitüübi järgi",

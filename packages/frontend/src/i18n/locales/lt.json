@@ -218,7 +218,7 @@
   "settings.profile_vision": "Silpnaregis",
   "settings.profile_bicycle": "Dviratis",
   "settings.walk_speed": "Ėjimo greitis",
-  "settings.max_walk": "Maks. ėjimo laikas",
+  "settings.max_walk": "Maks. ėjimo iki stotelės arba nuo jos laikas",
   "settings.run_to_catch": "Bėgti sugauti",
   "settings.run_to_catch_desc": "Pasiekite stoteles bėgimo tempu, kad suspėtumėte į išvykstančias transporto priemones",
   "search.filter_modes": "Filtruoti pagal transporto tipą",

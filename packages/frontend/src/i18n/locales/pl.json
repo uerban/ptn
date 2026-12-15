@@ -215,7 +215,7 @@
   "settings.profile_vision": "Niedowidzący",
   "settings.profile_bicycle": "Rower",
   "settings.walk_speed": "Prędkość chodu",
-  "settings.max_walk": "Maks. czas marszu",
+  "settings.max_walk": "Maks. czas dojścia do przystanku lub od przystanku",
   "settings.run_to_catch": "Biegnij, żeby zdążyć",
   "settings.run_to_catch_desc": "Dotrzyj do przystanków w tempie biegu, żeby zdążyć na odjeżdżające pojazdy",
   "search.filter_modes": "Filtruj po typie pojazdu",
