@@ -1,4 +1,4 @@
-import { type Page } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFileSync } from "fs";
@@ -119,7 +119,7 @@ export const PTB_MATCHED_STOP_QUERY = "fromStopId=S1&toStopId=S3";
 export const PTB_MATCHED_FIXED_TIME = new Date("2026-05-05T06:50:00+03:00");
 
 interface MockApiOptions {
-  /** Include requests initiated by an active service worker. */
+  /** Override worker request interception, which defaults on in service-worker projects. */
   interceptServiceWorker?: boolean;
   routingFixture?: "vilnius" | "ptb-matched";
   /**
@@ -234,7 +234,9 @@ function makeDepartures(now: Date = new Date()) {
 
 /** Set up API route interception before navigation. Call this before page.goto(). */
 export async function mockApi(page: Page, options: MockApiOptions = {}) {
-  const routeScope = options.interceptServiceWorker ? page.context() : page;
+  const interceptServiceWorker =
+    options.interceptServiceWorker ?? test.info().project.use.serviceWorkers === "allow";
+  const routeScope = interceptServiceWorker ? page.context() : page;
   const registerRoute = routeScope.route.bind(routeScope);
   if (options.setup !== "fresh") await seedCompletedSetup(page, { mapDetailAsked: options.mapDetailAsked });
   // These specs start inside a selected city. Model discovery and the saved

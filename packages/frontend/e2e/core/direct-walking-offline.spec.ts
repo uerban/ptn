@@ -21,6 +21,7 @@ test(`walking search and first guidance survive a cached PWA reload (${textMode 
   const card = page.getByTestId("itinerary-card").first();
   await expect(card).toContainText(/64/, {timeout: 20_000});
   await waitForActiveServiceWorker(page);
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
   // Guidance has never been opened. Reload discards all in-memory routes and
   // graph workers; only retained graph/GTFS bytes and the PWA cache can help.
   await context.setOffline(true);

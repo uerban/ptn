@@ -98,9 +98,10 @@ test.describe("Text mode @mock-api", () => {
     expect(mapRequests).toEqual([]);
   });
 
-  test("without real-time data every departure is labelled Scheduled", async ({ page }) => {
+  test("without real-time data every departure is labelled Scheduled", async ({ page }, testInfo) => {
     await mockApi(page);
-    await page.route("**/gtfs/rt-tile/**", (route) => route.fulfill({ status: 503, body: "" }));
+    const routeScope = testInfo.project.use.serviceWorkers === "allow" ? page.context() : page;
+    await routeScope.route("**/gtfs/rt-tile/**", (route) => route.fulfill({ status: 503, body: "" }));
     await startInTextMode(page);
     await page.goto("/");
     await expect(page.getByTestId("nearby-departure").first()).toBeVisible({ timeout: 15_000 });
@@ -138,8 +139,12 @@ test.describe("Text mode @mock-api", () => {
     await expect(showMap).toBeFocused();
 
     await showMap.click();
-    await page.getByRole("button", { name: "Download and show map" }).click();
-    await expect(page.getByTestId("back-to-text-btn")).toBeVisible({ timeout: 15_000 });
+    const backToText = page.getByTestId("back-to-text-btn");
+    await expect(disclosure.or(backToText)).toBeVisible({ timeout: 15_000 });
+    if (await disclosure.isVisible()) {
+      await disclosure.getByRole("button", { name: "Download and show map" }).click();
+    }
+    await expect(backToText).toBeVisible({ timeout: 15_000 });
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
     await expect(textMain).toBeVisible();

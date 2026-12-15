@@ -32,6 +32,7 @@ test.describe("Offline behavior @offline", () => {
     await context.setOffline(true);
     // API fixtures must not make an uncached offline request succeed.
     await page.route("**/api/**", route => route.abort());
+    await context.route("**/api/**", route => route.abort());
 
     // Step 3: Reload -- should serve from cache
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -81,6 +82,7 @@ test.describe("Offline behavior @offline", () => {
     await context.setOffline(true);
     // API fixtures must not make an uncached offline request succeed.
     await page.route("**/api/**", route => route.abort());
+    await context.route("**/api/**", route => route.abort());
 
     // Track any network requests that escape (should be none for routing)
     const networkRequests: string[] = [];
@@ -141,6 +143,7 @@ test.describe("Offline behavior @offline", () => {
     await context.setOffline(true);
     // API fixtures must not make an uncached offline request succeed.
     await page.route("**/api/**", route => route.abort());
+    await context.route("**/api/**", route => route.abort());
 
     // Track network requests to verify no map tiles requested
     const tileRequests: string[] = [];

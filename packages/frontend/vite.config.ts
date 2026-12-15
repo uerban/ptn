@@ -196,6 +196,9 @@ export default defineConfig({
         enabled: true,
       },
       workbox: {
+        // After precaching on first install, let the open tab use those
+        // assets if it loses connectivity before its next navigation.
+        clientsClaim: true,
         // .pbf included so glyph subsets under public/glyphs/ are precached
         // for the offline meta-map — see the meta map offline notes.
         // .wasm included so the lazy pt-wasm chunk is precached;
