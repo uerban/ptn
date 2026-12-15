@@ -1,6 +1,7 @@
+import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const runMock = vi.fn();
 let mockState: unknown = { status: "idle" };
@@ -19,18 +20,31 @@ const props = { from: { lat: 1, lon: 2 }, to: { lat: 3, lon: 4 }, departAtIso: "
 beforeEach(() => { runMock.mockClear(); mockState = { status: "idle" }; });
 
 describe("TransitousPanel", () => {
-  it("dispatches through the standing provider without a Try interruption", () => {
+  it("dispatches through the standing provider without a Try interruption", async () => {
     render(<TransitousPanel {...props} />);
     expect(screen.queryByTestId("transitous-try")).not.toBeInTheDocument();
-    expect(runMock).toHaveBeenCalledWith(expect.objectContaining({ from: { lat: 1, lon: 2 } }));
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith(expect.objectContaining({ from: { lat: 1, lon: 2 } })));
   });
 
-  it("dispatches again when the standing query changes", () => {
+  it("dispatches once after Strict Mode replays the mount effects", async () => {
+    render(
+      <StrictMode>
+        <TransitousPanel {...props} />
+      </StrictMode>,
+    );
+
+    expect(runMock).not.toHaveBeenCalled();
+    await act(async () => {});
+    expect(runMock).toHaveBeenCalledOnce();
+  });
+
+  it("dispatches again when the standing query changes", async () => {
     const { rerender } = render(<TransitousPanel {...props} />);
+    await waitFor(() => expect(runMock).toHaveBeenCalledOnce());
     rerender(
       <TransitousPanel {...props} to={{ lat: 5, lon: 6 }} />,
     );
-    expect(runMock).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(runMock).toHaveBeenCalledTimes(2));
     expect(runMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ to: { lat: 5, lon: 6 } }),
     );
@@ -55,11 +69,12 @@ describe("TransitousPanel", () => {
     expect(runMock).toHaveBeenCalledWith(expect.objectContaining({ from: { lat: 1, lon: 2 } }));
   });
 
-  it("signals on-device fallback after a remote-primary transport failure", () => {
+  it("signals on-device fallback after a remote-primary transport failure", async () => {
     const onFallback = vi.fn();
     const { rerender } = render(
       <TransitousPanel {...props} onFallback={onFallback} />,
     );
+    await waitFor(() => expect(runMock).toHaveBeenCalledOnce());
     mockState = { status: "pending" };
     rerender(<TransitousPanel {...props} onFallback={onFallback} />);
     mockState = { status: "done", outcome: { kind: "failure" } };
@@ -67,11 +82,12 @@ describe("TransitousPanel", () => {
     expect(onFallback).toHaveBeenCalledOnce();
   });
 
-  it("does not apply the previous query's failure to a new query", () => {
+  it("does not apply the previous query's failure to a new query", async () => {
     const onFallback = vi.fn();
     const { rerender } = render(
       <TransitousPanel {...props} onFallback={onFallback} />,
     );
+    await waitFor(() => expect(runMock).toHaveBeenCalledOnce());
     mockState = { status: "pending" };
     rerender(<TransitousPanel {...props} onFallback={onFallback} />);
     mockState = { status: "done", outcome: { kind: "failure" } };

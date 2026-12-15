@@ -47,11 +47,16 @@ export function TransitousPanel({
 
   useEffect(() => {
     if (lastStartedRef.current === requestKey) return;
-    lastStartedRef.current = requestKey;
-    // Suppress the previous query's terminal state during the single render
-    // before run() advances this query to pending.
-    lastFallbackRef.current = requestKey;
-    void run(args);
+    let retired = false;
+    // Strict Mode can clean up this setup before replaying it. Only mark
+    // the query started once the setup survives long enough to dispatch.
+    queueMicrotask(() => {
+      if (retired) return;
+      lastStartedRef.current = requestKey;
+      lastFallbackRef.current = requestKey;
+      void run(args);
+    });
+    return () => { retired = true; };
   }, [requestKey, run, args]);
 
   useEffect(() => {
@@ -66,6 +71,7 @@ export function TransitousPanel({
       state.status !== "done" ||
       (state.outcome.kind !== "failure" && state.outcome.kind !== "offline") ||
       !onFallback ||
+      lastStartedRef.current !== requestKey ||
       lastFallbackRef.current === requestKey
     ) {
       return;
