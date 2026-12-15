@@ -263,6 +263,7 @@
   "route.power_wait_title": "wait {n} min",
   "route.power_wait_title_same_stop": "wait {n} min (same stop)",
   "route.accessible_wait_row": "Wait {n} min at {stop}",
+  "route.accessible_wait_duration": "Wait {duration} at {stop}",
   "route.aria_fastest": "Fastest",
   "route.aria_leave_now": "Leave now",
   "route.aria_leave_in": "Leave in {n} min",

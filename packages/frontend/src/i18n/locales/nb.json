@@ -239,6 +239,7 @@
   "route.power_wait_title": "venting {n} min",
   "route.power_wait_title_same_stop": "venting {n} min (samme holdeplass)",
   "route.accessible_wait_row": "Vent {n} min på {stop}",
+  "route.accessible_wait_duration": "Vent {duration} på {stop}",
   "route.aria_fastest": "Raskest",
   "route.aria_leave_now": "Dra nå",
   "route.aria_leave_in": "Dra om {n} min",

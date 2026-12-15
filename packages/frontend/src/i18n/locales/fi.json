@@ -238,6 +238,7 @@
   "route.power_wait_title": "odotus {n} min",
   "route.power_wait_title_same_stop": "odotus {n} min (sama pysäkki)",
   "route.accessible_wait_row": "Odota {n} minuuttia osoitteessa {stop}",
+  "route.accessible_wait_duration": "Odota {duration} osoitteessa {stop}",
   "route.aria_fastest": "Nopein",
   "route.aria_leave_now": "Lähde nyt",
   "route.aria_leave_in": "Lähde {n} min kuluttua",

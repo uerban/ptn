@@ -243,6 +243,7 @@
   "route.power_wait_title": "laukimas {n} min",
   "route.power_wait_title_same_stop": "laukimas {n} min (ta pati stotelė)",
   "route.accessible_wait_row": "Laukti {n} min stotelėje {stop}",
+  "route.accessible_wait_duration": "Laukti {duration} stotelėje {stop}",
   "route.aria_fastest": "Greičiausias",
   "route.aria_leave_now": "Eikite dabar",
   "route.aria_leave_in": "Eikite po {n} min",

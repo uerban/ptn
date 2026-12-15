@@ -239,6 +239,7 @@
   "route.power_wait_title": "oczekiwanie {n} min",
   "route.power_wait_title_same_stop": "oczekiwanie {n} min (ten sam przystanek)",
   "route.accessible_wait_row": "Poczekaj {n} min na {stop}",
+  "route.accessible_wait_duration": "Poczekaj {duration} na {stop}",
   "route.aria_fastest": "Najszybsza",
   "route.aria_leave_now": "Wyrusz teraz",
   "route.aria_leave_in": "Wyrusz za {n} min",

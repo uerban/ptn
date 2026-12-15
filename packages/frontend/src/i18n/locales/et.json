@@ -239,6 +239,7 @@
   "route.power_wait_title": "ootamine {n} min",
   "route.power_wait_title_same_stop": "ootamine {n} min (sama peatus)",
   "route.accessible_wait_row": "Oota {n} minutit aadressil {stop}",
+  "route.accessible_wait_duration": "Oota {duration} aadressil {stop}",
   "route.aria_fastest": "Kiireim",
   "route.aria_leave_now": "Väljuge kohe",
   "route.aria_leave_in": "Väljuge {n} min pärast",

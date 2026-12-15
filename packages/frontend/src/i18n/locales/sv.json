@@ -240,6 +240,7 @@
   "route.power_wait_title": "väntan {n} min",
   "route.power_wait_title_same_stop": "väntan {n} min (samma hållplats)",
   "route.accessible_wait_row": "Vänta {n} min på {stop}",
+  "route.accessible_wait_duration": "Vänta {duration} på {stop}",
   "route.aria_fastest": "Snabbast",
   "route.aria_leave_now": "Åk nu",
   "route.aria_leave_in": "Åk om {n} min",

@@ -239,6 +239,7 @@
   "route.power_wait_title": "gaidīšana {n} min",
   "route.power_wait_title_same_stop": "gaidīšana {n} min (tā pati pietura)",
   "route.accessible_wait_row": "Pagaidiet {n} minūti vietnē {stop}",
+  "route.accessible_wait_duration": "Pagaidiet {duration} vietnē {stop}",
   "route.aria_fastest": "Ātrākais",
   "route.aria_leave_now": "Izejiet tagad",
   "route.aria_leave_in": "Izejiet pēc {n} min",

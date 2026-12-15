@@ -249,6 +249,7 @@
   "route.power_wait_title": "чаканне {n} хв",
   "route.power_wait_title_same_stop": "чаканне {n} хв (той самы прыпынак)",
   "route.accessible_wait_row": "Чаканне {n} хв на прыпынку {stop}",
+  "route.accessible_wait_duration": "Чаканне {duration} на прыпынку {stop}",
   "route.aria_fastest": "Найхутчэйшы",
   "route.aria_leave_now": "Выходзьце зараз",
   "route.aria_leave_in": "Выходзьце праз {n} хв",
