@@ -99,19 +99,35 @@ test("vision-impaired Search keeps the rider pace on-device @mock-api", async ({
   expect(transitousRequests).toBe(0);
 });
 
-async function openProviderFixture(page: Page, provider: "operator" | "transitous") {
+async function openProviderFixture(page: Page, provider: "operator" | "transitous", excludedModes: string[] = []) {
   await mockApi(page, { routingFixture: "ptb-matched" });
   const flow = provider === "operator" ? "operator.remote-routing" : "external.remote-routing@transitous";
   await seedNetworkDecisions(page, { [flow]: "allowed" });
   await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
-  await page.addInitScript(provider => {
+  await page.addInitScript(({ provider, excludedModes }) => {
     document.addEventListener("readystatechange", () => {
       localStorage.setItem("ptn-settings", JSON.stringify({
-        state: { routingMode: "remote-primary", routingProvider: provider },
+        state: { routingMode: "remote-primary", routingProvider: provider, excludedModes },
         version: 0,
       }));
     }, { once: true });
-  }, provider);
+  }, { provider, excludedModes });
+}
+
+for (const provider of ["operator", "transitous"] as const) {
+  test(`keeps saved mode exclusions local with ${provider} selected @mock-api`, async ({ page }) => {
+    await openProviderFixture(page, provider, ["BUS"]);
+    let requests = 0;
+    await page.route(/\/api\/(?:[^/]+\/)?plan(?:\?|$)/, route => {
+      requests++;
+      return route.fulfill({ json: [] });
+    });
+    await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+    await expect(page.getByText("Use on-device planning with route filters.")).toBeVisible();
+    await expect(page.getByText(/No routes found/)).toBeVisible();
+    await expect(page.getByTestId("routing-mode-indicator")).toHaveCount(0);
+    expect(requests).toBe(0);
+  });
 }
 
 for (const provider of ["operator", "transitous"] as const) {

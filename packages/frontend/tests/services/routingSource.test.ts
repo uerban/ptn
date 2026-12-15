@@ -100,10 +100,13 @@ describe("makeRemoteStopPlanner", () => {
 });
 
 
-it("refuses unsupported remote route exclusions before making a request", async () => {
+it.each([
+  { excludedRouteIds: ["minibus-532"] },
+  { excludedModes: ["BUS"] as RaptorQuery["excludedModes"] },
+])("refuses unsupported remote filters before making a request: %j", async filters => {
   const plan = vi.fn(async () => []);
   const planner = makeRemoteStopPlanner(plan, allow);
-  await expect(planner({ ...query, excludedRouteIds: ["minibus-532"] }, "20260624"))
+  await expect(planner({ ...query, ...filters }, "20260624"))
     .rejects.toThrow("on-device planning");
   expect(plan).not.toHaveBeenCalled();
 });

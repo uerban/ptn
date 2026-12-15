@@ -200,7 +200,11 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         runToCatch,
       } = useSettingsStore.getState();
 
-      const excludedModes = effectiveExcludedModes(useSettingsStore.getState(), useCityStore.getState().activeCity.defaultExcludedModes);
+      const settings = useSettingsStore.getState();
+      const modeExclusions = effectiveExcludedModes(settings, useCityStore.getState().activeCity.defaultExcludedModes);
+      const excludedModes = opts?.remote
+        ? modeExclusions.filter(mode => settings.excludedModes.includes(mode) || raptorIndex.routes.some(route => route.mode === mode))
+        : modeExclusions;
 
       // Privacy seam: resolve each endpoint to its candidate entry stops before
       // any coord reaches the orchestrator. Future milestones apply coarsening

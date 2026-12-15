@@ -242,6 +242,7 @@ export function SearchPage() {
   const ranking = useRoutingStore((s) => s.ranking);
   const setRanking = useRoutingStore((s) => s.setRanking);
   const excludedModes = useEffectiveExcludedModes();
+  const savedExcludedModes = useSettingsStore((s) => s.excludedModes);
   const excludedRouteGroupsByCity = useSettingsStore((s) => s.excludedRouteGroupsByCity);
   const toggleRouteGroup = useSettingsStore((s) => s.toggleRouteGroup);
   const toggleMode = useSettingsStore((s) => s.toggleMode);
@@ -354,6 +355,9 @@ export function SearchPage() {
     () => effectiveExcludedRouteGroups(cityRouteGroups, excludedRouteGroupsByCity[cityId] ?? [], enabledRouteGroupsByCity[cityId]),
     [cityRouteGroups, excludedRouteGroupsByCity, enabledRouteGroupsByCity, cityId],
   );
+  const hasRouteRestrictions = savedExcludedModes.length > 0 ||
+    !!raptorIndex?.routes.some(({ mode }) => excludedModes.includes(mode)) ||
+    availableRouteGroups.some((group) => isRouteGroupExcluded(group, effectiveRouteGroupExclusions));
   const feedTz = useCityStore((s) => s.activeCity.tz);
   // Standing remote use needs an allowed routing flow; a per-search grant on
   // an on-device setup must not turn into automatic remote searches.
@@ -505,7 +509,7 @@ export function SearchPage() {
     if (!fromEndpoint || !toEndpoint) return;
     const attempt = beginPlanningAttempt();
     const currentCity = useCityStore.getState().activeCity;
-    if (excludedRouteIdsForCity(useGtfsDataStore.getState().raptorIndex, currentCity, useSettingsStore.getState()).length > 0) {
+    if (hasRouteRestrictions || excludedRouteIdsForCity(useGtfsDataStore.getState().raptorIndex, currentCity, useSettingsStore.getState()).length > 0) {
       setSearchError(t("search.vehicle_filter_local", "Use on-device planning with route filters."));
       setLoading(false);
       return;
@@ -564,7 +568,7 @@ export function SearchPage() {
       .finally(() => {
         if (!stale()) setLoading(false);
       });
-  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt]);
+  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt, hasRouteRestrictions]);
 
   // Remote-primary: the SERVER is the primary planner.
   // On any plan() rejection we fall back to on-device and SIGNAL it (the banner).
@@ -577,7 +581,7 @@ export function SearchPage() {
     if (!fromEndpoint || !toEndpoint) return;
     const attempt = beginPlanningAttempt();
     const currentCity = useCityStore.getState().activeCity;
-    if (excludedRouteIdsForCity(useGtfsDataStore.getState().raptorIndex, currentCity, useSettingsStore.getState()).length > 0) {
+    if (hasRouteRestrictions || excludedRouteIdsForCity(useGtfsDataStore.getState().raptorIndex, currentCity, useSettingsStore.getState()).length > 0) {
       setSearchError(t("search.vehicle_filter_local", "Use on-device planning with route filters."));
       setLoading(false);
       return;
@@ -669,9 +673,8 @@ export function SearchPage() {
         setSearchError(err instanceof Error ? err.message : "Route search failed");
         setLoading(false);
       });
-  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt]);
+  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt, hasRouteRestrictions]);
 
-  const hasRouteRestrictions = availableRouteGroups.some((g) => isRouteGroupExcluded(g, effectiveRouteGroupExclusions));
   const fromLat = fromEndpoint?.lat;
   const fromLon = fromEndpoint?.lon;
   const toLat = toEndpoint?.lat;
@@ -831,7 +834,7 @@ export function SearchPage() {
           if (
             routingMode === "provider-fallback" &&
             routingProvider === "operator" &&
-            remoteAllowed &&
+            remoteAllowed && !hasRouteRestrictions &&
             (engineErr != null || error != null || results.length === 0)
           ) {
             delegatedToRemote = true;
@@ -887,13 +890,13 @@ export function SearchPage() {
   const handleSearchOnServerRequest = useCallback(() => {
     if (grantRemoteRouting("operator", "contextual")) handleSearchOnServer();
   }, [handleSearchOnServer]);
-  const remoteSearch = routingProvider === "operator"
+  const remoteSearch = routingProvider === "operator" && !hasRouteRestrictions
     ? { onSearchOnServer: handleSearchOnServerRequest }
     : undefined;
   // The empty-state nicety (on-device ran and found nothing) — cheap to suppress
   // on a hint, so it DOES gate on availability (don't offer a dead button).
   const emptyRemoteSearch =
-    routingProvider === "operator" &&
+    routingProvider === "operator" && !hasRouteRestrictions &&
     remoteRoutingAvailable
     ? { onSearchOnServer: handleSearchOnServerRequest }
     : undefined;
