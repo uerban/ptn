@@ -176,9 +176,13 @@ describe("City updates entry in Settings", () => {
     alertsSnapshot.current = { city: "vilnius", status: "blocked" };
     alertsKind.current = "unavailable";
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it("names the city and counts what is ongoing and upcoming", () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
     render(<CityUpdatesEntry />, { wrapper: Wrapper });
     const entry = screen.getByTestId("city-updates-entry");
     expect(entry.getAttribute("href")).toBe("/updates");
