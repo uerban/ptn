@@ -340,7 +340,15 @@ function renderAccessibleSegmentRows(
         break;
       }
       case "ride": {
-        rows.push(<AccessibleLegRow key={`ride-${i}`} leg={s.leg} feedTz={feedTz} />);
+        const next = segments[i + 1];
+        rows.push(
+          <AccessibleLegRow
+            key={`ride-${i}`}
+            leg={s.leg}
+            staysOnBoard={next?.kind === "ride" && next.leg.inSeat === true}
+            feedTz={feedTz}
+          />,
+        );
         break;
       }
       case "walk": {
@@ -359,7 +367,15 @@ function renderAccessibleSegmentRows(
   return rows;
 }
 
-function AccessibleLegRow({ leg, feedTz }: { leg: Leg; feedTz?: string }) {
+function AccessibleLegRow({
+  leg,
+  staysOnBoard,
+  feedTz,
+}: {
+  leg: Leg;
+  staysOnBoard: boolean;
+  feedTz?: string;
+}) {
   const { t, locale } = useTranslation();
   const badgeSize = useSettingsStore((s) => getBadgeSize(s.routeSearchVariant));
   // intermediateStops = count BETWEEN board and alight stops, exclusive.
@@ -382,7 +398,9 @@ function AccessibleLegRow({ leg, feedTz }: { leg: Leg; feedTz?: string }) {
         <LegNotices leg={leg} />
         <div className="text-sm font-semibold flex items-center gap-2 flex-wrap">
           <span>
-            {t("route.off_at_long", "Off at")}{" "}
+            {staysOnBoard
+              ? `${t("guidance.stay_on_board", "Stay on board")} ·`
+              : t("route.off_at_long", "Off at")}{" "}
             <span className="text-fg">{leg.to.name}</span>
           </span>
           <LiveLegBadge leg={leg} compact size={badgeSize} />
