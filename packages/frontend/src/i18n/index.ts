@@ -79,19 +79,44 @@ export function detectLanguage(navigatorLang: string): SupportedLocale {
   return LANGUAGE_ALIASES[primary] ?? "en";
 }
 
+const pendingLocaleWarmups = new Set<string>();
+
+async function loadLocalAsset(
+  load: () => Promise<{ default: Translations; assetUrl?: string }>,
+): Promise<Translations> {
+  const worker = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
+  const wasControlled = Boolean(worker?.controller);
+  const { default: translations, assetUrl } = await load();
+
+  // An import that starts before the first controller is installed bypasses
+  // Workbox. Re-fetch that one module through the existing locale cache route.
+  if (assetUrl && worker && !wasControlled && !pendingLocaleWarmups.has(assetUrl)) {
+    pendingLocaleWarmups.add(assetUrl);
+    const warm = () => {
+      void fetch(assetUrl).then(
+        (response) => { if (!response.ok) pendingLocaleWarmups.delete(assetUrl); },
+        () => { pendingLocaleWarmups.delete(assetUrl); },
+      );
+    };
+    if (worker.controller) warm();
+    else worker.addEventListener("controllerchange", warm, { once: true });
+  }
+  return translations;
+}
+
 async function loadBaseLocale(locale: SupportedLocale): Promise<Translations> {
   switch (locale) {
     case "en": return (await import("./locales/en.json")).default;
-    case "lt": return (await import("./locales/lt.json")).default;
-    case "pl": return (await import("./locales/pl.json")).default;
-    case "be": return (await import("./locales/be.json")).default;
-    case "ru": return (await import("./locales/ru.json")).default;
-    case "uk": return (await import("./locales/uk.json")).default;
-    case "lv": return (await import("./locales/lv.json")).default;
-    case "et": return (await import("./locales/et.json")).default;
-    case "sv": return (await import("./locales/sv.json")).default;
-    case "nb": return (await import("./locales/nb.json")).default;
-    case "fi": return (await import("./locales/fi.json")).default;
+    case "lt": return loadLocalAsset(() => import("./locales/lt.json"));
+    case "pl": return loadLocalAsset(() => import("./locales/pl.json"));
+    case "be": return loadLocalAsset(() => import("./locales/be.json"));
+    case "ru": return loadLocalAsset(() => import("./locales/ru.json"));
+    case "uk": return loadLocalAsset(() => import("./locales/uk.json"));
+    case "lv": return loadLocalAsset(() => import("./locales/lv.json"));
+    case "et": return loadLocalAsset(() => import("./locales/et.json"));
+    case "sv": return loadLocalAsset(() => import("./locales/sv.json"));
+    case "nb": return loadLocalAsset(() => import("./locales/nb.json"));
+    case "fi": return loadLocalAsset(() => import("./locales/fi.json"));
     default: return (await import("./locales/en.json")).default;
   }
 }

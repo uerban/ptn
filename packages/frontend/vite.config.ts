@@ -7,9 +7,13 @@ import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { readBuildInfo } from "../../scripts/build-info.mjs";
 import { runtimeCaching } from "./src/sw/runtimeCaching.js";
-import { precacheGlobIgnores } from "./src/sw/precache.js";
+import { LAZY_LOCALE_CODES, precacheGlobIgnores } from "./src/sw/precache.js";
 
 const buildInfo = readBuildInfo(new URL(".", import.meta.url).pathname);
+
+const lazyLocaleModule = new RegExp(
+  `/src/i18n/locales/(?:${LAZY_LOCALE_CODES.join("|")})\\.json$`,
+);
 
 const PUBLIC_DIR = resolve(new URL(".", import.meta.url).pathname, "public");
 
@@ -153,6 +157,15 @@ export default defineConfig({
     ],
   },
   plugins: [
+    {
+      name: "locale-cache-url",
+      apply: "build",
+      enforce: "post",
+      transform(code, id) {
+        if (!lazyLocaleModule.test(id)) return;
+        return { code: `${code}\nexport const assetUrl = import.meta.url;`, map: null };
+      },
+    },
     serveBrotliBundlesRaw(),
     react(),
     tailwindcss(),
