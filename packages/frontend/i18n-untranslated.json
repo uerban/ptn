@@ -1,7 +1,6 @@
 {
   "et": [
     "arriveBy.ordered_results",
-    "guidance.stay_on_board",
     "mode.glyph_bus",
     "mode.glyph_metro",
     "mode.glyph_rail",
@@ -25,7 +24,6 @@
   ],
   "fi": [
     "arriveBy.ordered_results",
-    "guidance.stay_on_board",
     "mode.glyph_bus",
     "mode.glyph_metro",
     "popup.live",
@@ -47,7 +45,6 @@
     "unit.meters"
   ],
   "lt": [
-    "guidance.stay_on_board",
     "mode.glyph_metro",
     "mode.glyph_tram",
     "popup.live",
@@ -61,7 +58,6 @@
   ],
   "lv": [
     "arriveBy.ordered_results",
-    "guidance.stay_on_board",
     "mode.glyph_metro",
     "mode.glyph_tram",
     "popup.live",
@@ -85,7 +81,6 @@
     "cardinal.n",
     "cardinal.s",
     "color.cyan",
-    "guidance.stay_on_board",
     "mode.glyph_bus",
     "mode.glyph_ferry",
     "mode.glyph_trolleybus",
@@ -115,7 +110,6 @@
     "cardinal.se",
     "cardinal.sw",
     "cardinal.w",
-    "guidance.stay_on_board",
     "mode.glyph_metro",
     "mode.glyph_tram",
     "mode.glyph_trolleybus",
@@ -138,7 +132,6 @@
   ],
   "ru": [
     "arriveBy.ordered_results",
-    "guidance.stay_on_board",
     "popup.live",
     "route.aria_leg_departure",
     "search.live",
@@ -154,7 +147,6 @@
     "cardinal.s",
     "color.cyan",
     "color.orange",
-    "guidance.stay_on_board",
     "mode.glyph_bus",
     "mode.glyph_ferry",
     "mode.glyph_trolleybus",
@@ -175,7 +167,6 @@
   ],
   "uk": [
     "arriveBy.ordered_results",
-    "guidance.stay_on_board",
     "popup.live",
     "route.aria_leg_departure",
     "search.live",
@@ -186,7 +177,6 @@
   ],
   "be": [
     "arriveBy.ordered_results",
-    "guidance.stay_on_board",
     "route.aria_leg_departure",
     "search.sort_arrive_by_help",
     "search.sort_departure_help",

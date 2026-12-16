@@ -184,6 +184,7 @@
   "settings.copy_from": "Kopier fra",
   "settings.colors": "farger",
   "guidance.arrive_by": "Ankomst",
+  "guidance.stay_on_board": "Bli om bord",
   "guidance.walk_direction": "Gå",
   "guidance.boarding_prompt": "Skal du ombord?",
   "guidance.rider_exit": "Avslutt passasjermodus",
