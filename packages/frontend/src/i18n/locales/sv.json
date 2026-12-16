@@ -185,6 +185,7 @@
   "settings.copy_from": "Kopiera från",
   "settings.colors": "färger",
   "guidance.arrive_by": "Ankomst",
+  "guidance.stay_on_board": "Stanna ombord",
   "guidance.walk_direction": "Gå",
   "guidance.boarding_prompt": "Ska du stiga på?",
   "guidance.rider_exit": "Avsluta passagerarläge",
