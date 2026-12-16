@@ -143,6 +143,7 @@ describe("RouteResultsAccessible — in-seat continuations", () => {
     expect(card).toHaveTextContent("Stay on board · Turnaround stop");
     expect(card).not.toHaveTextContent("Off at Turnaround stop");
     expect(card).toHaveTextContent("Off at Destination");
+    expect(card).toHaveAccessibleName(/bus 13 to Turnaround stop.*Stay on board, bus 13 to Destination/i);
   });
 });
 

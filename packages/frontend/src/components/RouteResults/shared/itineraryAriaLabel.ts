@@ -233,7 +233,9 @@ export function itineraryAriaLabel(
             ? t("route.aria_leg_departure", "departs {time}").replace("{time}", formatTime(leg.departureTime, formattingLocale, feedTz))
             : null;
           const details = [hop, sign, departure].filter(Boolean).join(", ");
-          return i === 0 ? details : `${then} ${details}`;
+          if (i === 0) return details;
+          if (leg.inSeat) return `${t("guidance.stay_on_board", "Stay on board")}, ${details}`;
+          return `${then} ${details}`;
         })
         .join(", "),
     );
