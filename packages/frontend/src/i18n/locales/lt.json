@@ -113,6 +113,7 @@
   "route.transfer_one": "persėdimas",
   "route.transfer_few": "persėdimai",
   "route.transfer_many": "persėdimų",
+  "route.transfer_wait_minutes": "{n} min. laukimo persėdant",
   "route.walk": "pėsčiomis",
   "offline.banner": "Neprisijungta — rodomi talpykloje esantys duomenys",
   "install.ios": "Įdiekite: palieskite",
