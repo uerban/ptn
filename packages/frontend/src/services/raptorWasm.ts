@@ -255,6 +255,8 @@ function markAtEpoch(name: string, epochMs: number): void {
 
 type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 
+const WORKER_CANCEL_ACK_TIMEOUT_MS = 8_000;
+
 /**
  * Build the router inside a dedicated worker that owns it for life. Requests
  * are answered in order (the worker serialises them), so concurrent searches
@@ -316,7 +318,19 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
     if (crashed) return Promise.reject(crashed);
     if (signal?.aborted) return Promise.reject(signal.reason);
     const id = nextId++;
-    const cancel = () => worker.postMessage({ op: "cancel", id });
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+      try {
+        worker.postMessage({ op: "cancel", id });
+      } catch {
+        crash("pt-wasm router worker could not receive cancellation");
+        return;
+      }
+      // A silent worker otherwise holds the FIFO and prevents free() from draining.
+      cancelTimer = setTimeout(() => {
+        if (pending.has(id)) crash("pt-wasm router worker did not acknowledge cancellation");
+      }, WORKER_CANCEL_ACK_TIMEOUT_MS);
+    };
     const reply = new Promise<PtRouterReply>((resolve, reject) => {
       pending.set(id, { resolve, reject });
       try {
@@ -330,7 +344,10 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
     });
     if (!signal) return reply;
     signal.addEventListener("abort", cancel, { once: true });
-    return reply.finally(() => signal.removeEventListener("abort", cancel));
+    return reply.finally(() => {
+      clearTimeout(cancelTimer);
+      signal.removeEventListener("abort", cancel);
+    });
   };
   // Keep the worker's FIFO order while giving queued searches one last
   // ownership check before they cross into synchronous WASM.

@@ -135,7 +135,7 @@ it("builds a new router when background revalidation installs a changed timetabl
   mocks.prepare.mockResolvedValueOnce(cached).mockImplementationOnce(() => new Promise(resolve => {
     finishRefresh = resolve;
   }));
-  const routers = [{free: vi.fn()}, {free: vi.fn()}];
+  const routers = Array.from({ length: 2 }, () => ({ free: vi.fn(), isAlive: () => true }));
   let built = 0;
   mocks.engine.mockImplementation(async () => {
     const router = routers[built++]!;
