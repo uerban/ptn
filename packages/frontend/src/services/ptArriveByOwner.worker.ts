@@ -8,7 +8,7 @@ import { createArriveByOwnerHost, type ArriveByOwnerWorkerRequest } from "./ptAr
 import { createArriveByFeature, type ArriveByWasmModule } from "./temporalArriveByFeature.ts";
 
 type WorkerScope = {
-  onmessage: ((event: MessageEvent<ArriveByOwnerWorkerRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<ArriveByOwnerWorkerRequest | { id: number; op: "cancel" }>) => void) | null;
   postMessage(message: unknown): void;
 };
 
@@ -19,6 +19,10 @@ const feature = createArriveByFeature(async () => (
 const handle = createArriveByOwnerHost(feature);
 
 scope.onmessage = (event) => {
+  if (event.data.op === "cancel") {
+    handle.cancel(event.data.id);
+    return;
+  }
   void handle(event.data).then((reply) => {
     try {
       scope.postMessage(reply);

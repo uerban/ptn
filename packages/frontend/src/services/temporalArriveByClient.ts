@@ -6,9 +6,9 @@
  * A search runs four bounded requests: the latest with the H58 reverse scan, then fastest on the full
  * window, then fewest transfers and least walking with the H81 reverse scan.
  * The later three use the walking and transfer bounds. The fastest search
- * stops where the latest winner's duration proves it can (H86). The owner worker is
- * serial and a running request cannot be stopped (H61), so cancelling
- * suppresses delivery and later posts, not work already running.
+ * stops where the latest winner's duration proves it can (H86). The owner worker
+ * is serial. A posted stage can observe cancellation before preparation, between
+ * synchronous planner calls. The client also suppresses retired replies and posts.
  *
  * Times are GTFS `Time` in one service day's frame: seconds from noon minus
  * 12h, so a frame is linear in elapsed time across DST and past 24:00.
@@ -33,7 +33,7 @@ export type ArriveByWireRequest =
   | { op: "arriveByCancelWarm" };
 /** Resolves to the reply value; rejects when the worker answers with an error
  * or cannot answer (freed, crashed). */
-export type ArriveByCall = (req: ArriveByWireRequest) => Promise<unknown>;
+export type ArriveByCall = (req: ArriveByWireRequest, signal?: AbortSignal) => Promise<unknown>;
 
 export interface ArriveBySearchInput {
   readonly objective?: "closest-arrival";
@@ -226,12 +226,12 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
     return enabling;
   };
 
-  const run = async (request: ArriveByOwnerRequest, isCancelled: () => boolean): Promise<ArriveByOwnerOutcome> => {
+  const run = async (request: ArriveByOwnerRequest, signal: AbortSignal): Promise<ArriveByOwnerOutcome> => {
     // Keep a waiting stage on the page until the posted stage settles, so a
     // superseded query cannot enter the owner's synchronous scan queue.
     const pending = stageTail.then(() => {
-      if (isCancelled()) throw new Error("Arrive By search retired");
-      return call({ op: "arriveBy", request });
+      if (signal.aborted) throw new Error("Arrive By search retired");
+      return call({ op: "arriveBy", request }, signal);
     });
     stageTail = pending.then(() => {}, () => {});
     let value: unknown;
@@ -277,6 +277,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
     if (warming && (closest || warming.body !== JSON.stringify(latestBody))) {
       void call({ op: "arriveByCancelWarm" }).catch(() => {});
     }
+    const cancellation = new AbortController();
     let cancelled = false, terminal = false;
     let certifiedLatest: readonly ArriveByJourneyOption[] = [];
     let requestGeneration: number | null = null;
@@ -306,12 +307,14 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
         // generation. Rider input changes also retire a query awaiting enable.
         if (cancelled || (!inputsChanged && requestGeneration === null)) return;
         cancelled = true;
+        cancellation.abort();
         certifiedLatest = [];
         emit(snapshot("failed", [], { stage: "availability", code: "InputChanged", message: "Routing context changed; search again." }));
       },
       invalidate(): void {
         if (cancelled) return;
         cancelled = true;
+        cancellation.abort();
         certifiedLatest = [];
         emit(snapshot("cancelled"));
       },
@@ -332,7 +335,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
         const generation = state.generation;
         requestGeneration = generation;
         if (closest) {
-          const reply = await run({ generation, ...latestBody, goal: "closest-arrival", latestStage: "full-window" }, () => cancelled);
+          const reply = await run({ generation, ...latestBody, goal: "closest-arrival", latestStage: "full-window" }, cancellation.signal);
           if (cancelled) return last;
           if (!reply.ok) throw new SearchFailure(reply.failure);
           if (reply.state.generation !== generation || current?.generation !== generation || reply.options.length > 1) {
@@ -349,7 +352,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
         const hit = warmed?.key === key ? warmed.outcome : null;
         if (hit) warmed = null;
         latestSource = hit ? "warm-up" : "request";
-        const latest = hit ?? await run(latestRequest, () => cancelled);
+        const latest = hit ?? await run(latestRequest, cancellation.signal);
         if (cancelled) return last;
         ownerMarks["latest-departure"] = latest.marks; latestScan = latest.latestScan;
         if (!latest.ok) throw new SearchFailure(latest.failure);
@@ -367,7 +370,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
         for (const stage of LATER) {
           if (cancelled) return last;
           const durationBound = stage.goal === "fastest" ? latestPoint.arrivalSecs - latestPoint.departureSecs : null;
-          const reply = await run({ generation, ...latestBody, ...stage, durationBound }, () => cancelled);
+          const reply = await run({ generation, ...latestBody, ...stage, durationBound }, cancellation.signal);
           if (cancelled) return last;
           ownerMarks[stage.goal] = reply.marks;
           if (stage.goal === "fewest-transfers" || stage.goal === "least-walking") selectorScans[stage.goal] = reply.latestScan;

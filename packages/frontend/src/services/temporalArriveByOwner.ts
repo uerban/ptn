@@ -271,6 +271,20 @@ export class ArriveByWorkerOwner {
   }
 
   run(req: ArriveByOwnerRequest): ArriveByOwnerOutcome {
+    const phases = this.runPhases(req);
+    let step = phases.next();
+    while (!step.done) step = phases.next(false);
+    return step.value;
+  }
+
+  async runAfterScanCheckpoint(req: ArriveByOwnerRequest, checkpoint: () => Promise<boolean>): Promise<ArriveByOwnerOutcome> {
+    const phases = this.runPhases(req);
+    let step = phases.next();
+    while (!step.done) step = phases.next(await checkpoint());
+    return step.value;
+  }
+
+  private *runPhases(req: ArriveByOwnerRequest): Generator<void, ArriveByOwnerOutcome, boolean> {
     const marks: ArriveByOwnerMarks = { start: now(), end: 0 };
     let stage: ArriveByFailure["stage"] = "contract";
     let code = "InvalidRequest";
@@ -347,6 +361,13 @@ export class ArriveByWorkerOwner {
       const prepared = window === s ? options
         : boundedFastest ? { ...options, arrivalDeadline: window.arrivalDeadline }
         : { ...options, windowStart: window.windowStart, windowEnd: window.windowEnd, prefixCertificate: "duration" };
+      // The reverse scan may populate reusable indexes. It has not prepared
+      // the winner query yet, so cancellation can safely keep the owner.
+      if (yield) {
+        marks.end = now();
+        return { ok: false, failure: { stage: "availability", code: "Cancelled", message: "Arrive By search retired" },
+          latestScan, state: this.snapshot(), marks: Object.freeze(marks) };
+      }
       const closest = req.goal === "closest-arrival";
       stage = "prepare"; code = "PreparationFailed"; marks.prepareStart = now();
       try {

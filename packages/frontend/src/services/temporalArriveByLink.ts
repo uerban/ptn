@@ -61,12 +61,17 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     if (freed && pending.size === 0) worker?.terminate();
   };
 
-  const send = (req: WithoutId<ArriveByOwnerWorkerRequest>, transfer: Transferable[] = []): Promise<unknown> => {
+  const send = (req: WithoutId<ArriveByOwnerWorkerRequest>, transfer: Transferable[] = [], signal?: AbortSignal): Promise<unknown> => {
     if (crashed) return Promise.reject(crashed);
     if (freed) return Promise.reject(new Error("arrive-by owner has been freed"));
     const target = worker as Worker;
-    return new Promise((resolve, reject) => {
-      const id = nextId++;
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const id = nextId++;
+    const cancel = () => {
+      try { target.postMessage({ op: "cancel", id }); }
+      catch (err) { crash(message(err)); }
+    };
+    const reply = new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
       try {
         target.postMessage({ ...req, id }, transfer);
@@ -75,6 +80,9 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
+    if (!signal) return reply;
+    signal.addEventListener("abort", cancel, { once: true });
+    return reply.finally(() => signal.removeEventListener("abort", cancel));
   };
 
   const start = (): void => {
@@ -113,9 +121,9 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     }
   };
 
-  const channel = createArriveByChannel((req) => {
+  const channel = createArriveByChannel((req, signal) => {
     start();
-    return send(req);
+    return send(req, [], signal);
   });
   invalidateChannel = () => channel.invalidateInputs();
   if (!deferStart) start();

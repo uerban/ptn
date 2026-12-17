@@ -57,6 +57,29 @@ function fixture(resettable = false) {
 }
 
 describe("optional arrive-by worker owner", () => {
+  it("can stop after the reverse scan without rebuilding the owner or touching preparation", async () => {
+    const f = fixture();
+    f.owner.invalidateTransfers();
+    f.owner.replaceTransfers(f.transfers);
+    const generation = f.enable();
+    const req = { ...request(generation), goal: "latest-departure", latestStage: "reverse-scan" } as const;
+    const checkpoint = vi.fn(async () => true);
+    expect(await f.owner.runAfterScanCheckpoint(req, checkpoint)).toMatchObject({
+      ok: false, failure: { code: "Cancelled" }, state: { constructions: 1, generation, ownerLive: true },
+    });
+    expect(checkpoint).toHaveBeenCalledOnce();
+    expect(f.scan).toHaveBeenCalledOnce();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.run).not.toHaveBeenCalled();
+    expect(f.free).not.toHaveBeenCalled();
+    const next = await f.owner.runAfterScanCheckpoint(req, async () => false);
+    const stock = f.owner.run(req);
+    expect(next).toMatchObject({ ok: true, options: stock.ok ? stock.options : null,
+      state: { constructions: 1, generation } });
+    expect(f.factory).toHaveBeenCalledOnce();
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+  });
+
   it("constructs nothing until the first enabled request, then reuses one owner", () => {
     const f = fixture();
     expect(f.owner.snapshot()).toMatchObject({ enabled: false, generation: 1, ownerLive: false, retainedInputBytes: 3 });
@@ -326,6 +349,28 @@ describe("the owner worker host (H74)", () => {
     return { ...f, attach, load, handle: createArriveByOwnerHost({ attach, load }) };
   }
   const init = { id: 0, op: "init" as const, bytes: new Uint8Array([1, 2, 3]).buffer, mode: "covering-merge", city: "vilnius" };
+
+  it("delivers a posted cancellation between the reverse scan and prepare", async () => {
+    const f = host();
+    await f.handle(init);
+    await f.handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    const reverse = { ...request(), goal: "latest-departure", latestStage: "reverse-scan" } as const;
+    f.scan.mockImplementationOnce(() => {
+      setTimeout(() => f.handle.cancel(2), 0);
+      return scanWire();
+    });
+    const retired = f.handle({ id: 2, op: "arriveBy", request: reverse });
+    const next = f.handle({ id: 3, op: "arriveBy", request: reverse });
+    expect(await retired).toMatchObject({ ok: true, value: {
+      ok: false, failure: { code: "Cancelled" }, state: { constructions: 1, ownerLive: true },
+    } });
+    expect(await next).toMatchObject({ ok: true, value: {
+      ok: true, state: { generation: 2, constructions: 1, ownerLive: true },
+    } });
+    expect(f.scan).toHaveBeenCalledTimes(2);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.run).toHaveBeenCalledOnce();
+  });
 
   it("returns a typed failure with a live reset owner, then processes the next request", async () => {
     const f = host(true), handle = f.handle;
