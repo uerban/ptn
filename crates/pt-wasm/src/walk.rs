@@ -78,8 +78,12 @@ impl PtWalkGraph {
     /// (truncated, corrupt, or a graph too large to index) return a
     /// `JsError`, thrown on the JS side.
     #[wasm_bindgen(constructor)]
-    pub fn new(buf: &[u8]) -> Result<PtWalkGraph, JsError> {
-        let index = WalkIndex::from_bytes(buf)
+    pub fn new(buf: Box<[u8]>) -> Result<PtWalkGraph, JsError> {
+        let graph = pt_walk::format::decode(&buf);
+        // Release the WASM input allocation before building the spatial index.
+        drop(buf);
+        let index = graph
+            .and_then(WalkIndex::new)
             .map_err(|e| JsError::new(&format!("walk graph decode: {e}")))?;
         Ok(Self { index })
     }
