@@ -75,6 +75,8 @@ export interface ArriveBySearch {
 export type ArriveByWarmResult = "ran" | "failed" | "dropped" | "constructed" | "skipped";
 
 export interface ArriveByChannel {
+  /** Whether the transport can still accept requests. */
+  isAlive(): boolean;
   /** The owner state the worker last reported; null before any report. */
   state(): ArriveByOwnerState | null;
   setEnabled(enabled: boolean): Promise<ArriveByOwnerState>;
@@ -193,7 +195,7 @@ function mergeStages(byGoal: ReadonlyMap<ArriveBySelector, readonly ArriveByJour
     Object.freeze({ journey, selectors: Object.freeze(selectors) })));
 }
 
-export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
+export function createArriveByChannel(call: ArriveByCall, isAlive = () => true): ArriveByChannel {
   let current: ArriveByOwnerState | null = null;
   let enabling: Promise<ArriveByOwnerState> | null = null;
   // One successful warm-up result, used once by an identical request.
@@ -272,8 +274,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
     const latestBody = body(input, LATEST);
     displayed?.invalidate(); displayed = null;
     active?.cancel();
-    // A warm-up for another query that has not started yet yields to this
-    // search instead of running first (one that has started cannot stop).
+    // A warm-up for another query yields at its next ownership checkpoint.
     if (warming && (closest || warming.body !== JSON.stringify(latestBody))) {
       void call({ op: "arriveByCancelWarm" }).catch(() => {});
     }
@@ -398,6 +399,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
   };
 
   return {
+    isAlive,
     state: () => current,
     setEnabled,
     warm,

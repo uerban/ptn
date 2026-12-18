@@ -67,6 +67,7 @@ let channel: ArriveByChannel & { warm: ReturnType<typeof vi.fn>; search: ReturnT
 function installRouter(withChannel = true): void {
   runs = [];
   channel = {
+    isAlive: () => true,
     state: () => null,
     setEnabled: vi.fn(),
     observeTransfers: vi.fn(),
@@ -570,6 +571,31 @@ describe("Arrive-by results", () => {
       await waitFor(() => expect(runs).toHaveLength(2));
       expect(ensure).toHaveBeenCalledTimes(1);
       expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), live, "apply", expect.any(Function), expect.any(AbortSignal));
+      expect(runs[0]!.cancelled).toBe(true);
+    } finally {
+      useGtfsDataStore.setState({ ensureWasmReady: ensureOriginal });
+    }
+  });
+
+  it("rebuilds a retired Arrive By owner when the forward router remains alive", async () => {
+    const previous = useGtfsDataStore.getState().ptRouter!;
+    const live = { ...previous, arriveBy: { ...channel, isAlive: () => true } };
+    const ensureOriginal = useGtfsDataStore.getState().ensureWasmReady;
+    const ensure = vi.fn(async () => {
+      useGtfsDataStore.setState({ ptRouter: live });
+      return live;
+    });
+    useGtfsDataStore.setState({ ensureWasmReady: ensure });
+    try {
+      render(<Page />);
+      await applyDefault();
+      channel.isAlive = () => false;
+      emit(state("failed", [], { stage: "transport", code: "WorkerUnavailable", message: "owner retired" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeVisible());
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(runs).toHaveLength(2));
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(expect.any(String), { preferCache: true, requireArriveBy: true });
+      expect(previous.isAlive()).toBe(true);
       expect(runs[0]!.cancelled).toBe(true);
     } finally {
       useGtfsDataStore.setState({ ensureWasmReady: ensureOriginal });

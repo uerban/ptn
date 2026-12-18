@@ -10,7 +10,7 @@ import { useEffectiveExcludedModes } from "../../hooks/useEffectiveExcludedModes
  * the alternatives stage; integrity/context failures clear it. Retiring a
  * request stops preparation and delivery. A posted worker operation can finish.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BaseEndpoint, Itinerary } from "@pt/shared";
 import { captureCityData } from "../../services/cityData.ts";
 import { useTranslation } from "../../i18n/index.ts";
@@ -101,6 +101,7 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
   const runToCatch = useSettingsStore((s) => s.runToCatch);
   const [view, setView] = useState<View>({ kind: "preparing" });
   const [attempt, setAttempt] = useState(0);
+  const ownerRecoveryAttempt = useRef<number | null>(null);
   const [closest, setClosest] = useState(false);
   const originLabel = t("route.origin", "Origin");
   const destinationLabel = t("route.destination", "Destination");
@@ -121,6 +122,18 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
         await useGtfsDataStore.getState().ensureWasmReady(cityId, { preferCache: true });
         return;
       }
+      if (!channel.isAlive()) {
+        // Rebuild once per attempt from the current city bytes. The normal
+        // router remains usable until the store installs a replacement.
+        if (ownerRecoveryAttempt.current === attempt) {
+          setView({ kind: "error", message: "Arrive By owner unavailable" });
+          return;
+        }
+        ownerRecoveryAttempt.current = attempt;
+        await useGtfsDataStore.getState().ensureWasmReady(cityId, { preferCache: true, requireArriveBy: true });
+        return;
+      }
+      ownerRecoveryAttempt.current = null;
       const result = await prepareArriveBy(origin, destination, deadlineMs, router, "apply", () => {
         if (stale) throw new DOMException("Arrive By search retired", "AbortError");
       }, cancellation.signal);

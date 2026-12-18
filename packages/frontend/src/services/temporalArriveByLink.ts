@@ -34,6 +34,9 @@ export type ArriveByLinkFactory = (bundle: ArriveByOwnerBundle) => ArriveByLink;
 
 type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 
+// Match the normal router’s cancellation acknowledgement guard.
+const OWNER_CANCEL_ACK_TIMEOUT_MS = 8_000;
+
 function message(err: unknown): string { return err instanceof Error ? err.message : String(err); }
 
 export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByOwnerBundle, deferStart = false): ArriveByLink {
@@ -58,7 +61,7 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     pending.clear();
   };
   const terminateIfDrained = (): void => {
-    if (freed && pending.size === 0) worker?.terminate();
+    if (freed && !crashed && pending.size === 0) worker?.terminate();
   };
 
   const send = (req: WithoutId<ArriveByOwnerWorkerRequest>, transfer: Transferable[] = [], signal?: AbortSignal): Promise<unknown> => {
@@ -67,9 +70,13 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     const target = worker as Worker;
     if (signal?.aborted) return Promise.reject(signal.reason);
     const id = nextId++;
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     const cancel = () => {
       try { target.postMessage({ op: "cancel", id }); }
-      catch (err) { crash(message(err)); }
+      catch (err) { crash(message(err)); return; }
+      cancelTimer = setTimeout(() => {
+        if (pending.has(id)) crash("arrive-by owner did not acknowledge cancellation");
+      }, OWNER_CANCEL_ACK_TIMEOUT_MS);
     };
     const reply = new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
@@ -82,7 +89,10 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     });
     if (!signal) return reply;
     signal.addEventListener("abort", cancel, { once: true });
-    return reply.finally(() => signal.removeEventListener("abort", cancel));
+    return reply.finally(() => {
+      clearTimeout(cancelTimer);
+      signal.removeEventListener("abort", cancel);
+    });
   };
 
   const start = (): void => {
@@ -124,7 +134,7 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
   const channel = createArriveByChannel((req, signal) => {
     start();
     return send(req, [], signal);
-  });
+  }, () => !freed && !crashed);
   invalidateChannel = () => channel.invalidateInputs();
   if (!deferStart) start();
 

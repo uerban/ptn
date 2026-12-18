@@ -798,6 +798,72 @@ describe("buildPtRouter in an opt-in build", () => {
     expect(FakeProbe.constructed).toBe(2);
   });
 
+  it("retires the silent owner when a posted search is cancelled, without retiring the forward router", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const terminate = vi.spyOn(worker, "terminate");
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveBy" || (request.op as string) === "cancel") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const first = channel.search(INPUT);
+    const settled = vi.fn();
+    void first.done.then(settled);
+    await vi.waitFor(() => expect(worker.received.some(r => r.op === "arriveBy")).toBe(true));
+    vi.useFakeTimers();
+    try {
+      first.cancel();
+      const replacement = channel.search(INPUT);
+      void replacement.done.then(settled);
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(channel.isAlive()).toBe(false);
+      expect(settled).toHaveBeenCalledTimes(2);
+      expect(router.isAlive()).toBe(true);
+      expect(await router.plan(query)).toEqual(["normal"]);
+      router.free();
+      expect(terminate).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps a responsive owner alive after a retired reply drains", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const deliver = worker.onmessage!;
+    let release: (() => void) | undefined;
+    worker.onmessage = event => {
+      if (!release) release = () => deliver(event);
+      else deliver(event);
+    };
+    const first = channel.search(INPUT);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    vi.useFakeTimers();
+    try {
+      first.cancel();
+      release!();
+      await expect(first.done).resolves.toMatchObject({ status: "cancelled" });
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(worker.terminated).toBe(false);
+      expect(channel.isAlive()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      worker.onmessage = deliver;
+    }
+    await expect(channel.search(INPUT).done).resolves.toMatchObject({ status: "complete" });
+    expect(owners).toHaveLength(1);
+  });
+
   it("an owner worker that dies fails arrive-by typed and leaves the router alive", async () => {
     const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
     owners[0]!.die();

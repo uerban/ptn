@@ -127,7 +127,7 @@ interface GtfsDataState {
    * genuine build rejection lands the lifecycle in `failed` and is NOT retried
    * at the same city/generation.
    */
-  ensureWasmReady: (cityId: string, opts?: { preferCache?: boolean }) => Promise<PtRouterHandle>;
+  ensureWasmReady: (cityId: string, opts?: { preferCache?: boolean; requireArriveBy?: boolean }) => Promise<PtRouterHandle>;
   init: (cityId: string, opts?: {preferDownload?: boolean}) => Promise<void>;
   refresh: (cityId: string, opts?: {requireNetwork?: boolean}) => Promise<void>;
   reset: () => Promise<void>;
@@ -270,7 +270,7 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
   getInitGeneration: () => initGeneration,
   getInitAbortSignal: () => initAbort?.signal,
 
-  ensureWasmReady(cityId: string, opts: { preferCache?: boolean } = {}): Promise<PtRouterHandle> {
+  ensureWasmReady(cityId: string, opts: { preferCache?: boolean; requireArriveBy?: boolean } = {}): Promise<PtRouterHandle> {
     // Snapshot the generation BEFORE anything: every staleness decision below
     // compares against this token so a reset()/city-switch mid-build is
     // detected even when ptRouter was null both before and after.
@@ -284,6 +284,7 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
     if (
       we.status === "ready" &&
       currentRouter?.isAlive() &&
+      (!opts.requireArriveBy || currentRouter.arriveBy?.isAlive()) &&
       we.cityId === cityId &&
       we.initGeneration === gen &&
       get().loadedCityId === cityId
