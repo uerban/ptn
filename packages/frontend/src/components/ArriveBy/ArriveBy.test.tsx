@@ -158,7 +158,7 @@ describe("Arrive-by toolbar", () => {
     const deadline = Date.parse("2026-10-12T07:13:00Z");
     await waitFor(() => expect(channel.warm).toHaveBeenCalledTimes(1));
     expect(useArriveByUi.getState().mode).toBe("leave");
-    expect(prepareArriveBy).toHaveBeenCalledWith(ORIGIN, DEST, deadline, useGtfsDataStore.getState().ptRouter, "results", expect.any(Function));
+    expect(prepareArriveBy).toHaveBeenCalledWith(ORIGIN, DEST, deadline, useGtfsDataStore.getState().ptRouter, "results", expect.any(Function), expect.any(AbortSignal));
     expect(channel.warm).toHaveBeenCalledWith(INPUT);
     await waitFor(() => expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)).toHaveLength(1));
     expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)[0]).toMatchObject({ detail: { result: "ran", deadlineMs: deadline, trigger: "results" } });
@@ -234,7 +234,7 @@ describe("Arrive-by toolbar", () => {
     fireEvent.click(screen.getByTestId("arrive-by-apply"));
     await waitFor(() => expect(runs).toHaveLength(1));
     expect(channel.warm).toHaveBeenCalledTimes(1);
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, Date.parse("2026-10-12T10:00:00+03:00"), expect.anything(), "apply", expect.any(Function));
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, Date.parse("2026-10-12T10:00:00+03:00"), expect.anything(), "apply", expect.any(Function), expect.any(AbortSignal));
     // Applying folds the controls; reopened, the applied deadline cannot be applied again.
     expect(screen.queryByTestId("arrive-by-apply")).not.toBeInTheDocument();
     expect(screen.getByTestId("when-summary")).toHaveTextContent("Arrive by");
@@ -481,7 +481,7 @@ describe("Arrive-by results", () => {
   it("marks the applied search's page steps (H73) without changing what it shows", async () => {
     render(<Page />);
     await applyDefault();
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function));
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function), expect.any(AbortSignal));
     emit(state("latest", [LATEST]));
     await waitFor(() => expect(order()).toEqual(["L1"]));
     const marks = (name: string) => performance.getEntriesByName(name) as PerformanceMark[];
@@ -551,6 +551,31 @@ describe("Arrive-by results", () => {
     expect(runs[0]!.cancelled).toBe(true);
   });
 
+  it("rebuilds the retired routing worker when Arrive By is retried", async () => {
+    const previous = useGtfsDataStore.getState().ptRouter!;
+    const live = { ...previous, isAlive: () => true };
+    const ensureOriginal = useGtfsDataStore.getState().ensureWasmReady;
+    const ensure = vi.fn(async () => {
+      useGtfsDataStore.setState({ ptRouter: live });
+      return live;
+    });
+    useGtfsDataStore.setState({ ensureWasmReady: ensure });
+    try {
+      render(<Page />);
+      await applyDefault();
+      previous.isAlive = () => false;
+      emit(state("failed", [], { stage: "search", code: "WorkExhausted", message: "lookup" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeVisible());
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(runs).toHaveLength(2));
+      expect(ensure).toHaveBeenCalledTimes(1);
+      expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), live, "apply", expect.any(Function), expect.any(AbortSignal));
+      expect(runs[0]!.cancelled).toBe(true);
+    } finally {
+      useGtfsDataStore.setState({ ensureWasmReady: ensureOriginal });
+    }
+  });
+
   it("keeps certified latest visible with an incomplete notice, then clears on invalidation", async () => {
     render(<Page />); await applyDefault();
     emit(state("latest", [LATEST]));
@@ -570,17 +595,20 @@ describe("Arrive-by results", () => {
     rerender(<Page origin={OTHER} />);
     await waitFor(() => expect(runs).toHaveLength(2));
     expect(runs[0]!.cancelled).toBe(true);
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(OTHER, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function));
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(OTHER, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function), expect.any(AbortSignal));
   });
 
   it("retires applied preparation when the results unmount", async () => {
     const { unmount } = render(<Page />);
     await applyDefault();
     const assertCurrent = vi.mocked(prepareArriveBy).mock.lastCall?.[5];
+    const signal = vi.mocked(prepareArriveBy).mock.lastCall?.[6];
+    expect(signal?.aborted).toBe(false);
     expect(assertCurrent).toEqual(expect.any(Function));
     expect(assertCurrent).not.toThrow();
     unmount();
     expect(assertCurrent).toThrow("Arrive By search retired");
+    expect(signal?.aborted).toBe(true);
   });
 
   it("ignores a superseded search's late update", async () => {

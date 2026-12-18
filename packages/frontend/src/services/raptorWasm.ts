@@ -90,7 +90,7 @@ export interface ResolvedServiceTime {
  */
 export interface PtRouterHandle {
   plan(q: WasmQuery, assertCurrent?: () => void, signal?: AbortSignal): Promise<WasmItinerary[]>;
-  resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime>;
+  resolveTime(departureUnix: number, assertCurrent?: () => void, signal?: AbortSignal): Promise<ResolvedServiceTime>;
   setTransfers(bytes: Uint8Array): Promise<void>;
   free(): void;
   isAlive(): boolean;
@@ -134,7 +134,8 @@ function wrapPtRouter(raw: RawPtRouter): PtRouterHandle {
     },
     // Symmetric to `plan` on the post-free contract: a freed handle throws a
     // typed error rather than reaching into the freed wasm object.
-    async resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime> {
+    async resolveTime(departureUnix: number, assertCurrent?: () => void, signal?: AbortSignal): Promise<ResolvedServiceTime> {
+      signal?.throwIfAborted();
       assertCurrent?.();
       if (!alive) throw new PtWasmTimeError(new Error("PtRouter has been freed"));
       try {
@@ -428,13 +429,16 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
       if (freed) throw new PtWasmQueryError(new Error("PtRouter has been freed"));
       return await call({ op: "plan", query: q, ...(signal ? { interruptible: true } : {}) }, asError, undefined, assertCurrent, signal) as WasmItinerary[];
     },
-    async resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime> {
-      return await call(
+    async resolveTime(departureUnix: number, assertCurrent?: () => void, signal?: AbortSignal): Promise<ResolvedServiceTime> {
+      const value = await call(
         { op: "resolveTime", departureUnix },
         (cause) => new PtWasmTimeError(cause),
         undefined,
         assertCurrent,
+        signal,
       ) as ResolvedServiceTime;
+      if (signal?.aborted) throw new PtWasmTimeError(signal.reason);
+      return value;
     },
     async setTransfers(bytes: Uint8Array): Promise<void> {
       if (freed) throw new PtWasmTransfersError(new Error("PtRouter has been freed"));

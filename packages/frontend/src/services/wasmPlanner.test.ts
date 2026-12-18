@@ -290,8 +290,9 @@ describe("resolveDepartureOnDevice", () => {
     const resolveTime = vi.fn(async () => ({ serviceDate: "20260329", timeOriginUnix: 1774731600, departureSecs: 5400 }));
     const ptRouter = { ...router(), resolveTime };
     const assertCurrent = vi.fn();
-    const result = await resolveDepartureOnDevice(1774743000, context({ ptRouter, assertCurrent }));
-    expect(resolveTime).toHaveBeenCalledWith(1774743000, assertCurrent);
+    const owner = new AbortController();
+    const result = await resolveDepartureOnDevice(1774743000, context({ ptRouter, assertCurrent, signal: owner.signal }));
+    expect(resolveTime).toHaveBeenCalledWith(1774743000, assertCurrent, owner.signal);
     expect(result).toEqual({ serviceDate: "20260329", timeOriginUnix: 1774731600, departureSecs: 5400 });
   });
 

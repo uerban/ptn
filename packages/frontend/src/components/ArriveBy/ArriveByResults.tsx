@@ -111,12 +111,19 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
     const channel = router?.arriveBy;
     if (!router || !channel) return;
     let stale = false, sequence = 0;
+    const cancellation = new AbortController();
     let cancel = (): void => {};
     const labels = { origin: originLabel, destination: destinationLabel };
     void (async () => {
+      if (!router.isAlive()) {
+        // The store publishes the replacement handle. Its change restarts
+        // this effect, so the retired owner never receives another query.
+        await useGtfsDataStore.getState().ensureWasmReady(cityId, { preferCache: true });
+        return;
+      }
       const result = await prepareArriveBy(origin, destination, deadlineMs, router, "apply", () => {
         if (stale) throw new DOMException("Arrive By search retired", "AbortError");
-      });
+      }, cancellation.signal);
       if (stale) return;
       if (result.kind !== "ready") { setView({ kind: result.kind }); return; }
       const { prepared } = result;
@@ -143,7 +150,7 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
     })().catch((err: unknown) => {
       if (!stale) setView({ kind: "error", message: err instanceof Error ? err.message : String(err) });
     });
-    return () => { stale = true; cancel(); };
+    return () => { stale = true; cancellation.abort(); cancel(); };
   }, [router, origin, destination, deadlineMs, cityId, tz, excludedModes, excludedRouteGroupsByCity, mobilityProfile, walkSpeedMps, maxWalkSecs,
     runToCatch, attempt, originLabel, destinationLabel, closest]);
 

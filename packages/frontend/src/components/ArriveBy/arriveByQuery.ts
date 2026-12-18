@@ -52,6 +52,7 @@ export async function prepareArriveBy(
   router: PtRouterHandle,
   caller: ArriveByCaller = "apply",
   assertCurrent?: () => void,
+  signal?: AbortSignal,
 ): Promise<ArriveByPrepareResult> {
   assertCurrent?.();
   const earliestDepartureUnix = Math.ceil(Date.now() / 1000);
@@ -70,7 +71,7 @@ export async function prepareArriveBy(
   const city = useCityStore.getState().activeCity;
   const excludedModes = effectiveExcludedModes(useSettingsStore.getState(), city.defaultExcludedModes);
   const orchestrator = new SearchOrchestrator({
-    assertCurrent, raptorIndex, cityId: city.id, allStops: [...table.rows], getDelay: () => null, osrm: osrmClient,
+    assertCurrent, signal, raptorIndex, cityId: city.id, allStops: [...table.rows], getDelay: () => null, osrm: osrmClient,
     walkSpeedMps, maxWalkSecs, mobilityProfile, runToCatch,
     excludedModes: excludedModes.length > 0 ? excludedModes : undefined, feedTz: city.tz,
   });
@@ -89,7 +90,7 @@ export async function prepareArriveBy(
     return { kind: "no-stops" };
   }
   const nominalStartUnix = deadlineUnix - ARRIVE_BY_WINDOW_SECS;
-  const windowStart = await router.resolveTime(nominalStartUnix);
+  const windowStart = await router.resolveTime(nominalStartUnix, assertCurrent, signal);
   assertCurrent?.();
   const resolveTime = performance.now();
   const scope = arriveByScope(windowStart, entryStops, exitStops);

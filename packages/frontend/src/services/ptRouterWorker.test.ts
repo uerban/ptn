@@ -263,6 +263,57 @@ describe("buildPtRouter on the worker path", () => {
     }
   });
 
+  it("retires a silent worker when a superseded service-time lookup never replies", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const worker = latestWorker();
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "resolveTime" || request.op === "cancel") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const owner = new AbortController();
+    const original = router.resolveTime(1, undefined, owner.signal);
+    const replacement = planWithWasm(router, QUERY, "20260523");
+    const settlement = vi.fn();
+    void original.then(settlement, settlement);
+    void replacement.then(settlement, settlement);
+    vi.useFakeTimers();
+    try {
+      owner.abort();
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(settlement).toHaveBeenCalledTimes(2);
+      expect(router.isAlive()).toBe(false);
+      expect(worker.terminated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      worker.crash("diagnostic cleanup");
+    }
+  });
+
+  it("keeps a responsive worker after its service-time owner retires", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const owner = new AbortController();
+    ptRouterResolveTimeMock.mockReturnValue({ serviceDate: "20260523", timeOriginUnix: 0, departureSecs: 1 });
+    const original = router.resolveTime(1, undefined, owner.signal);
+    const retired = expect(original).rejects.toBeInstanceOf(PtWasmTimeError);
+    const replacement = router.resolveTime(2);
+    vi.useFakeTimers();
+    try {
+      owner.abort();
+      await retired;
+      await replacement;
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(router.isAlive()).toBe(true);
+      expect(latestWorker().terminated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      router.free();
+    }
+  });
+
   it("cancels the posted plan by ID and skips an aborted queued plan", async () => {
     ptRouterPlanMock.mockReturnValue([]);
     const router = await buildPtRouter(new Uint8Array([1]));

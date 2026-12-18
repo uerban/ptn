@@ -35,21 +35,21 @@ function warmArriveBy(origin: BaseEndpoint, destination: BaseEndpoint, deadlineM
   router: PtRouterHandle, trigger: WarmTrigger, onDispatch?: () => void): (() => void) | undefined {
   const channel = router.arriveBy;
   if (!channel) return;
-  let active = true;
+  const cancellation = new AbortController();
   const assertCurrent = () => {
-    if (!active) throw new DOMException("Arrive By warm-up retired", "AbortError");
+    cancellation.signal.throwIfAborted();
   };
   void (async () => {
-    const prepared = await prepareArriveBy(origin, destination, deadlineMs, router, trigger, assertCurrent);
+    const prepared = await prepareArriveBy(origin, destination, deadlineMs, router, trigger, assertCurrent, cancellation.signal);
     assertCurrent();
     if (prepared.kind !== "ready") { markArriveBy(ARRIVE_BY_MARKS.warm, { result: prepared.kind, trigger }); return; }
     const result = channel.warm(prepared.prepared.input);
     onDispatch?.();
     markArriveBy(ARRIVE_BY_MARKS.warm, { result: await result, deadlineMs, trigger });
   })().catch((err: unknown) => {
-    if (active) markArriveBy(ARRIVE_BY_MARKS.warm, { result: "error", trigger, message: err instanceof Error ? err.message : String(err) });
+    if (!cancellation.signal.aborted) markArriveBy(ARRIVE_BY_MARKS.warm, { result: "error", trigger, message: err instanceof Error ? err.message : String(err) });
   });
-  return () => { active = false; };
+  return () => cancellation.abort();
 }
 
 const segmentClass = (active: boolean): string =>
