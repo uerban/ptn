@@ -74,7 +74,7 @@
 //!   header must store the projection latitude.
 
 use crate::graph::{pack_end, WalkGraph, MAX_INDEX_NAMES};
-use crate::packed::{Layout, Narrow, Packed};
+use crate::packed::{restore_offsets, Layout, Narrow, Packed};
 use crate::varint::{read_uvarint, unzigzag, write_uvarint, zigzag, VarintError};
 
 pub const MAGIC: [u8; 4] = *b"PTWG";
@@ -604,15 +604,17 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
     let mut p = 0usize;
     for i in 0..junctions {
         let (la, lo) = read_coord(junc_sec, &mut p, &mut at, i)?;
-        jlat_e7.push(la);
-        jlon_e7.push(lo);
+        jlat_e7.push(la as u32);
+        jlon_e7.push(lo as u32);
     }
     if p != junc_sec.len() {
         return Err(FormatError::BadLayout("junctions section length"));
     }
 
-    let jlat_e7 = Packed::from_iter(jlat_e7.into_iter().map(|v| v as u32));
-    let jlon_e7 = Packed::from_iter(jlon_e7.into_iter().map(|v| v as u32));
+    let (lat, lon) = (Packed::from_slice(&jlat_e7), Packed::from_slice(&jlon_e7));
+    drop(jlat_e7);
+    drop(jlon_e7);
+    let (jlat_e7, jlon_e7) = (lat, lon);
     let nc = chain_count as usize;
     let mut name_layout = Layout::new(nc);
     let mut lat_layout = Layout::new(interior as usize);
@@ -750,10 +752,7 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
         }
     }
     // Reset cursors, fill the measured adjacency slots in the original order.
-    for i in (1..=nj).rev() {
-        joff[i] = joff[i - 1];
-    }
-    joff[0] = 0;
+    restore_offsets(&mut joff);
     let mut jadj = adj_layout.allocate();
     for c in 0..nc {
         for (j, dir) in [(chain_a.get(c) >> 2, 0), (chain_b.get(c), 1)] {
@@ -762,14 +761,11 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
             *slot += 1;
         }
     }
-    for i in (1..=nj).rev() {
-        joff[i] = joff[i - 1];
-    }
-    joff[0] = 0;
+    restore_offsets(&mut joff);
     Ok(WalkGraph {
         jlat_e7,
         jlon_e7,
-        joff: Packed::from_iter(joff),
+        joff: Packed::from_slice(&joff),
         jadj,
         chain_a,
         chain_b,
@@ -1014,7 +1010,7 @@ mod tests {
         // words per packed array, narrow columns, flip, names and metadata.
         assert_eq!(
             w.heap_bytes(),
-            5 * 12 + (7 + 14) * 4 + (4 + 4 + 5) + 8 + 12 + 12 + 21
+            5 * 12 + (7 + 14) * 4 + (4 + 4 + 8) + 8 + 12 + 12 + 21
         );
     }
 

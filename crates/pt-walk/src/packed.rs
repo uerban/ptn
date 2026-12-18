@@ -15,14 +15,13 @@ pub(crate) struct Packed {
     words: Vec<u32>,
 }
 impl Packed {
-    pub(crate) fn from_iter(values: impl IntoIterator<Item = u32>) -> Self {
-        let values: Vec<u32> = values.into_iter().collect();
+    pub(crate) fn from_slice(values: &[u32]) -> Self {
         let mut layout = Layout::new(values.len());
         for (i, &v) in values.iter().enumerate() {
             layout.observe(i, v);
         }
         let mut result = layout.allocate();
-        for (i, v) in values.into_iter().enumerate() {
+        for (i, &v) in values.iter().enumerate() {
             result.write(i, v);
         }
         result
@@ -105,52 +104,56 @@ impl Layout {
     }
 }
 
-/// Fast direct indexing for the frequently accessed chain columns.
+/// Fast direct indexing for chain columns with a common 8, 16 or 32-bit width.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Narrow {
-    Byte(Vec<u8>),
-    Short(Vec<u16>),
-    Word(Vec<u32>),
+pub(crate) struct Narrow {
+    len: usize,
+    shift: usize,
+    mask: u32,
+    words: Vec<u32>,
 }
 impl Narrow {
     pub(crate) fn new(len: usize, max: u32) -> Self {
-        if max <= u8::MAX as u32 {
-            Self::Byte(vec![0; len])
+        let shift = if max <= u8::MAX as u32 {
+            2
         } else if max <= u16::MAX as u32 {
-            Self::Short(vec![0; len])
+            1
         } else {
-            Self::Word(vec![0; len])
+            0
+        };
+        let width = 32 >> shift;
+        Self {
+            len,
+            shift,
+            mask: u32::MAX >> (32 - width),
+            words: vec![0; len.div_ceil(1 << shift)],
         }
     }
     #[inline]
     pub(crate) fn get(&self, i: usize) -> u32 {
-        match self {
-            Self::Byte(v) => v[i] as u32,
-            Self::Short(v) => v[i] as u32,
-            Self::Word(v) => v[i],
-        }
+        assert!(i < self.len);
+        let shift = (i & ((1 << self.shift) - 1)) << (5 - self.shift);
+        (self.words[i >> self.shift] >> shift) & self.mask
     }
     pub(crate) fn write(&mut self, i: usize, value: u32) {
-        match self {
-            Self::Byte(v) => v[i] = u8::try_from(value).unwrap(),
-            Self::Short(v) => v[i] = u16::try_from(value).unwrap(),
-            Self::Word(v) => v[i] = value,
-        }
+        assert!(i < self.len);
+        debug_assert!(value <= self.mask);
+        let shift = (i & ((1 << self.shift) - 1)) << (5 - self.shift);
+        self.words[i >> self.shift] |= value << shift;
     }
     pub(crate) fn len(&self) -> usize {
-        match self {
-            Self::Byte(v) => v.len(),
-            Self::Short(v) => v.len(),
-            Self::Word(v) => v.len(),
-        }
+        self.len
     }
     pub(crate) fn heap_bytes(&self) -> usize {
-        match self {
-            Self::Byte(v) => v.capacity(),
-            Self::Short(v) => v.capacity() * 2,
-            Self::Word(v) => v.capacity() * 4,
-        }
+        self.words.capacity() * 4
     }
+}
+
+/// Restore CSR offsets after using them as write cursors.
+pub(crate) fn restore_offsets(offsets: &mut [u32]) {
+    let last = offsets.len() - 1;
+    offsets.copy_within(..last, 1);
+    offsets[0] = 0;
 }
 
 #[cfg(test)]
@@ -174,7 +177,7 @@ mod tests {
             })
             .chain([u32::MAX, 0, 123])
             .collect();
-        let packed = Packed::from_iter(values.iter().copied());
+        let packed = Packed::from_slice(&values);
         assert_eq!(packed.len(), values.len());
         for (i, &v) in values.iter().enumerate() {
             assert_eq!(packed.get(i), v, "slot {i}");
@@ -197,10 +200,10 @@ mod tests {
             (0..values.len()).map(|i| packed.get(i)).collect::<Vec<_>>(),
             values
         );
-        let constant = Packed::from_iter([u32::MAX; 65]);
+        let constant = Packed::from_slice(&[u32::MAX; 65]);
         assert_eq!(constant.heap_bytes(), 24 + 8);
         assert_eq!(constant.get(64), u32::MAX);
-        assert_eq!(Packed::from_iter([]).heap_bytes(), 8);
+        assert_eq!(Packed::from_slice(&[]).heap_bytes(), 8);
     }
     #[test]
     fn narrow_columns_use_the_smallest_lossless_width() {
@@ -209,7 +212,7 @@ mod tests {
             array.write(1, limit);
             assert_eq!(array.get(0), 0);
             assert_eq!(array.get(1), limit);
-            assert_eq!(array.heap_bytes(), 2 * bytes);
+            assert_eq!(array.heap_bytes(), (2 * bytes as usize).div_ceil(4) * 4);
         }
     }
 }

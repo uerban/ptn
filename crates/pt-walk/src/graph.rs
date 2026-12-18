@@ -346,7 +346,7 @@ mod tests {
         // padding words each, three narrow arrays, flip, names and offsets.
         assert_eq!(
             g.heap_bytes(),
-            7 * 12 + (9 + 14) * 4 + (4 + 4 + 5) + 8 + 21 + 16
+            7 * 12 + (9 + 14) * 4 + (4 + 4 + 8) + 8 + 21 + 16
         );
     }
 }

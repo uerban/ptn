@@ -4,7 +4,7 @@
 use crate::format::FormatError;
 use crate::geo::{point_to_segment, Projection, Xy};
 use crate::graph::WalkGraph;
-use crate::packed::{Layout, Packed};
+use crate::packed::{restore_offsets, Layout, Packed};
 
 pub const CELL_M: f64 = 100.0;
 pub const MAX_SNAP_M: f64 = 250.0;
@@ -108,8 +108,8 @@ impl SegmentGrid {
                 y0: 0,
                 w: 0,
                 h: 0,
-                offsets: Packed::from_iter([0]),
-                entries: Packed::from_iter([]),
+                offsets: Packed::from_slice(&[0]),
+                entries: Packed::from_slice(&[]),
             });
         }
         let w = (i64::from(x1) - i64::from(x0) + 1) as u64;
@@ -148,10 +148,7 @@ impl SegmentGrid {
                 }
             }
         });
-        for i in (1..=ncell).rev() {
-            offsets[i] = offsets[i - 1];
-        }
-        offsets[0] = 0;
+        restore_offsets(&mut offsets);
         let mut entries = layout.allocate();
         each(&mut |id, (ax, ay, bx, by)| {
             for cx in ax..=bx {
@@ -162,16 +159,13 @@ impl SegmentGrid {
                 }
             }
         });
-        for i in (1..=ncell).rev() {
-            offsets[i] = offsets[i - 1];
-        }
-        offsets[0] = 0;
+        restore_offsets(&mut offsets);
         Ok(Self {
             x0,
             y0,
             w,
             h,
-            offsets: Packed::from_iter(offsets),
+            offsets: Packed::from_slice(&offsets),
             entries,
         })
     }
