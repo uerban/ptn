@@ -453,6 +453,25 @@ describe("the owner worker host (H74)", () => {
     expect(f.factory).toHaveBeenCalledTimes(1); expect(f.run).toHaveBeenCalledTimes(1);
   });
 
+  it("drops the speculative warm query after its scan when an applied request arrives", async () => {
+    const f = host(), handle = f.handle;
+    await handle(init);
+    await handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    const reverse = { ...request(), goal: "latest-departure", latestStage: "reverse-scan" } as const;
+    const { generation: _generation, ...body } = reverse;
+    let behind: Promise<unknown> | undefined;
+    f.scan.mockImplementationOnce(() => {
+      behind = handle({ id: 3, op: "arriveBy", request: reverse });
+      return scanWire();
+    });
+    expect(await handle({ id: 2, op: "arriveByWarm", request: body }))
+      .toStrictEqual({ id: 2, ok: true, value: { dropped: true, constructed: true } });
+    expect(await behind).toMatchObject({ ok: true, value: { ok: true, state: { constructions: 1 } } });
+    expect(f.scan).toHaveBeenCalledTimes(2);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.run).toHaveBeenCalledOnce();
+  });
+
   it("a warm-up with nothing behind it runs its query, with the construction in its marks", async () => {
     const f = host(), handle = f.handle; await handle(init);
     await handle({ id: 1, op: "setArriveByEnabled", enabled: true });

@@ -24,7 +24,7 @@ export type ArriveByOwnerWorkerRequest =
   | { id: number; op: "arriveBy"; request: ArriveByOwnerRequest }
   /** H72 warm-up: bound to the generation current when it runs. Dropped if
    * any request has arrived behind it by then; otherwise it builds the owner,
-   * and drops its query if a request arrived during that. */
+   * and drops its query if a request arrived during construction or the reverse scan. */
   | { id: number; op: "arriveByWarm"; request: Omit<ArriveByOwnerRequest, "generation"> }
   /** Does nothing itself. Arriving behind a warm-up that has not started, it
    * drops that warm-up, like any other request. */
@@ -119,7 +119,14 @@ export function createArriveByOwnerHost(
         if (!built.ok) return { dropped: false, request, outcome: built } satisfies ArriveByWarmReply;
         await yieldToMessages();
         if (waiting > 0) return { dropped: true, constructed: true } satisfies ArriveByWarmReply;
-        return { dropped: false, request, outcome: withConstruction(o.run(request), built.marks) } satisfies ArriveByWarmReply;
+        const outcome = await o.runAfterScanCheckpoint(request, async () => {
+          await yieldToMessages();
+          return waiting > 0;
+        });
+        if (!outcome.ok && outcome.failure.code === "Cancelled") {
+          return { dropped: true, constructed: true } satisfies ArriveByWarmReply;
+        }
+        return { dropped: false, request, outcome: withConstruction(outcome, built.marks) } satisfies ArriveByWarmReply;
       }
       case "arriveByCancelWarm":
         return undefined;
