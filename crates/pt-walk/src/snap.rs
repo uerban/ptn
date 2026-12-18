@@ -4,6 +4,7 @@
 use crate::format::FormatError;
 use crate::geo::{point_to_segment, Projection, Xy};
 use crate::graph::WalkGraph;
+use crate::packed::{Layout, Packed};
 
 pub const CELL_M: f64 = 100.0;
 pub const MAX_SNAP_M: f64 = 250.0;
@@ -70,8 +71,8 @@ pub struct SegmentGrid {
     y0: i32,
     w: u32,
     h: u32,
-    offsets: Vec<u32>,
-    entries: Vec<u32>,
+    offsets: Packed,
+    entries: Packed,
 }
 
 impl SegmentGrid {
@@ -107,8 +108,8 @@ impl SegmentGrid {
                 y0: 0,
                 w: 0,
                 h: 0,
-                offsets: vec![0],
-                entries: Vec::new(),
+                offsets: Packed::from_iter([0]),
+                entries: Packed::from_iter([]),
             });
         }
         let w = (i64::from(x1) - i64::from(x0) + 1) as u64;
@@ -135,13 +136,28 @@ impl SegmentGrid {
         for i in 0..ncell {
             offsets[i + 1] += offsets[i];
         }
-        // Pass 3: fill, using offsets[i] as cell i's cursor, then shift back.
-        let mut entries = vec![0u32; total as usize];
+        // Pass 3: measure packed entry bounds using cell cursors, then reset
+        // the cursors for the final fill.
+        let mut layout = Layout::new(total as usize);
         each(&mut |id, (ax, ay, bx, by)| {
             for cx in ax..=bx {
                 for cy in ay..=by {
                     let i = at(cx, cy);
-                    entries[offsets[i] as usize] = id;
+                    layout.observe(offsets[i] as usize, id);
+                    offsets[i] += 1;
+                }
+            }
+        });
+        for i in (1..=ncell).rev() {
+            offsets[i] = offsets[i - 1];
+        }
+        offsets[0] = 0;
+        let mut entries = layout.allocate();
+        each(&mut |id, (ax, ay, bx, by)| {
+            for cx in ax..=bx {
+                for cy in ay..=by {
+                    let i = at(cx, cy);
+                    entries.write(offsets[i] as usize, id);
                     offsets[i] += 1;
                 }
             }
@@ -155,20 +171,22 @@ impl SegmentGrid {
             y0,
             w,
             h,
-            offsets,
+            offsets: Packed::from_iter(offsets),
             entries,
         })
     }
 
     /// Segments listed in cell `(cx, cy)`; empty outside the grid.
-    pub fn cell(&self, cx: i32, cy: i32) -> &[u32] {
+    pub fn cell(&self, cx: i32, cy: i32) -> impl ExactSizeIterator<Item = u32> + '_ {
         let dx = i64::from(cx) - i64::from(self.x0);
         let dy = i64::from(cy) - i64::from(self.y0);
-        if dx < 0 || dy < 0 || dx >= i64::from(self.w) || dy >= i64::from(self.h) {
-            return &[];
-        }
-        let i = dy as usize * self.w as usize + dx as usize;
-        &self.entries[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+        let range = if dx < 0 || dy < 0 || dx >= i64::from(self.w) || dy >= i64::from(self.h) {
+            0..0
+        } else {
+            let i = dy as usize * self.w as usize + dx as usize;
+            self.offsets.get(i) as usize..self.offsets.get(i + 1) as usize
+        };
+        range.map(|j| self.entries.get(j))
     }
 
     pub fn entry_count(&self) -> usize {
@@ -176,7 +194,7 @@ impl SegmentGrid {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.offsets.capacity() * 4 + self.entries.capacity() * 4
+        self.offsets.heap_bytes() + self.entries.heap_bytes()
     }
 }
 
@@ -195,7 +213,7 @@ pub fn attach(
     let mut seen: Vec<u32> = Vec::new();
     for dx in -r..=r {
         for dy in -r..=r {
-            seen.extend_from_slice(grid.cell(cx.saturating_add(dx), cy.saturating_add(dy)));
+            seen.extend(grid.cell(cx.saturating_add(dx), cy.saturating_add(dy)));
         }
     }
     seen.sort_unstable();
@@ -273,7 +291,7 @@ mod tests {
         for i in 0..=2000 {
             let t = f64::from(i) / 2000.0;
             let c = cell((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
-            assert_eq!(grid.cell(c.0, c.1), &[0], "cell {c:?}");
+            assert_eq!(grid.cell(c.0, c.1).collect::<Vec<_>>(), &[0], "cell {c:?}");
             crossed.insert(c);
         }
         assert!(crossed.len() >= 19, "{}", crossed.len());
@@ -369,7 +387,7 @@ mod tests {
         ] {
             assert!(attach(&g, &proj, &grid, p, |_| true).is_empty(), "{p:?}");
         }
-        assert!(grid.cell(i32::MAX, i32::MIN).is_empty());
+        assert!(grid.cell(i32::MAX, i32::MIN).len() == 0);
     }
 
     #[test]
