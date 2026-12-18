@@ -40,11 +40,12 @@ const OWNER_CANCEL_ACK_TIMEOUT_MS = 8_000;
 function message(err: unknown): string { return err instanceof Error ? err.message : String(err); }
 
 export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByOwnerBundle, deferStart = false): ArriveByLink {
-  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>();
+  const pending = new Map<number, { op: ArriveByOwnerWorkerRequest["op"]; resolve: (value: unknown) => void; reject: (err: Error) => void }>();
   let nextId = 0;
   let freed = false;
   let crashed: Error | null = null;
   let worker: Worker | null = null;
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let initBytes: ArrayBuffer | null = bundle.bytes.slice().buffer;
   const { mode, city } = bundle;
   // Undefined is the initial empty table. Null is an invalidated table with no
@@ -55,13 +56,17 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
   const crash = (text: string): void => {
     if (crashed) return;
     crashed = new Error(text);
+    clearTimeout(drainTimer);
     invalidateChannel();
     worker?.terminate();
     for (const entry of pending.values()) entry.reject(crashed);
     pending.clear();
   };
   const terminateIfDrained = (): void => {
-    if (freed && !crashed && pending.size === 0) worker?.terminate();
+    if (freed && !crashed && pending.size === 0) {
+      clearTimeout(drainTimer);
+      worker?.terminate();
+    }
   };
 
   const send = (req: WithoutId<ArriveByOwnerWorkerRequest>, transfer: Transferable[] = [], signal?: AbortSignal): Promise<unknown> => {
@@ -71,15 +76,18 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     if (signal?.aborted) return Promise.reject(signal.reason);
     const id = nextId++;
     let cancelTimer: ReturnType<typeof setTimeout> | undefined;
-    const cancel = () => {
-      try { target.postMessage({ op: "cancel", id }); }
-      catch (err) { crash(message(err)); return; }
+    const guardCancellation = () => {
       cancelTimer = setTimeout(() => {
         if (pending.has(id)) crash("arrive-by owner did not acknowledge cancellation");
       }, OWNER_CANCEL_ACK_TIMEOUT_MS);
     };
+    const cancel = () => {
+      try { target.postMessage({ op: "cancel", id }); }
+      catch (err) { crash(message(err)); return; }
+      guardCancellation();
+    };
     const reply = new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+      pending.set(id, { op: req.op, resolve, reject });
       try {
         target.postMessage({ ...req, id }, transfer);
       } catch (err) {
@@ -87,11 +95,12 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
-    if (!signal) return reply;
-    signal.addEventListener("abort", cancel, { once: true });
+    if (req.op === "arriveByCancelWarm") guardCancellation();
+    else if (!signal) return reply;
+    signal?.addEventListener("abort", cancel, { once: true });
     return reply.finally(() => {
       clearTimeout(cancelTimer);
-      signal.removeEventListener("abort", cancel);
+      signal?.removeEventListener("abort", cancel);
     });
   };
 
@@ -109,8 +118,19 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
       const entry = pending.get(event.data.id);
       if (!entry) return;
       pending.delete(event.data.id);
-      if (event.data.ok) entry.resolve(event.data.value);
-      else entry.reject(new Error(event.data.error));
+      if (event.data.ok) {
+        // A FIFO cancellation acknowledgement proves older speculative
+        // queries have drained, even if an individual warm reply was lost.
+        if (entry.op === "arriveByCancelWarm") {
+          for (const [id, request] of pending) {
+            if (id < event.data.id && request.op === "arriveByWarm") {
+              pending.delete(id);
+              request.reject(new Error("arrive-by warm-up retired"));
+            }
+          }
+        }
+        entry.resolve(event.data.value);
+      } else entry.reject(new Error(event.data.error));
       terminateIfDrained();
     };
     worker.onerror = (event) => {
@@ -164,6 +184,9 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
       initBytes = null;
       deferredTransfers = undefined;
       channel.invalidateInputs();
+      if (!crashed && pending.size > 0) {
+        drainTimer = setTimeout(() => crash("arrive-by owner did not drain on retirement"), OWNER_CANCEL_ACK_TIMEOUT_MS);
+      }
       terminateIfDrained();
     },
   };

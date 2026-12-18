@@ -548,6 +548,21 @@ describe("arrive-by channel", () => {
     expect(s.goals()).toEqual([...LATER]);
   });
 
+  it("reuses a matching in-flight warm-up when a second identical search supersedes the first", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const warming = s.channel.warm(INPUT);
+    const first = s.channel.search(INPUT);
+    const second = s.channel.search(INPUT);
+    expect(s.calls.some(c => c.op === "arriveByCancelWarm")).toBe(false);
+    const request = { ...body(), generation: 2 };
+    warm.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
+    expect(await warming).toBe("ran");
+    expect(await first.done).toMatchObject({ status: "cancelled" });
+    expect(await second.done).toMatchObject({ status: "complete", latestSource: "warm-up" });
+    expect(s.goals()).toEqual([...LATER]);
+  });
+
   it("does not post the latest stage after cancellation while waiting for a dropped warm-up", async () => {
     const warm = deferred();
     const s = scripted({ arriveByWarm: () => warm.promise });
@@ -888,6 +903,110 @@ describe("buildPtRouter in an opt-in build", () => {
     if (change === "free") router.free();
     expect(updates.at(-1)).toMatchObject({ status: "failed", options: [], failure: { code: "InputChanged" } });
     await pending;
+  });
+
+  it("settles silent speculative warm-up when its matching applied search is cancelled", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveByWarm" || request.op === "arriveByCancelWarm") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const warm = channel.warm(INPUT);
+    const original = channel.search(INPUT);
+    await vi.waitFor(() => expect(worker.received.some(r => r.op === "arriveByWarm")).toBe(true));
+    vi.useFakeTimers();
+    try {
+      original.cancel();
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      expect(worker.received.filter(r => r.op === "arriveByCancelWarm")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(await warm).toBe("dropped");
+      expect(await original.done).toMatchObject({ status: "cancelled" });
+      expect(router.isAlive()).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("settles a missing warm reply when the FIFO cancellation acknowledgement arrives", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const deliver = worker.onmessage!;
+    let held = false;
+    worker.onmessage = event => {
+      if (!held) { held = true; return; }
+      deliver(event);
+    };
+    const warm = channel.warm(INPUT);
+    const original = channel.search(INPUT);
+    const settled = vi.fn();
+    void original.done.then(settled);
+    await vi.waitFor(() => expect(held).toBe(true));
+    original.cancel();
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+    expect(await warm).toBe("dropped");
+    expect(await original.done).toMatchObject({ status: "cancelled" });
+    expect(worker.terminated).toBe(false);
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+  });
+
+  it("bounds owner drain on free even when a non-search operation never answers", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveByWarm") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const warm = channel.warm(INPUT);
+    await vi.waitFor(() => expect(worker.received.some(r => r.op === "arriveByWarm")).toBe(true));
+    vi.useFakeTimers();
+    try {
+      router.free();
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(await warm).toBe("dropped");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("drains a responsive warm-up on free before the guard and terminates only once", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const terminate = vi.spyOn(worker, "terminate");
+    const deliver = worker.onmessage!;
+    let release: (() => void) | undefined;
+    worker.onmessage = event => { release = () => deliver(event); };
+    const warm = channel.warm(INPUT);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    vi.useFakeTimers();
+    try {
+      router.free();
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      release!();
+      expect(await warm).toBe("dropped");
+      expect(terminate).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(terminate).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it("free stops both workers; without a city there is no owner worker", async () => {

@@ -201,9 +201,9 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
   // One successful warm-up result, used once by an identical request.
   let warmed: { key: string; body: string; outcome: ArriveByOwnerOutcome } | null = null;
   let warming: { body: string; promise: Promise<ArriveByWarmResult> } | null = null;
-  let active: { cancel(): void; invalidateContext(inputsChanged?: boolean): void } | null = null;
+  let active: { cancel(retireSpeculative?: boolean): void; invalidateContext(inputsChanged?: boolean): void } | null = null;
   let displayed: { invalidate(): void; invalidateContext(): void } | null = null;
-  let contextRevision = 0;
+  let warmRevision = 0;
   let stageTail: Promise<void> = Promise.resolve();
 
   const observe = (state: ArriveByOwnerState): void => {
@@ -244,8 +244,15 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     return value;
   };
 
+  const retireWarm = (): void => {
+    warmRevision++;
+    if (!warming) return;
+    warming = null;
+    void call({ op: "arriveByCancelWarm" }).catch(() => {});
+  };
+
   const warm = (input: ArriveBySearchInput): Promise<ArriveByWarmResult> => {
-    const revision = contextRevision;
+    const revision = warmRevision;
     const stageBody = body(input, LATEST);
     const bodyKey = JSON.stringify(stageBody);
     if (active || warming?.body === bodyKey || warmed?.body === bodyKey) return Promise.resolve("skipped");
@@ -253,7 +260,7 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     // enable in the worker queue, where a later request can still drop it.
     ensureEnabled().catch(() => {});
     const promise = call({ op: "arriveByWarm", request: stageBody }).then((value): ArriveByWarmResult => {
-      if (revision !== contextRevision) return "dropped";
+      if (revision !== warmRevision) return "dropped";
       const reply = value as ArriveByWarmReply | null;
       if (reply?.dropped === true) return reply.constructed === true ? "constructed" : "dropped";
       if (reply?.dropped !== false || !isOutcome(reply.outcome)) return "failed";
@@ -261,7 +268,7 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
       if (!reply.outcome.ok) return "failed";
       warmed = { key: requestKey(reply.request), body: bodyKey, outcome: reply.outcome };
       return "ran";
-    }, (): ArriveByWarmResult => "failed");
+    }, (): ArriveByWarmResult => revision === warmRevision ? "failed" : "dropped");
     const entry = { body: bodyKey, promise };
     warming = entry;
     void promise.then(() => { if (warming === entry) warming = null; });
@@ -273,11 +280,9 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     const closest = input.objective === "closest-arrival";
     const latestBody = body(input, LATEST);
     displayed?.invalidate(); displayed = null;
-    active?.cancel();
+    active?.cancel(false);
     // A warm-up for another query yields at its next ownership checkpoint.
-    if (warming && (closest || warming.body !== JSON.stringify(latestBody))) {
-      void call({ op: "arriveByCancelWarm" }).catch(() => {});
-    }
+    if (warming && (closest || warming.body !== JSON.stringify(latestBody))) retireWarm();
     const cancellation = new AbortController();
     let cancelled = false, terminal = false;
     let certifiedLatest: readonly ArriveByJourneyOption[] = [];
@@ -319,8 +324,9 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
         certifiedLatest = [];
         emit(snapshot("cancelled"));
       },
-      cancel(): void {
+      cancel(retireSpeculative = true): void {
         if (cancelled || (terminal && last.status !== "limited")) return;
+        if (retireSpeculative) retireWarm();
         handle.invalidate();
       },
     };
@@ -406,12 +412,8 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     search,
     observeTransfers(value: unknown): void { if (isState(value)) observe(value); },
     invalidateInputs(): void {
-      contextRevision++;
       warmed = null;
-      if (warming) {
-        warming = null;
-        void call({ op: "arriveByCancelWarm" }).catch(() => {});
-      }
+      retireWarm();
       const previousDisplay = displayed;
       const previousSearch = active;
       displayed = null;
