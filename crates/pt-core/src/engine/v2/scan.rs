@@ -353,7 +353,8 @@ type RoundCheck<'a> = core::pin::Pin<
     alloc::boxed::Box<dyn core::future::Future<Output = Result<bool, EngineError>> + 'a>,
 >;
 
-/// Run the v2 scan with an asynchronous cancellation check at each round boundary.
+/// Run the v2 scan with asynchronous cancellation checks at round boundaries
+/// and between batches of 256 frontier labels.
 pub async fn plan_v2_interruptible<'a, B>(
     reader: &Reader<B>,
     index: &Index,
@@ -520,7 +521,15 @@ where
             break;
         }
         let mut created: Vec<u32> = Vec::new();
-        for &li in &frontier {
+        for (i, &li) in frontier.iter().enumerate() {
+            // Yield between batches without changing label order or restarting a round.
+            if i != 0 && i % 256 == 0 {
+                if let Some(check) = check.as_mut() {
+                    if check().await? {
+                        return Err(EngineError::Aborted);
+                    }
+                }
+            }
             let l = &cx.labels[li as usize];
             // Targets found at the end of the previous round may dominate a
             // frontier label inserted before they existed.

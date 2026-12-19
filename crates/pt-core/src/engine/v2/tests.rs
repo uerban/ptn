@@ -409,6 +409,47 @@ fn interruptible_scan_yields_and_rechecks_cancellation_between_rounds() {
 }
 
 #[test]
+fn interruptible_scan_can_cancel_during_one_round() {
+    use alloc::boxed::Box;
+    use core::future::{ready, Future};
+    use core::task::{Context, Poll, Waker};
+
+    let mut net = Net::new(258, 257);
+    for stop in 0..257 {
+        net.trip(stop, &[(stop, 120), (257, 200)]);
+    }
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let index = Index::build(&reader, PatternMode::CoveringMerge).unwrap();
+    let mut q = query(0, 257, 90, 1);
+    q.entry_stops = (0..257)
+        .map(|stop| StopWalk { stop, walk_secs: 0 })
+        .collect();
+    let expected = plan_v2(&reader, &index, None, &q, None).unwrap();
+    assert!(!expected.is_empty());
+    for cancel in [false, true] {
+        let mut checks = 0;
+        let mut scan = core::pin::pin!(super::plan_v2_interruptible(
+            &reader,
+            &index,
+            None,
+            &q,
+            None,
+            || {
+                checks += 1;
+                Box::pin(ready(Ok(cancel && checks == 2)))
+            },
+        ));
+        let result = if cancel {
+            Err(EngineError::Aborted)
+        } else {
+            Ok(expected.clone())
+        };
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(scan.as_mut().poll(&mut context), Poll::Ready(result));
+    }
+}
+
+#[test]
 fn reader_and_time_resolution_round_trip() {
     let mut n = Net::new(2, 1);
     n.trip(0, &[(0, 36000), (1, 36600)]);
