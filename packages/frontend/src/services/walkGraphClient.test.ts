@@ -439,7 +439,7 @@ describe("walkGraphClient over a worker", () => {
   it("terminates an idle worker; the next call starts a new one", async () => {
     const { client, armed, fireIdle } = workerClient();
     const pending = client.loadCity("vilnius");
-    expect(armed.size).toBe(0); // never idle while a request is pending
+    expect(armed.size).toBe(1); // only the active request guard, no idle timer
     expect(await pending).toBe("ready");
     expect(armed.size).toBe(1);
     fireIdle();
@@ -530,7 +530,56 @@ describe("walkGraphClient over a worker", () => {
     expect(reportError).not.toHaveBeenCalled();
   });
 
-  it("never idles out a worker with a request pending", async () => {
+  it("retires an unanswered route even when a search pins the worker", async () => {
+    vi.useFakeTimers();
+    const client = new WalkGraphClient({ createWorker: () => new FakeWalkWorker() });
+    const release = client.retainForSearch();
+    try {
+      const loading = client.loadCity("vilnius");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await loading).toBe("ready");
+      const worker = FakeWalkWorker.instances[0]!;
+      worker.holdReplies();
+      const settled = vi.fn();
+      const routing = client.routeFor("vilnius", A, B, "default");
+      void routing.then(settled, settled);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(settled).not.toHaveBeenCalled();
+      expect(worker.terminated).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ reason: "transient" }));
+      expect(worker.terminated).toBe(true);
+      expect(client.isReady("vilnius")).toBe(false);
+      const recovered = client.routeFor("vilnius", A, B, "default");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await recovered).toEqual(ROUTE);
+      expect(FakeWalkWorker.instances).toHaveLength(2);
+    } finally { release(); client.destroy(); vi.useRealTimers(); }
+  });
+
+  it("retires an unanswered graph load and allows retry after backoff", async () => {
+    vi.useFakeTimers();
+    const client = new WalkGraphClient({ createWorker: () => {
+      const worker = new FakeWalkWorker();
+      if (FakeWalkWorker.instances.length === 1) worker.holdReplies();
+      return worker;
+    }});
+    try {
+      const settled = vi.fn();
+      const loading = client.loadCity("vilnius");
+      void loading.then(settled);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(settled).toHaveBeenCalledWith("transient");
+      expect(FakeWalkWorker.instances[0]!.terminated).toBe(true);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const recovered = client.loadCity("vilnius");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await recovered).toBe("ready");
+      expect(FakeWalkWorker.instances).toHaveLength(2);
+    } finally { client.destroy(); vi.useRealTimers(); }
+  });
+
+  it("keeps a responsive worker until its request and subsequent idle period finish", async () => {
     vi.useFakeTimers();
     try {
       // Default timers: the faked setTimeout.
@@ -542,7 +591,7 @@ describe("walkGraphClient over a worker", () => {
 
       w.holdReplies();
       const routing = client.routeFor("vilnius", A, B, "default");
-      await vi.advanceTimersByTimeAsync(WALK_GRAPH_IDLE_MS + 1_000);
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(w.terminated).toBe(false);
       expect(client.isReady("vilnius")).toBe(true);
 

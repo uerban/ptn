@@ -118,7 +118,7 @@ export interface WalkGraphClientDeps extends WalkGraphHostDeps {
 export interface WalkGraphWorkerDeps {
   createWorker: () => WalkGraphWorkerLike;
   now?: () => number;
-  /** Timer for the idle release; defaults to setTimeout/clearTimeout. */
+  /** Timer for worker request and idle release; defaults to setTimeout/clearTimeout. */
   timers?: WalkGraphTimers;
 }
 
@@ -130,6 +130,7 @@ export interface WalkGraphTimers {
 /** A worker with no request for this long is terminated, returning its wasm
  *  heap; the next call starts a fresh one. */
 export const WALK_GRAPH_IDLE_MS = 5 * 60_000;
+const WALK_GRAPH_REQUEST_TIMEOUT_MS = 30_000;
 
 export type WalkGraphLoadStatus = "ready" | "missing" | "bad" | "transient" | "superseded";
 
@@ -210,7 +211,7 @@ function workerPort(
   let nextId = 0;
   let idle: unknown = null;
   let pinned = false;
-  const pending = new Map<number, { resolve: (r: WalkGraphReply) => void; reject: (e: Error) => void }>();
+  const pending = new Map<number, { resolve: (r: WalkGraphReply) => void; reject: (e: Error) => void; timer: unknown }>();
 
   const stopIdle = (): void => {
     if (idle !== null) timers.clear(idle);
@@ -220,7 +221,10 @@ function workerPort(
     stopIdle();
     worker?.terminate();
     worker = null;
-    for (const entry of pending.values()) entry.reject(reason);
+    for (const entry of pending.values()) {
+      timers.clear(entry.timer);
+      entry.reject(reason);
+    }
     pending.clear();
   };
   const armIdle = (): void => {
@@ -244,6 +248,7 @@ function workerPort(
       const entry = pending.get(event.data.id);
       if (!entry) return;
       pending.delete(event.data.id);
+      timers.clear(entry.timer);
       entry.resolve(event.data);
       armIdle();
     };
@@ -261,9 +266,15 @@ function workerPort(
         const id = nextId++;
         try {
           worker ??= start();
-          pending.set(id, { resolve, reject });
+          const target = worker;
+          const timer = timers.set(() => {
+            if (pending.has(id)) crash(target, "walk graph worker request timed out");
+          }, WALK_GRAPH_REQUEST_TIMEOUT_MS);
+          pending.set(id, { resolve, reject, timer });
           worker.postMessage({ ...req, id } as WalkGraphRequest);
         } catch (err) {
+          const entry = pending.get(id);
+          if (entry) timers.clear(entry.timer);
           pending.delete(id);
           reject(err instanceof Error ? err : new Error(String(err)));
           armIdle();
