@@ -813,6 +813,50 @@ describe("buildPtRouter in an opt-in build", () => {
     expect(FakeProbe.constructed).toBe(2);
   });
 
+  it("keeps a responsive owner past the request timeout", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    vi.useFakeTimers();
+    try {
+      const first = channel.search(INPUT).done;
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(first).resolves.toMatchObject({ status: "complete" });
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(channel.isAlive()).toBe(true);
+      expect(owners[0]!.terminated).toBe(false);
+      const second = channel.search(INPUT).done;
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(second).resolves.toMatchObject({ status: "complete" });
+    } finally { vi.useRealTimers(); router.free(); }
+  });
+
+  it("retires a silent active owner request without cancelling the forward router", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveBy") { worker.received.push(request); return; }
+      post(request, transfer);
+    });
+    vi.useFakeTimers();
+    try {
+      const active = channel.search(INPUT);
+      const settled = vi.fn();
+      void active.done.then(settled);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(settled).not.toHaveBeenCalled();
+      expect(channel.isAlive()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledOnce();
+      expect(worker.terminated).toBe(true);
+      expect(channel.isAlive()).toBe(false);
+      expect(router.isAlive()).toBe(true);
+    } finally { vi.useRealTimers(); router.free(); }
+  });
+
   it("retires the silent owner when a posted search is cancelled, without retiring the forward router", async () => {
     const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
     const channel = router.arriveBy!;

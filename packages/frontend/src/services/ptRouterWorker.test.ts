@@ -230,6 +230,41 @@ describe("buildPtRouter on the worker path", () => {
     expect(worker.terminated).toBe(true);
   });
 
+  it("keeps a responsive router past the request timeout", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const worker = latestWorker();
+    ptRouterPlanMock.mockReturnValue([]);
+    vi.useFakeTimers();
+    try {
+      await expect(planWithWasm(router, QUERY, "20260523")).resolves.toEqual([]);
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(router.isAlive()).toBe(true);
+      expect(worker.terminated).toBe(false);
+      await expect(planWithWasm(router, QUERY, "20260523")).resolves.toEqual([]);
+    } finally { vi.useRealTimers(); router.free(); }
+  });
+
+  it("retires a silent posted plan even without user cancellation", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const worker = latestWorker();
+    vi.spyOn(worker, "postMessage").mockImplementation(request => { worker.received.push(request); });
+    vi.useFakeTimers();
+    try {
+      const first = planWithWasm(router, QUERY, "20260523");
+      const second = planWithWasm(router, QUERY, "20260523");
+      const settled = vi.fn();
+      void first.then(settled, settled);
+      void second.then(settled, settled);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(settled).not.toHaveBeenCalled();
+      expect(router.isAlive()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledTimes(2);
+      expect(worker.terminated).toBe(true);
+      expect(router.isAlive()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("retires a silent worker when cancellation is not acknowledged", async () => {
     const router = await buildPtRouter(new Uint8Array([1]));
     const worker = latestWorker();

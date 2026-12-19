@@ -257,6 +257,7 @@ function markAtEpoch(name: string, epochMs: number): void {
 type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 
 const WORKER_CANCEL_ACK_TIMEOUT_MS = 8_000;
+const WORKER_REQUEST_TIMEOUT_MS = 30_000;
 
 /**
  * Build the router inside a dedicated worker that owns it for life. Requests
@@ -343,11 +344,14 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
         reject(err);
       }
     });
-    if (!signal) return reply;
-    signal.addEventListener("abort", cancel, { once: true });
+    const requestTimer = setTimeout(() => {
+      if (pending.has(id)) crash("pt-wasm router worker request timed out");
+    }, WORKER_REQUEST_TIMEOUT_MS);
+    signal?.addEventListener("abort", cancel, { once: true });
     return reply.finally(() => {
+      clearTimeout(requestTimer);
       clearTimeout(cancelTimer);
-      signal.removeEventListener("abort", cancel);
+      signal?.removeEventListener("abort", cancel);
     });
   };
   // Keep the worker's FIFO order while giving queued searches one last

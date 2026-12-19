@@ -36,6 +36,7 @@ type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 
 // Match the normal router’s cancellation acknowledgement guard.
 const OWNER_CANCEL_ACK_TIMEOUT_MS = 8_000;
+const OWNER_REQUEST_TIMEOUT_MS = 30_000;
 
 function message(err: unknown): string { return err instanceof Error ? err.message : String(err); }
 
@@ -96,9 +97,12 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
       }
     });
     if (req.op === "arriveByCancelWarm") guardCancellation();
-    else if (!signal) return reply;
+    const requestTimer = setTimeout(() => {
+      if (pending.has(id)) crash("arrive-by owner request timed out");
+    }, OWNER_REQUEST_TIMEOUT_MS);
     signal?.addEventListener("abort", cancel, { once: true });
     return reply.finally(() => {
+      clearTimeout(requestTimer);
       clearTimeout(cancelTimer);
       signal?.removeEventListener("abort", cancel);
     });
