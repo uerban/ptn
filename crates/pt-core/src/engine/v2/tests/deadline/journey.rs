@@ -223,8 +223,77 @@ fn check(net: &Net, q: &Query, window: core::ops::Range<i64>, deadline: i64) -> 
                 assert_movement(net, q, &index, j);
             }
         }
+        let mut closest = cfg.clone();
+        closest.traversal = DeadlineTraversal::LatestArrival;
+        owner.prepare(q.clone(), closest).unwrap();
+        let (bucket, reference, _) = owner.run_latest_arrival_journey().unwrap();
+        let selected = owner.run_closest_arrival_winner_journey().unwrap();
+        assert_eq!(selected.journey, reference);
+        assert_eq!(
+            selected.search.winner,
+            DeadlinePreference::LatestDeparture.from_m4_points(&bucket.points)
+        );
+        assert!(selected.projection.aggregate_stop_work <= cfg.max_stop_scans);
+        assert!(selected.projection.aggregate_lookup_work <= cfg.max_lookup_work);
+        if let Some(j) = &selected.journey {
+            assert_movement(net, q, &index, j);
+        }
     }
     nonempty
+}
+
+#[test]
+fn closest_arrival_winner_matches_full_bucket_and_keeps_canonical_ties() {
+    let mut net = Net::new(4, 6);
+    net.trip(0, &[(0, 900), (3, 1300)]);
+    net.trip(1, &[(0, 1050), (3, 1300)]);
+    net.trip(2, &[(0, 1050), (3, 1300)]);
+    net.trip(3, &[(0, 1100), (3, 1250)]);
+    net.trip(4, &[(0, 1200), (3, 1350)]);
+    net.trip(5, &[(0, 1000), (1, 1080), (3, 1300)]);
+    for mode in [
+        PatternMode::Off,
+        PatternMode::Unbounded,
+        PatternMode::CoveringMerge,
+    ] {
+        let reader = Reader::from_bytes(net.bytes()).unwrap();
+        let index = Index::build(&reader, mode).unwrap();
+        let mut owner = DeadlineSession::new(reader, mode, net.ptft_table()).unwrap();
+        for pruning in [
+            DeadlinePruning::EarliestPrefixAndPoints,
+            DeadlinePruning::EarliestPrefixAndTimetablePoints,
+        ] {
+            for (deadline, expected) in [
+                (1300, Some((1050, 1300))),
+                (1250, Some((1100, 1250))),
+                (899, None),
+            ] {
+                let q = query(0, 3, 800, 4);
+                let mut c = config(800..deadline + 1, deadline);
+                c.pruning = pruning;
+                c.traversal = DeadlineTraversal::LatestArrival;
+                owner.prepare(q.clone(), c).unwrap();
+                let (bucket, reference, _) = owner.run_latest_arrival_journey().unwrap();
+                let selected = owner.run_closest_arrival_winner_journey().unwrap();
+                assert!(selected.search.complete);
+                assert_eq!(selected.journey, reference);
+                assert_eq!(
+                    selected.search.winner,
+                    DeadlinePreference::LatestDeparture.from_m4_points(&bucket.points)
+                );
+                assert_eq!(
+                    selected.journey.as_ref().map(|j| (
+                        j.point.origin_departure_secs,
+                        j.point.destination_arrival_secs
+                    )),
+                    expected
+                );
+                if let Some(j) = &selected.journey {
+                    assert_movement(&net, &q, &index, j);
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -3,9 +3,9 @@
 //! GTFS: https://gtfs.org/documentation/schedule/reference/#transferstxt
 
 use super::deadline::{
-    query_prepared_portfolio_with_phases, query_prepared_preference_with_phases,
-    query_prepared_winner_incumbent_ceiling, query_prepared_with_phases, validate_request,
-    validate_request_shape,
+    query_closest_arrival_winner, query_prepared_portfolio_with_phases,
+    query_prepared_preference_with_phases, query_prepared_winner_incumbent_ceiling,
+    query_prepared_with_phases, validate_request, validate_request_shape,
 };
 use super::prefix::CachedPrefix;
 use super::*;
@@ -967,6 +967,23 @@ impl DeadlineSession {
     ) -> Result<DeadlinePreferenceJourneyResult, DeadlineError> {
         let search =
             self.run_preference_checked_with_phases(preference, suffix_pruning, observe)?;
+        self.project_preference(search)
+    }
+
+    /// Exact single winner in the latest feasible destination-arrival bucket.
+    /// The full bucket diagnostic remains available independently.
+    pub fn run_closest_arrival_winner_journey(
+        &self,
+    ) -> Result<DeadlinePreferenceJourneyResult, DeadlineError> {
+        let p = self.prepared.as_ref().ok_or(DeadlineError::InvalidRequest(
+            "deadline request is not prepared",
+        ))?;
+        let search = query_closest_arrival_winner(
+            &self.reader,
+            &self.index,
+            &self.catalogue.as_ref().expect("prepared catalogue").events,
+            p.config.request(&p.query, self.transfers.as_ref()),
+        )?;
         self.project_preference(search)
     }
 

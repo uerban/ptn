@@ -378,6 +378,7 @@ impl Options {
 #[wasm_bindgen]
 pub struct TemporalDeadlineProbe {
     session: DeadlineSession,
+    objective: Objective,
     validation: Option<Validation>,
     lookup: Lookup,
     traversal: Traversal,
@@ -934,6 +935,7 @@ impl TemporalDeadlineProbe {
         .map_err(|e| JsError::new(&format!("deadline index: {e:?}")))?;
         Ok(Self {
             session,
+            objective: Objective::default(),
             validation: None,
             lookup: Lookup::Fast,
             traversal: Traversal::Fifo,
@@ -1076,6 +1078,7 @@ impl TemporalDeadlineProbe {
                 return Err(JsError::new(&error.to_string()).into());
             }
         };
+        self.objective = options.objective;
         self.validation = Some(options.validation);
         self.lookup = options.lookup;
         self.traversal = options.traversal;
@@ -1106,10 +1109,32 @@ impl TemporalDeadlineProbe {
         if !matches!(self.traversal, Traversal::LatestArrival) {
             return Err(JsError::new("latest arrival traversal is not prepared").into());
         }
-        let (result, movement, _) = self
-            .session
-            .run_latest_arrival_journey()
-            .map_err(|e| failure::query(e, true))?;
+        let (complete, window, arrival_deadline, movement) = match self.objective {
+            Objective::M4 => {
+                let result = self
+                    .session
+                    .run_closest_arrival_winner_journey()
+                    .map_err(|e| failure::query(e, true))?;
+                (
+                    result.search.complete,
+                    result.search.window,
+                    result.search.arrival_deadline,
+                    result.journey,
+                )
+            }
+            Objective::R3 => {
+                let (result, movement, _) = self
+                    .session
+                    .run_latest_arrival_journey()
+                    .map_err(|e| failure::query(e, true))?;
+                (
+                    result.complete,
+                    result.window,
+                    result.arrival_deadline,
+                    movement,
+                )
+            }
+        };
         let journey = movement
             .as_ref()
             .map(|j| journey::project_one(self.session.reader(), j))
@@ -1117,9 +1142,9 @@ impl TemporalDeadlineProbe {
             .map_err(|e| JsError::new(&e))?;
         let wire = LatestArrivalWire {
             scope: "deadline-latest-arrival-bucket-experiment",
-            complete: result.complete,
-            requested_window: [result.window.start, result.window.end],
-            arrival_deadline: result.arrival_deadline,
+            complete,
+            requested_window: [window.start, window.end],
+            arrival_deadline,
             journey,
         };
         wire.serialize(&serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true))

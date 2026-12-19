@@ -27,6 +27,7 @@ pub enum DeadlineSuffixPruning {
 pub(super) struct WinnerGoal {
     pub preference: Option<DeadlinePreference>,
     pub suffix_pruning: DeadlineSuffixPruning,
+    pub closest_arrival: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

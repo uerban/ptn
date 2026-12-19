@@ -85,7 +85,7 @@ type GuidedPriority = Reverse<(Reverse<i64>, i64, u32, u64, u32, usize)>;
 enum Queue {
     Fifo(VecDeque<usize>),
     ArrivalFirst(BinaryHeap<ArrivalPriority>),
-    LatestArrival(BinaryHeap<(i64, usize)>),
+    LatestArrival(BinaryHeap<(i64, i64, usize)>),
     Guided(BinaryHeap<GuidedPriority>),
 }
 impl Queue {
@@ -111,7 +111,9 @@ impl Queue {
                 suffix.rounds,
                 id,
             ))),
-            Self::LatestArrival(q) => q.push((suffix.arrival, id)),
+            Self::LatestArrival(q) => {
+                q.push((suffix.arrival, departure_priority.unwrap_or(i64::MIN), id))
+            }
             Self::Guided(q) => q.push(Reverse((
                 Reverse(departure_priority.unwrap_or(i64::MIN)),
                 suffix.arrival,
@@ -126,7 +128,7 @@ impl Queue {
         match self {
             Self::Fifo(q) => q.pop_front(),
             Self::ArrivalFirst(q) => q.pop().map(|Reverse((_, _, _, _, id))| id),
-            Self::LatestArrival(q) => q.pop().map(|(_, id)| id),
+            Self::LatestArrival(q) => q.pop().map(|(_, _, id)| id),
             Self::Guided(q) => q.pop().map(|Reverse((_, _, _, _, _, id))| id),
         }
     }
@@ -734,8 +736,11 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static, const WINNERS: bool> Search<'_, B, 
         let priority = if matches!(
             self.request.traversal,
             DeadlineTraversal::DepartureFirst | DeadlineTraversal::DepartureWarmup64
-        ) {
+        ) || WINNERS && self.request.traversal == DeadlineTraversal::LatestArrival
+        {
             Some(departure_hint(self.events, suffix.alight))
+        } else if self.request.traversal == DeadlineTraversal::LatestArrival {
+            None
         } else if self.request.traversal == DeadlineTraversal::OriginPrefixWarmup {
             self.origin_hints
                 .as_ref()
@@ -1271,6 +1276,7 @@ pub fn query_deadline_portfolio_with_suffix_pruning<'a, B: AsRef<[u8]> + Send + 
         WinnerGoal {
             preference: None,
             suffix_pruning,
+            ..WinnerGoal::default()
         },
     )?;
     let result = outcome.portfolio();
@@ -1337,11 +1343,43 @@ pub fn query_deadline_preference_with_suffix_pruning<'a, B: AsRef<[u8]> + Send +
         WinnerGoal {
             preference: Some(preference),
             suffix_pruning,
+            ..WinnerGoal::default()
         },
     )?;
     let result = outcome.preference();
     observe(DeadlinePhase::SearchFinished);
     Ok(result)
+}
+
+/// Certify the latest reachable arrival bucket and its latest-departure
+/// winner. Within the first feasible bucket all arrivals are identical, so
+/// the existing strict latest-departure rank can prune inferior completions.
+/// Lower arrival buckets are never examined after a feasible point.
+pub(super) fn query_closest_arrival_winner(
+    reader: &Reader<Vec<u8>>,
+    index: &Index,
+    catalogue: &EventIndex,
+    request: DeadlineRequest<'_>,
+) -> Result<DeadlinePreferenceResult, DeadlineError> {
+    validate_winner_options(&request)?;
+    if request.traversal != DeadlineTraversal::LatestArrival {
+        return Err(DeadlineError::InvalidRequest(
+            "closest arrival traversal is not prepared",
+        ));
+    }
+    query_checked::<_, true>(
+        reader,
+        index,
+        catalogue,
+        request,
+        |_| {},
+        WinnerGoal {
+            preference: Some(DeadlinePreference::LatestDeparture),
+            suffix_pruning: DeadlineSuffixPruning::RowPrefix,
+            closest_arrival: true,
+        },
+    )
+    .map(QueryOutcome::preference)
 }
 
 fn validate_winner_options(request: &DeadlineRequest<'_>) -> Result<(), DeadlineError> {
@@ -1436,6 +1474,7 @@ pub(super) fn query_prepared_portfolio_with_phases<'a>(
         WinnerGoal {
             preference: None,
             suffix_pruning,
+            ..WinnerGoal::default()
         },
         cached_prefix,
     )?;
@@ -1471,6 +1510,7 @@ pub(super) fn query_prepared_preference_with_phases<'a>(
         WinnerGoal {
             preference: Some(preference),
             suffix_pruning,
+            ..WinnerGoal::default()
         },
         cached_prefix,
     )?;
@@ -1503,6 +1543,7 @@ pub(super) fn query_prepared_winner_incumbent_ceiling<'a>(
     let goal = WinnerGoal {
         preference,
         suffix_pruning,
+        ..WinnerGoal::default()
     };
     let baseline = winner_ceiling_pass(
         query_impl::<_, true>(
@@ -1787,7 +1828,7 @@ fn query_impl_with_prefix<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINN
     goal: WinnerGoal,
     cached_prefix: Option<&'a CachedPrefix>,
 ) -> Result<QueryOutcome<WINNERS>, DeadlineError> {
-    if WINNERS && request.traversal == DeadlineTraversal::LatestArrival {
+    if WINNERS && request.traversal == DeadlineTraversal::LatestArrival && !goal.closest_arrival {
         return Err(DeadlineError::InvalidRequest(
             "latest arrival traversal cannot certify fixed selectors",
         ));
