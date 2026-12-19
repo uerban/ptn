@@ -103,6 +103,7 @@
   "search.fewest_transfers": "Färre byten",
   "search.least_walking": "Minsta möjliga gångsträcka",
   "search.no_routes": "Inga rutter hittades. Prova med en annan tid eller destination.",
+  "search.route_timeout": "Ruttsökningen tog för lång tid.",
   "search.needs_origin": "Lägg till en utgångspunkt för att visa rutter.",
   "search.needs_destination": "Lägg till en destination för att se rutter.",
   "search.set_origin": "Välj utgångspunkt",

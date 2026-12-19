@@ -102,6 +102,7 @@
   "search.fewest_transfers": "Vähiten vaihtoja",
   "search.least_walking": "Vähin kävely",
   "search.no_routes": "Reittejä ei löytynyt. Kokeile toista aikaa tai määränpäätä.",
+  "search.route_timeout": "Reittihaku aikakatkaistiin.",
   "search.needs_origin": "Lisää lähtöpiste reittien tarkastelemiseksi.",
   "search.needs_destination": "Lisää määränpää nähdäksesi reitit.",
   "search.set_origin": "Valitse lähtöpaikka",

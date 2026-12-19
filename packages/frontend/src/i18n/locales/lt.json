@@ -103,6 +103,7 @@
   "search.fewest_transfers": "Mažiausiai persėdimų",
   "search.least_walking": "Mažiausiai pėsčiomis",
   "search.no_routes": "Maršrutų nerasta. Pabandykite kitą laiką ar kelionės tikslą.",
+  "search.route_timeout": "Maršruto paieška užtruko per ilgai.",
   "search.needs_origin": "Įveskite išvykimo vietą, kad pamatytumėte maršrutus.",
   "search.needs_destination": "Įveskite kelionės tikslą, kad pamatytumėte maršrutus.",
   "search.set_origin": "Pasirinkite išvykimo vietą",

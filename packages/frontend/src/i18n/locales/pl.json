@@ -103,6 +103,7 @@
   "search.fewest_transfers": "Najmniej przesiadek",
   "search.least_walking": "Najmniej pieszo",
   "search.no_routes": "Nie znaleziono tras. Spróbuj inny czas lub cel.",
+  "search.route_timeout": "Przekroczono limit czasu wyszukiwania trasy.",
   "search.needs_origin": "Dodaj punkt początkowy, żeby zobaczyć trasy.",
   "search.needs_destination": "Dodaj miejsce docelowe, żeby zobaczyć trasy.",
   "search.set_origin": "Wybierz punkt początkowy",

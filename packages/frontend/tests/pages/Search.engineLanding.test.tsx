@@ -72,6 +72,35 @@ describe("Search when the engine lands", () => {
     );
   }
 
+  it("bounds an unresolved applied Search and retries the same pair", async () => {
+    let expire: (() => void) | undefined;
+    const timer = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 60_000) expire = fn;
+      return timer(fn, ms);
+    }) as typeof setTimeout);
+    let oldSignal: AbortSignal | undefined;
+    let completeOld!: () => void;
+    const searchSpy = vi.fn().mockImplementationOnce((_from, _to, _at, opts) => {
+      oldSignal = opts.signal;
+      return new Promise<void>(resolve => { completeOld = resolve; });
+    }).mockImplementation(async () => {
+      useRoutingStore.setState({ results: oneResult, loading: false, error: null, engineError: null });
+    });
+    useRoutingStore.setState({search: searchSpy, results: [], loading: false, error: null, engineError: null});
+    renderSearch();
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+    expect(expire).toBeDefined();
+    await act(async () => expire!());
+    expect(oldSignal?.aborted).toBe(true);
+    expect(screen.getByText("Route search timed out.")).toBeInTheDocument();
+    await act(async () => screen.getByRole("button", {name: "Try again"}).click());
+    await waitFor(() => expect(screen.getByTestId("itinerary-card")).toBeInTheDocument());
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+    await act(async () => completeOld());
+    expect(screen.getByTestId("itinerary-card")).toBeInTheDocument();
+  });
+
   it("keeps the search waiting for the build: one search, its result shown", async () => {
     let finish!: () => void;
     const searchSpy = vi.fn().mockImplementation(

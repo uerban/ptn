@@ -62,7 +62,7 @@ describe("Search provider-fallback auto-fallback", () => {
   it("auto-re-runs with { remote: true } after an on-device engine error (no click)", async () => {
     // The on-device (no-opts) search sets an engineError in the store; the remote
     // (`{ remote: true }`) re-run lands a clean empty result so the chain settles.
-    const searchSpy = vi.fn().mockImplementation(async (_from, _to, _at, opts?: { remote?: boolean }) => {
+    const searchSpy = vi.fn().mockImplementation(async (_from, _to, _at, opts?: { remote?: boolean; signal?: AbortSignal }) => {
       if (opts?.remote) {
         useRoutingStore.setState({
           results: [], error: null, engineError: null, engineFailureKind: null, loading: false,
@@ -101,6 +101,7 @@ describe("Search provider-fallback auto-fallback", () => {
     expect(remoteCall[0]).toEqual(expect.objectContaining({ kind: "stop", stopId: "stop-a" }));
     expect(remoteCall[1]).toEqual(expect.objectContaining({ kind: "stop", stopId: "stop-b" }));
     expect(remoteCall[2]).toEqual(expect.any(Date));
+    expect(remoteCall[3].signal).toBe(searchSpy.mock.calls[0][3].signal);
   });
 
   it("does NOT auto-fallback in on-device mode (default)", async () => {

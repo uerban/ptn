@@ -103,6 +103,7 @@
   "search.fewest_transfers": "Færrest mulig bytter",
   "search.least_walking": "Minst mulig gange",
   "search.no_routes": "Ingen ruter funnet. Prøv et annet tidspunkt eller en annen destinasjon.",
+  "search.route_timeout": "Rutesøket tok for lang tid.",
   "search.needs_origin": "Legg til et utgangspunkt for å se ruter.",
   "search.needs_destination": "Legg til en destinasjon for å se ruter.",
   "search.set_origin": "Velg utgangspunkt",

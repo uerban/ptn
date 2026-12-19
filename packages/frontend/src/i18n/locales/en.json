@@ -108,6 +108,7 @@
   "search.fewest_transfers": "Fewest transfers",
   "search.least_walking": "Least walking",
   "search.no_routes": "No routes found. Try a different time or destination.",
+  "search.route_timeout": "Route search timed out.",
   "search.needs_origin": "Add a starting point to see routes.",
   "search.needs_destination": "Add a destination to see routes.",
   "search.set_origin": "Choose starting point",

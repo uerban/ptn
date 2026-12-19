@@ -102,6 +102,7 @@
   "search.fewest_transfers": "Vismazāk pārsēšanās",
   "search.least_walking": "Vismazākā gājiena distance",
   "search.no_routes": "Maršruti nav atrasti. Izmēģiniet citu laiku vai galamērķi.",
+  "search.route_timeout": "Maršruta meklēšanas laiks beidzās.",
   "search.needs_origin": "Pievienojiet sākuma punktu, lai apskatītu maršrutus.",
   "search.needs_destination": "Pievienojiet galamērķi, lai apskatītu maršrutus.",
   "search.set_origin": "Izvēlieties sākuma punktu",

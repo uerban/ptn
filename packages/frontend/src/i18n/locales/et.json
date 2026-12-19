@@ -102,6 +102,7 @@
   "search.fewest_transfers": "Vähim ümberistumiste arv",
   "search.least_walking": "Kõige vähem kõndimist",
   "search.no_routes": "Marsruute ei leitud. Proovi teist aega või sihtkohta.",
+  "search.route_timeout": "Marsruudi otsing aegus.",
   "search.needs_origin": "Lisage lähtepunkt, et näha marsruute.",
   "search.needs_destination": "Lisage sihtkoht, et näha marsruute.",
   "search.set_origin": "Vali lähtepunkt",

@@ -291,6 +291,8 @@ export function SearchPage() {
     useState<import("../services/engineFailure.ts").EngineFailureKind | null>(null);
   const [paginationTime, setPaginationTime] = useState<Date | null>(null);
   const [loading, setLoading] = useState(false);
+  const [timedOut, setTimedOut] = useState<"search" | "server" | null>(null);
+  const [retryVersion, setRetryVersion] = useState(0);
   const [routingFallback, setRoutingFallback] = useState<RoutingFallbackSignal | null>(null);
   const [serverEmpty, setServerEmpty] = useState(false);
   const [failedTransitousPrimaryKey, setFailedTransitousPrimaryKey] =
@@ -380,15 +382,35 @@ export function SearchPage() {
   const onDeviceSearchRef = useRef<OnDeviceSearchRun | null>(null);
   // Retries can keep the same query fields. Fence callbacks by execution too.
   const planningAttemptRef = useRef<AbortController | null>(null);
+  const planningTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const finishPlanningAttempt = useCallback((attempt: AbortController) => {
+    if (planningAttemptRef.current !== attempt) return;
+    clearTimeout(planningTimer.current);
+    planningTimer.current = undefined;
+  }, []);
   const retirePlanningAttempt = useCallback(() => {
     const attempt = planningAttemptRef.current;
     planningAttemptRef.current = null;
+    clearTimeout(planningTimer.current);
+    planningTimer.current = undefined;
     attempt?.abort();
   }, []);
-  const beginPlanningAttempt = useCallback(() => {
+  const beginPlanningAttempt = useCallback((retryMode: "search" | "server" = "search") => {
     retirePlanningAttempt();
+    setTimedOut(null);
     const attempt = new AbortController();
     planningAttemptRef.current = attempt;
+    // Bound the complete foreground attempt, including any operator fallback.
+    planningTimer.current = setTimeout(() => {
+      if (planningAttemptRef.current !== attempt || planningTimer.current === undefined) return;
+      if (onDeviceSearchRef.current?.controller === attempt) onDeviceSearchRef.current.pending = false;
+      retirePlanningAttempt();
+      useRoutingStore.getState().clear();
+      setItineraries([]);
+      setSearchError("Route search timed out.");
+      setTimedOut(retryMode);
+      setLoading(false);
+    }, 60_000);
     return attempt;
   }, [retirePlanningAttempt]);
   // The auto-search effect keeps a waiting search across its own re-run, so
@@ -505,11 +527,12 @@ export function SearchPage() {
   // `remoteAllowed` is true (the button is gated by the privacy ceiling). Also
   // reused by the main effect as the standing-choice auto-fallback target in
   // `provider-fallback` mode — hence declared BEFORE that effect.
-  const handleSearchOnServer = useCallback(() => {
+  const handleSearchOnServer = useCallback((existingAttempt?: AbortController) => {
     if (!fromEndpoint || !toEndpoint) return;
-    const attempt = beginPlanningAttempt();
+    const attempt = existingAttempt ?? beginPlanningAttempt("server");
     const currentCity = useCityStore.getState().activeCity;
     if (hasRouteRestrictions || excludedRouteIdsForCity(useGtfsDataStore.getState().raptorIndex, currentCity, useSettingsStore.getState()).length > 0) {
+      finishPlanningAttempt(attempt);
       setSearchError(t("search.vehicle_filter_local", "Use on-device planning with route filters."));
       setLoading(false);
       return;
@@ -566,9 +589,10 @@ export function SearchPage() {
         setSearchError(err instanceof Error ? err.message : "Route search failed");
       })
       .finally(() => {
+        finishPlanningAttempt(attempt);
         if (!stale()) setLoading(false);
       });
-  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt, hasRouteRestrictions]);
+  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt, finishPlanningAttempt, hasRouteRestrictions]);
 
   // Remote-primary: the SERVER is the primary planner.
   // On any plan() rejection we fall back to on-device and SIGNAL it (the banner).
@@ -582,6 +606,7 @@ export function SearchPage() {
     const attempt = beginPlanningAttempt();
     const currentCity = useCityStore.getState().activeCity;
     if (hasRouteRestrictions || excludedRouteIdsForCity(useGtfsDataStore.getState().raptorIndex, currentCity, useSettingsStore.getState()).length > 0) {
+      finishPlanningAttempt(attempt);
       setSearchError(t("search.vehicle_filter_local", "Use on-device planning with route filters."));
       setLoading(false);
       return;
@@ -600,7 +625,9 @@ export function SearchPage() {
     const toCoord: LatLon = { lat: toEndpoint.lat, lon: toEndpoint.lon };
 
     // The on-device fallback leg (server failed): re-run on-device and surface it.
+    let delegatedToLocal = false;
     const runOnDeviceFallback = () => {
+      delegatedToLocal = true;
       useRoutingStore
         .getState()
         .search(fromEndpoint, toEndpoint, departureTime, { signal: attempt.signal, isActive: () => !stale() })
@@ -620,7 +647,10 @@ export function SearchPage() {
           setItineraries([]);
           setSearchError(err instanceof Error ? err.message : "Route search failed");
         })
-        .finally(() => { if (!stale()) setLoading(false); });
+        .finally(() => {
+          finishPlanningAttempt(attempt);
+          if (!stale()) setLoading(false);
+        });
     };
 
     setLoading(true);
@@ -672,8 +702,9 @@ export function SearchPage() {
         setItineraries([]);
         setSearchError(err instanceof Error ? err.message : "Route search failed");
         setLoading(false);
-      });
-  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt, hasRouteRestrictions]);
+      })
+      .finally(() => { if (!delegatedToLocal) finishPlanningAttempt(attempt); });
+  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, beginPlanningAttempt, finishPlanningAttempt, hasRouteRestrictions]);
 
   const fromLat = fromEndpoint?.lat;
   const fromLon = fromEndpoint?.lon;
@@ -723,7 +754,7 @@ export function SearchPage() {
   // When preferredAdapter is "raptor", uses on-device RAPTOR engine (no network calls).
   // Otherwise falls back to server-side adapter (e.g. MOTIS via Transitous API).
   useEffect(() => {
-    const query = [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
+    const query = [retryVersion, arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
     const prev = onDeviceSearchRef.current;
     // The engine landing re-runs this effect. A search that started before it
     // was ready waits for that same build (`withOnDeviceRouter` awaits
@@ -838,7 +869,7 @@ export function SearchPage() {
             (engineErr != null || error != null || results.length === 0)
           ) {
             delegatedToRemote = true;
-            handleSearchOnServer();
+            handleSearchOnServer(controller);
             return;
           }
           // Engine errors take precedence — they mean the routing engine
@@ -871,17 +902,21 @@ export function SearchPage() {
         })
         .finally(() => {
           run.pending = false;
-          if (!run.controller.signal.aborted && !delegatedToRemote) setLoading(false);
+          if (!delegatedToRemote) {
+            finishPlanningAttempt(controller);
+            if (!run.controller.signal.aborted) setLoading(false);
+          }
         });
     } else {
       // Non-RAPTOR adapters removed — all search goes through on-device RAPTOR.
       // Backend-assist mode (stop-to-stop) is handled internally by SearchOrchestrator
       // and only sends stop IDs, never user coordinates.
+      finishPlanningAttempt(controller);
       setSearchError("On-device routing not available. Check GTFS data.");
       setLoading(false);
     }
 
-}, [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels, beginPlanningAttempt, retirePlanningAttempt]);
+}, [retryVersion, arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels, beginPlanningAttempt, finishPlanningAttempt, retirePlanningAttempt]);
 
   // The RECOVERY affordance (engine-failure "Search on the server") is the no-wasm user's only
   // route — never gated on the availability probe. If the source is truly down, the real plan()
@@ -1397,7 +1432,20 @@ export function SearchPage() {
         itineraries={itineraries}
         onSelect={handleItinerarySelect}
         loading={loading}
-        error={searchError}
+        error={timedOut && searchError ? t("search.route_timeout", "Route search timed out.") : searchError}
+        onRetry={timedOut && searchError ? () => {
+          const retryMode = timedOut;
+          const waiting = beginPlanningAttempt(retryMode);
+          setLoading(true);
+          setSearchError(null);
+          // A timeout may leave a cancelled request draining. Wait for its
+          // acknowledgement or retirement before choosing the retry router.
+          void Promise.resolve(useGtfsDataStore.getState().ptRouter?.waitForIdle?.()).then(() => {
+            if (planningAttemptRef.current !== waiting) return;
+            if (retryMode === "server") handleSearchOnServer(waiting);
+            else { remotePrimaryFiredRef.current = null; setRetryVersion(value => value + 1); }
+          });
+        } : undefined}
         engineError={engineError}
         engineFailureKind={engineFailureKind}
         remoteSearch={remoteSearch}

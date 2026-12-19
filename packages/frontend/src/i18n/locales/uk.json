@@ -107,6 +107,7 @@
   "search.fewest_transfers": "Менше пересадок",
   "search.least_walking": "Менше пішки",
   "search.no_routes": "Маршрутів не знайдено. Спробуйте інший час або пункт призначення.",
+  "search.route_timeout": "Час пошуку маршруту вичерпано.",
   "search.needs_origin": "Вкажіть початкову точку, щоб побачити маршрути.",
   "search.needs_destination": "Вкажіть пункт призначення, щоб побачити маршрути.",
   "search.set_origin": "Обрати початкову точку",

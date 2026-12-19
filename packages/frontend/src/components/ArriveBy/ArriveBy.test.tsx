@@ -135,6 +135,53 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("Applied Arrive By elapsed budget", () => {
+  it("keeps the certified latest card if only the remaining alternatives time out", async () => {
+    let expire: (() => void) | undefined;
+    const timer = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 60_000) expire = fn;
+      return timer(fn, ms);
+    }) as typeof setTimeout);
+    try {
+      render(<Page />);
+      await applyDefault();
+      emit(state("latest", [LATEST]));
+      await waitFor(() => expect(cardTexts()).toHaveLength(1));
+      await act(async () => expire!());
+      expect(runs[0]!.cancelled).toBe(true);
+      expect(cardTexts()).toHaveLength(1);
+      expect(screen.getByTestId("arrive-by-results")).toHaveAttribute("data-status", "limited");
+      expect(screen.getByTestId("arrive-by-notice")).toHaveTextContent("Route search timed out.");
+      emit(state("complete", [LATEST, FAST]), runs[0]);
+      expect(cardTexts()).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("retires an unresolved applied request and allows retry", async () => {
+    let expire: (() => void) | undefined;
+    const timer = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 60_000) expire = fn;
+      return timer(fn, ms);
+    }) as typeof setTimeout);
+    try {
+      render(<Page />);
+      await applyDefault();
+      expect(expire).toBeDefined();
+      await act(async () => expire!());
+      expect(runs[0]!.cancelled).toBe(true);
+      expect(screen.getByTestId("arrive-by-notice")).toHaveTextContent("Route search timed out.");
+      fireEvent.click(screen.getByRole("button", {name:"Try again"}));
+      await waitFor(() => expect(runs).toHaveLength(2));
+      emit(state("complete", [LATEST]));
+      await waitFor(() => expect(cardTexts()).toHaveLength(1));
+      emit(state("failed"), runs[0]);
+      expect(cardTexts()).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+});
+
 describe("Arrive-by toolbar", () => {
   it("skips both speculative warm-ups in Battery saver and searches on Apply", async () => {
     vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");

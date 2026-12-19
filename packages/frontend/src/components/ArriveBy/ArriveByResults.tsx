@@ -35,6 +35,7 @@ type View =
   | { readonly kind: "no-stops" }
   | { readonly kind: "expired" }
   | { readonly kind: "error"; readonly message: string }
+  | { readonly kind: "timeout" }
   | { readonly kind: "search"; readonly state: ArriveBySearchState; readonly scope: ArriveByMovementScope;
       readonly cards: readonly ArriveByCard[] };
 
@@ -106,14 +107,32 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
   const originLabel = t("route.origin", "Origin");
   const destinationLabel = t("route.destination", "Destination");
 
+  const budgetKey = useMemo(() => ({}), [origin, destination, deadlineMs, cityId, tz, excludedModes, excludedRouteGroupsByCity,
+    mobilityProfile, walkSpeedMps, maxWalkSecs, runToCatch, attempt, originLabel, destinationLabel, closest]);
+  const budget = useRef<{ key: object; started: number } | null>(null);
+
   useEffect(() => {
     markArriveBy(ARRIVE_BY_MARKS.effect, { deadlineMs });
     setView(router && !router.arriveBy ? { kind: "unavailable" } : { kind: "preparing" });
     const channel = router?.arriveBy;
-    if (!router || !channel) return;
     let stale = false, sequence = 0;
     const cancellation = new AbortController();
     let cancel = (): void => {};
+    const now = performance.now();
+    if (budget.current?.key !== budgetKey) budget.current = { key: budgetKey, started: now };
+    const timer = setTimeout(() => {
+      if (stale) return;
+      stale = true;
+      cancellation.abort();
+      cancel();
+      setView(previous => previous.kind === "search" && previous.state.status === "latest" && previous.cards.length > 0
+        ? { ...previous, state: { ...previous.state, status: "limited", failure: { stage: "transport", code: "RequestTimeout", message: "Route search timed out." } } }
+        : { kind: "timeout" });
+    }, Math.max(0, 60_000 - (now - budget.current.started)));
+    const finish = () => { clearTimeout(timer); budget.current = null; };
+    const cleanup = () => { stale = true; clearTimeout(timer); cancellation.abort(); cancel(); };
+    if (!router) return cleanup;
+    if (!channel) { finish(); return cleanup; }
     const labels = { origin: originLabel, destination: destinationLabel };
     void (async () => {
       if (!router.isAlive()) {
@@ -126,6 +145,7 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
         // Rebuild once per attempt from the current city bytes. The normal
         // router remains usable until the store installs a replacement.
         if (ownerRecoveryAttempt.current === attempt) {
+          finish();
           setView({ kind: "error", message: "Arrive By owner unavailable" });
           return;
         }
@@ -138,7 +158,7 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
         if (stale) throw new DOMException("Arrive By search retired", "AbortError");
       }, cancellation.signal);
       if (stale) return;
-      if (result.kind !== "ready") { setView({ kind: result.kind }); return; }
+      if (result.kind !== "ready") { finish(); setView({ kind: result.kind }); return; }
       const { prepared } = result;
       const scope = prepared.input.scope;
       const input = closest ? { ...prepared.input, objective: "closest-arrival" as const } : prepared.input;
@@ -152,20 +172,21 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
         const mine = ++sequence;
         void cardsFor(state.options, prepared, tz, labels, state.status).then((cards) => {
           if (!stale && mine === sequence) {
+            if (state.status !== "latest" && state.status !== "pending") finish();
             markArriveBy(ARRIVE_BY_MARKS.view, { status: state.status });
             setView({ kind: "search", state, scope, cards });
           }
         }, (err: unknown) => {
-          if (!stale && mine === sequence) setView({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+          if (!stale && mine === sequence) { finish(); setView({ kind: "error", message: err instanceof Error ? err.message : String(err) }); }
         });
       });
       cancel = () => search.cancel();
     })().catch((err: unknown) => {
-      if (!stale) setView({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+      if (!stale) { finish(); setView({ kind: "error", message: err instanceof Error ? err.message : String(err) }); }
     });
-    return () => { stale = true; cancellation.abort(); cancel(); };
+    return cleanup;
   }, [router, origin, destination, deadlineMs, cityId, tz, excludedModes, excludedRouteGroupsByCity, mobilityProfile, walkSpeedMps, maxWalkSecs,
-    runToCatch, attempt, originLabel, destinationLabel, closest]);
+    runToCatch, attempt, originLabel, destinationLabel, closest, budgetKey]);
 
   const ordered = useMemo(() => (view.kind === "search" ? orderArriveByCards(view.cards, ranking) : []), [view, ranking]);
 
@@ -206,9 +227,9 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
     body = notice(t("arriveBy.unavailable", "Arrive by is not available in this session."), leaveNow);
   } else if (view.kind === "no-stops") {
     body = notice(t("arriveBy.no_stops", "No transit stops within walking distance of origin or destination."));
-  } else if (view.kind === "error" || (view.kind === "search" && view.state.status === "failed")) {
+  } else if (view.kind === "timeout" || view.kind === "error" || (view.kind === "search" && view.state.status === "failed")) {
     const code = view.kind === "search" ? `${view.state.failure?.stage}/${view.state.failure?.code}` : "client";
-    body = notice(t("arriveBy.failed", "The arrive-by search failed ({code}).").replace("{code}", code), (
+    body = notice(view.kind === "timeout" ? t("search.route_timeout", "Route search timed out.") : t("arriveBy.failed", "The arrive-by search failed ({code}).").replace("{code}", code), (
       <>
         <button type="button" onClick={() => setAttempt((n) => n + 1)} className={ACTION_CLASS}>
           {t("arriveBy.retry", "Try again")}
@@ -240,7 +261,8 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
           findDifferentPlans={view.kind === "search" && view.state.status === "complete" ? findDifferentPlans : undefined}
           findLaterPlans={view.kind === "search" && view.state.status === "complete" ? findLaterPlans : undefined} />
         {view.kind === "search" && view.state.status === "limited" && notice(
-          t("arriveBy.limited_recovery", "Change the deadline or search settings to try a different search."), leaveNow,
+          view.state.failure?.code === "RequestTimeout" ? t("search.route_timeout", "Route search timed out.") : t("arriveBy.limited_recovery", "Change the deadline or search settings to try a different search."),
+          view.state.failure?.code === "RequestTimeout" ? <button type="button" className={ACTION_CLASS} onClick={() => setAttempt(n => n + 1)}>{t("arriveBy.retry", "Try again")}</button> : leaveNow,
         )}
       </>
     );

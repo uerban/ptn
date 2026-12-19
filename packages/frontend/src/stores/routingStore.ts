@@ -182,6 +182,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
     if (!probe) set({ loading: true, error: null, engineError: null, engineFailureKind: null, results: [], remoteCandidatesRejected: false });
 
     const releaseWalkGraph = walkGraphClient.retainForSearch();
+    signal?.addEventListener("abort", releaseWalkGraph, { once: true });
     let pedestrianGeneration: number | undefined;
     const assertPedestrianCurrent = () => {
       if (pedestrianGeneration !== undefined && pedestrianGeneration !== walkGraphClient.getGeneration()) {
@@ -362,6 +363,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       if (!probe && token === latestSearchToken && opts?.isActive?.() === false) {
         set({ loading: false });
       }
+      signal?.removeEventListener("abort", releaseWalkGraph);
       releaseWalkGraph();
     }
   },
