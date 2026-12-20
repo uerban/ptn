@@ -23,8 +23,8 @@ const INTERVALS: Record<RtMode, number> = {
  * Live departures, resolved at every poll — the decision can change (also in
  * another tab) while the poller runs. Every live-data surface (guidance,
  * result cards, line preview) polls through here, so this is the one place
- * the decision has to hold. A hidden page stops its poll timer and resumes
- * when shown again.
+ * the decision has to hold. A hidden page stops its timer, aborts in-flight
+ * polling and refreshes when shown again.
  */
 function pageVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden";
@@ -39,7 +39,7 @@ export class RtPoller {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private generation = 0;
-  private pollingGeneration: number | null = null;
+  private cycle: AbortController | null = null;
   private mode: RtMode = "idle";
 
   subscribe(routeId: string, callback: RtCallback): void {
@@ -55,8 +55,9 @@ export class RtPoller {
 
   setMode(mode: RtMode): void {
     const changed = this.mode !== mode;
+    const expedite = INTERVALS[mode] < INTERVALS[this.mode];
     this.mode = mode;
-    if (changed && this.timer) {
+    if (changed && (this.timer || expedite && this.cycle)) {
       this.stop();
       this.start();
     }
@@ -83,6 +84,12 @@ export class RtPoller {
     this.generation++;
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
     this.clearTimer();
+    this.retireCycle();
+  }
+
+  private retireCycle(): void {
+    this.cycle?.abort();
+    this.cycle = null;
   }
 
   private clearTimer(): void {
@@ -94,17 +101,21 @@ export class RtPoller {
   private onVisibility = (): void => {
     if (!pageVisible()) {
       this.clearTimer();
-    } else if (this.running && this.timer === null && this.pollingGeneration !== this.generation) {
+      this.generation++;
+      this.retireCycle();
+    } else if (this.running && this.timer === null && !this.cycle) {
       void this.runCycle(this.generation);
     }
   };
 
   private async runCycle(generation: number): Promise<void> {
-    this.pollingGeneration = generation;
+    if (!this.isCurrent(generation)) return;
+    const cycle = new AbortController();
+    this.cycle = cycle;
     try {
-      await this.poll(generation);
+      await this.poll(generation, cycle.signal);
     } finally {
-      if (this.pollingGeneration === generation) this.pollingGeneration = null;
+      if (this.cycle === cycle) this.cycle = null;
       this.scheduleNext(generation);
     }
   }
@@ -123,12 +134,12 @@ export class RtPoller {
     }, Math.round(base + jitter));
   }
 
-  private async poll(generation: number): Promise<void> {
+  private async poll(generation: number, signal: AbortSignal): Promise<void> {
     if (!this.isCurrent(generation) || !pollingAllowed()) return;
     const entries = [...this.subscriptions.entries()];
     const results = await Promise.allSettled(
       entries.map(async ([routeId, subscription]) => {
-        const update = await api.fetchRouteRt(routeId);
+        const update = await api.fetchRouteRt(routeId, signal);
         // Neither a stopped loop, released hold nor revoked permission owns
         // this late response. A re-added identical callback is a new hold.
         if (this.isCurrent(generation)

@@ -218,7 +218,7 @@ describe("after a grant", () => {
       expect(liveTileOverlayAllowed()).toBe(true);
       await vi.advanceTimersByTimeAsync(60_000);
       poller.stop();
-      expect(fetchRouteRt).toHaveBeenCalledWith("r1");
+      expect(fetchRouteRt).toHaveBeenCalledWith("r1", expect.any(AbortSignal));
     } finally {
       vi.useRealTimers();
     }

@@ -36,6 +36,7 @@ it("drops an initial response after polling has stopped", async () => {
   poller.subscribe("r1", callback);
   poller.start();
   poller.stop();
+  expect(vi.mocked(api.fetchRouteRt).mock.calls[0]?.[1]?.aborted).toBe(true);
   pending.resolve(update());
   await vi.advanceTimersByTimeAsync(0);
   expect(callback).not.toHaveBeenCalled();
@@ -114,19 +115,44 @@ it("reduces idle refreshes in Battery saver and refreshes immediately when guida
   }
 });
 
-it("does not overlap an in-flight request when the page returns to the foreground", async () => {
+it("aborts a hidden request before immediately refreshing on resume", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  const pending = deferred();
+  const pending = deferred(), callback = vi.fn();
   vi.mocked(api.fetchRouteRt).mockReturnValueOnce(pending.promise);
-  poller.subscribe("r1", vi.fn());
+  poller.subscribe("r1", callback);
   poller.start();
+  const retired = vi.mocked(api.fetchRouteRt).mock.calls[0]?.[1];
   visibility.mockReturnValue("hidden");
   document.dispatchEvent(new Event("visibilitychange"));
+  expect(retired?.aborted).toBe(true);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(api.fetchRouteRt).toHaveBeenCalledOnce();
   visibility.mockReturnValue("visible");
   document.dispatchEvent(new Event("visibilitychange"));
   await vi.advanceTimersByTimeAsync(0);
-  expect(api.fetchRouteRt).toHaveBeenCalledOnce();
+  expect(api.fetchRouteRt).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.fetchRouteRt).mock.calls[1]?.[1]?.aborted).toBe(false);
+  expect(callback).toHaveBeenCalledOnce();
   pending.resolve(update());
   await vi.advanceTimersByTimeAsync(0);
+  expect(callback).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(1);
+});
+
+it("refreshes at guidance cadence when an idle request is still in flight", async () => {
+  const pending = deferred(), callback = vi.fn();
+  vi.mocked(api.fetchRouteRt).mockReturnValueOnce(pending.promise);
+  poller.subscribe("r1", callback);
+  poller.start();
+  const retired = vi.mocked(api.fetchRouteRt).mock.calls[0]?.[1];
+  poller.setMode("navigating");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(retired?.aborted).toBe(true);
+  expect(api.fetchRouteRt).toHaveBeenCalledTimes(2);
+  expect(callback).toHaveBeenCalledOnce();
+  pending.resolve(update());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(callback).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(api.fetchRouteRt).toHaveBeenCalledTimes(3);
 });
