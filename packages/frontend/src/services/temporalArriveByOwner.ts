@@ -277,7 +277,7 @@ export class ArriveByWorkerOwner {
     return step.value;
   }
 
-  async runAfterScanCheckpoint(req: ArriveByOwnerRequest, checkpoint: () => Promise<boolean>): Promise<ArriveByOwnerOutcome> {
+  async runWithCheckpoints(req: ArriveByOwnerRequest, checkpoint: () => Promise<boolean>): Promise<ArriveByOwnerOutcome> {
     const phases = this.runPhases(req);
     let step = phases.next();
     while (!step.done) step = phases.next(await checkpoint());
@@ -374,6 +374,14 @@ export class ArriveByWorkerOwner {
         owner.prepare(query, closest ? { ...prepared, validation: "checked", traversal: "latest-arrival",
           prefixSetup: "rebuild", prefixCertificate: "duration", walkingBound: false, transferBound: false } : prepared);
       } finally { marks.prepareEnd = now(); }
+      if (yield) {
+        stage = "setup"; code = "OwnerResetFailed"; marks.resetStart = now();
+        try { if (owner.clear) owner.clear(); else this.retire(); }
+        finally { marks.resetEnd = now(); }
+        marks.end = now();
+        return { ok: false, failure: { stage: "availability", code: "Cancelled", message: "Arrive By search retired" },
+          latestScan, state: this.snapshot(), marks: Object.freeze(marks) };
+      }
       // WASM tags typed resource limits; search/replay integrity errors remain
       // unclassified. Never infer recoverability from the message text.
       stage = "search"; code = "WinnerJourneyFailed"; marks.searchStart = now();

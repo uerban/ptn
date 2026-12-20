@@ -105,7 +105,7 @@ export function createArriveByOwnerHost(
         return o.setEnabled(req.enabled);
       }
       case "arriveBy":
-        return attached().runAfterScanCheckpoint(req.request, async () => {
+        return attached().runWithCheckpoints(req.request, async () => {
           await yieldToMessages();
           return active.get(req.id)?.cancelled ?? false;
         });
@@ -119,7 +119,7 @@ export function createArriveByOwnerHost(
         if (!built.ok) return { dropped: false, request, outcome: built } satisfies ArriveByWarmReply;
         await yieldToMessages();
         if (waiting > 0) return { dropped: true, constructed: true } satisfies ArriveByWarmReply;
-        const outcome = await o.runAfterScanCheckpoint(request, async () => {
+        const outcome = await o.runWithCheckpoints(request, async () => {
           await yieldToMessages();
           return waiting > 0;
         });
