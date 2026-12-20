@@ -970,6 +970,36 @@ impl DeadlineSession {
         self.project_preference(search)
     }
 
+    /// Interruptible single-selector journey over immutable prepared inputs.
+    pub async fn run_preference_journey_interruptible<'a>(
+        &'a self,
+        preference: DeadlinePreference,
+        suffix_pruning: DeadlineSuffixPruning,
+        checked: bool,
+        closest: bool,
+        observe: impl FnMut(DeadlinePhase),
+        check: impl FnMut() -> super::deadline::DeadlineCheck<'a>,
+    ) -> Result<DeadlinePreferenceJourneyResult, DeadlineError> {
+        let p = self.prepared.as_ref().ok_or(DeadlineError::InvalidRequest(
+            "deadline request is not prepared",
+        ))?;
+        let search = super::deadline::query_preference_interruptible(
+            &self.reader,
+            &self.index,
+            &self.catalogue.as_ref().expect("prepared catalogue").events,
+            p.config.request(&p.query, self.transfers.as_ref()),
+            preference,
+            suffix_pruning,
+            p.cached_prefix.as_ref(),
+            checked,
+            closest,
+            observe,
+            check,
+        )
+        .await?;
+        self.project_preference(search)
+    }
+
     /// Exact single winner in the latest feasible destination-arrival bucket.
     /// The full bucket diagnostic remains available independently.
     pub fn run_closest_arrival_winner_journey(

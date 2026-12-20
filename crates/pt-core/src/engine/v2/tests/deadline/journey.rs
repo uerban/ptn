@@ -661,3 +661,51 @@ fn journey_replay_caps_controlled_movement_but_not_caller_egress_at_48_hours() {
     q.exit_stops[0].walk_secs = 500;
     assert!(check(&net, &q, 900..901, 900 + ROUTING_HORIZON_SECS + 500));
 }
+
+#[test]
+fn interruptible_deadline_winner_cancels_and_reuses_prepared_owner() {
+    let mut net = Net::new(4, 600);
+    for i in 0..600 {
+        net.trip(i, &[(if i == 599 { 0 } else { 1 }, 900 + i), (3, 1600)]);
+    }
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let mut owner = DeadlineSession::new(reader, PatternMode::Off, net.ptft_table()).unwrap();
+    let mut c = config(800..1601, 1600);
+    c.pruning = DeadlinePruning::None;
+    owner.prepare(query(0, 3, 800, 1), c).unwrap();
+    let preference = DeadlinePreference::LatestDeparture;
+    let suffix = DeadlineSuffixPruning::Off;
+    let baseline = owner.run_preference_journey(preference, suffix).unwrap();
+    let checks = core::cell::Cell::new(0);
+    let run = |cancel| {
+        let future = owner.run_preference_journey_interruptible(
+            preference,
+            suffix,
+            false,
+            false,
+            |_| {},
+            || {
+                checks.set(checks.get() + 1);
+                alloc::boxed::Box::pin(core::future::ready(Ok(cancel && checks.get() == 4)))
+            },
+        );
+        let mut future = core::pin::pin!(future);
+        let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+        match core::future::Future::poll(future.as_mut(), &mut context) {
+            core::task::Poll::Ready(result) => result,
+            core::task::Poll::Pending => panic!("ready checkpoint unexpectedly suspended"),
+        }
+    };
+    assert!(matches!(
+        run(true),
+        Err(DeadlineError::Engine(EngineError::Aborted))
+    ));
+    assert_eq!(checks.get(), 4);
+    let recovered = run(false).unwrap();
+    assert!(checks.get() > 4);
+    assert_eq!(recovered.journey, baseline.journey);
+    assert_eq!(
+        alloc::format!("{:?}", recovered.search),
+        alloc::format!("{:?}", baseline.search)
+    );
+}

@@ -3,6 +3,7 @@
 //! transfer rule or pedestrian routing is implemented at this boundary.
 //! GTFS: https://gtfs.org/documentation/schedule/reference/#transferstxt
 
+use js_sys::futures as wasm_bindgen_futures;
 use pt_core::engine::temporal_probe::r3::{ProfileObjectives, R3Point, R3TransitWitness};
 use pt_core::engine::temporal_probe::trip_based::*;
 use pt_core::{PatternMode, Reader, Transfers};
@@ -1135,6 +1136,48 @@ impl TemporalDeadlineProbe {
                 )
             }
         };
+        self.latest_arrival_output(complete, window, arrival_deadline, movement)
+    }
+
+    pub async fn run_latest_arrival_bucket_interruptible(
+        &self,
+        check: js_sys::Function,
+    ) -> Result<JsValue, JsValue> {
+        if !matches!(self.traversal, Traversal::LatestArrival)
+            || !matches!(self.objective, Objective::M4)
+        {
+            return Err(JsError::new(
+                "interruptible closest arrival requires M4 latest arrival traversal",
+            )
+            .into());
+        }
+        let result = self
+            .session
+            .run_preference_journey_interruptible(
+                DeadlinePreference::LatestDeparture,
+                DeadlineSuffixPruning::RowPrefix,
+                true,
+                true,
+                |_| {},
+                || Box::pin(cancellation_check(&check)),
+            )
+            .await
+            .map_err(|e| failure::query(e, true))?;
+        self.latest_arrival_output(
+            result.search.complete,
+            result.search.window,
+            result.search.arrival_deadline,
+            result.journey,
+        )
+    }
+
+    fn latest_arrival_output(
+        &self,
+        complete: bool,
+        window: core::ops::Range<i64>,
+        arrival_deadline: i64,
+        movement: Option<DeadlineJourney>,
+    ) -> Result<JsValue, JsValue> {
         let journey = movement
             .as_ref()
             .map(|j| journey::project_one(self.session.reader(), j))
@@ -1227,6 +1270,16 @@ impl TemporalDeadlineProbe {
     /// remain unchanged. Any projection exhaustion fails the entire call.
     pub fn run_winner_journeys(&self, goal: &str, suffix: &str) -> Result<JsValue, JsValue> {
         self.winner_output(goal, suffix, true)
+    }
+
+    pub async fn run_winner_journeys_interruptible(
+        &self,
+        goal: String,
+        suffix: String,
+        check: js_sys::Function,
+    ) -> Result<JsValue, JsValue> {
+        self.winner_output_async(&goal, &suffix, true, Some(&check))
+            .await
     }
 
     /// H70, experimental and opt-in: build and hold the catalogue for
@@ -1420,8 +1473,37 @@ impl TemporalDeadlineProbe {
     }
 }
 
+async fn cancellation_check(check: &js_sys::Function) -> Result<bool, pt_core::EngineError> {
+    let pending = check
+        .call0(&JsValue::UNDEFINED)
+        .map_err(|_| pt_core::EngineError::Aborted)?;
+    if let Some(cancelled) = pending.as_bool() {
+        return Ok(cancelled);
+    }
+    let result = js_sys::Promise::resolve(&pending)
+        .await
+        .map_err(|_| pt_core::EngineError::Aborted)?;
+    Ok(result.as_bool() != Some(false))
+}
+
 impl TemporalDeadlineProbe {
     fn winner_output(&self, goal: &str, suffix: &str, movements: bool) -> Result<JsValue, JsValue> {
+        let future = self.winner_output_async(goal, suffix, movements, None);
+        let mut future = core::pin::pin!(future);
+        let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+        match core::future::Future::poll(future.as_mut(), &mut context) {
+            core::task::Poll::Ready(result) => result,
+            core::task::Poll::Pending => unreachable!("synchronous winner has no async callback"),
+        }
+    }
+
+    async fn winner_output_async(
+        &self,
+        goal: &str,
+        suffix: &str,
+        movements: bool,
+        check: Option<&js_sys::Function>,
+    ) -> Result<JsValue, JsValue> {
         if matches!(self.traversal, Traversal::LatestArrival) {
             return Err(JsError::new("latest arrival traversal requires diagnostic run").into());
         }
@@ -1429,6 +1511,9 @@ impl TemporalDeadlineProbe {
             .validation
             .ok_or_else(|| JsError::new("deadline request is not prepared"))?;
         let preference = winner_goal(goal).map_err(|e| JsError::new(&e))?;
+        if check.is_some() && preference.is_none() {
+            return Err(JsError::new("interruptible winner requires a single selector").into());
+        }
         let pruning = winner_suffix(suffix).map_err(|e| JsError::new(&e))?;
         let began = now();
         let mut prepared = 0.0;
@@ -1442,13 +1527,26 @@ impl TemporalDeadlineProbe {
             preference
         {
             let r = if movements {
-                let r = match validation {
-                    Validation::Checked => self
-                        .session
-                        .run_preference_journey_checked_with_phases(p, pruning, observe),
-                    Validation::Session => self
-                        .session
-                        .run_preference_journey_with_phases(p, pruning, observe),
+                let r = if let Some(check) = check {
+                    self.session
+                        .run_preference_journey_interruptible(
+                            p,
+                            pruning,
+                            matches!(validation, Validation::Checked),
+                            false,
+                            observe,
+                            || Box::pin(cancellation_check(check)),
+                        )
+                        .await
+                } else {
+                    match validation {
+                        Validation::Checked => self
+                            .session
+                            .run_preference_journey_checked_with_phases(p, pruning, observe),
+                        Validation::Session => self
+                            .session
+                            .run_preference_journey_with_phases(p, pruning, observe),
+                    }
                 }
                 .map_err(|e| failure::query(e, true))?;
                 movement = Some(journey::Projection::single(p, r.journey, r.projection));

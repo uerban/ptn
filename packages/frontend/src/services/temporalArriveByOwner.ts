@@ -15,6 +15,8 @@ export interface RawArriveByOwner {
   prepare(query: unknown, options: unknown): unknown;
   run_winner_journeys(goal: string, suffix: string): unknown;
   run_latest_arrival_bucket?(): unknown;
+  run_winner_journeys_interruptible?(goal: string, suffix: string, checkpoint: () => boolean | Promise<boolean>): Promise<unknown>;
+  run_latest_arrival_bucket_interruptible?(checkpoint: () => boolean | Promise<boolean>): Promise<unknown>;
   /** H58 backward scan: the latest departure only, never a journey. Builds
    * without it cannot serve `latestStage: "reverse-scan"`. */
   latestDeparture?(query: unknown, windowStart: number, windowEnd: number, arrivalDeadline: number): unknown;
@@ -278,13 +280,17 @@ export class ArriveByWorkerOwner {
   }
 
   async runWithCheckpoints(req: ArriveByOwnerRequest, checkpoint: () => Promise<boolean>): Promise<ArriveByOwnerOutcome> {
-    const phases = this.runPhases(req);
+    const phases = this.runPhases(req, checkpoint);
     let step = phases.next();
-    while (!step.done) step = phases.next(await checkpoint());
+    while (!step.done) {
+      const pending = step.value;
+      try { step = phases.next(await (pending ?? checkpoint())); }
+      catch (error) { step = phases.throw(error); }
+    }
     return step.value;
   }
 
-  private *runPhases(req: ArriveByOwnerRequest): Generator<void, ArriveByOwnerOutcome, boolean> {
+  private *runPhases(req: ArriveByOwnerRequest, checkpoint?: () => Promise<boolean>): Generator<void | Promise<unknown>, ArriveByOwnerOutcome, unknown> {
     const marks: ArriveByOwnerMarks = { start: now(), end: 0 };
     let stage: ArriveByFailure["stage"] = "contract";
     let code = "InvalidRequest";
@@ -386,10 +392,21 @@ export class ArriveByWorkerOwner {
       // unclassified. Never infer recoverability from the message text.
       stage = "search"; code = "WinnerJourneyFailed"; marks.searchStart = now();
       let raw: unknown;
+      // Checking a batch does not require a browser task every time. Limit
+      // message yields by elapsed work, avoiding nested timer throttling on
+      // dense scans while still visiting the cancellation checkpoint.
+      let lastYield = performance.now();
+      const nativeCheckpoint = () => {
+        if (!checkpoint || performance.now() - lastYield < 8) return false;
+        return checkpoint().then((cancelled) => { lastYield = performance.now(); return cancelled; });
+      };
       try {
         if (closest) {
           check(typeof owner.run_latest_arrival_bucket === "function", "owner has no closest-arrival search");
-          raw = owner.run_latest_arrival_bucket();
+          raw = checkpoint && owner.run_latest_arrival_bucket_interruptible
+            ? yield owner.run_latest_arrival_bucket_interruptible(nativeCheckpoint) : owner.run_latest_arrival_bucket();
+        } else if (checkpoint && req.goal !== "portfolio" && owner.run_winner_journeys_interruptible) {
+          raw = yield owner.run_winner_journeys_interruptible(req.goal, "row-prefix", nativeCheckpoint);
         } else raw = owner.run_winner_journeys(req.goal, "row-prefix");
       } finally { marks.searchEnd = now(); }
       stage = "contract"; code = "InvalidMovement"; marks.decodeStart = now();
@@ -418,7 +435,9 @@ export class ArriveByWorkerOwner {
       let message = error instanceof Error ? error.message : String(error);
       const resourceLimit = error !== null && typeof error === "object"
         ? (error as { ptnResourceLimit?: unknown }).ptnResourceLimit : undefined;
-      const resettable = (stage === "prepare" || stage === "search") && isArriveByResourceLimit(resourceLimit);
+      const cancelled = stage === "search" && error !== null && typeof error === "object"
+        && (error as { ptnCancelled?: unknown }).ptnCancelled === true;
+      const resettable = cancelled || (stage === "prepare" || stage === "search") && isArriveByResourceLimit(resourceLimit);
       let retireOwner = touchedOwner;
       if (touchedOwner && resettable && this.owner?.clear) {
         marks.resetStart = now();
@@ -436,6 +455,7 @@ export class ArriveByWorkerOwner {
         }
       }
       marks.end = now();
+      if (cancelled && stage === "search") { stage = "availability"; code = "Cancelled"; }
       const resourceFailure = (stage === "prepare" || stage === "search") && isArriveByResourceLimit(resourceLimit)
         ? { code: "ResourceLimit", resourceLimit } : {};
       return { ok: false, failure: Object.freeze({ stage, code, message, ...resourceFailure }), latestScan, state: this.snapshot(), marks: Object.freeze(marks) };

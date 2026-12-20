@@ -1403,12 +1403,7 @@ fn query_checked<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINNERS: bool
     observe: impl FnMut(DeadlinePhase),
     goal: WinnerGoal,
 ) -> Result<QueryOutcome<WINNERS>, DeadlineError> {
-    let until = validate_request_shape(reader, &request)?;
-    let config = TransferIndexConfig::for_query(request.query, catalogue.covered());
-    if !catalogue.is_bound_to(reader, index, request.transfers, &config) {
-        return Err(DeadlineError::BindingMismatch);
-    }
-    validate_catalogue(catalogue, request.window.start..until)?;
+    validate_checked_query(reader, index, catalogue, &request)?;
     query_impl::<_, WINNERS>(
         reader,
         index,
@@ -1419,6 +1414,20 @@ fn query_checked<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINNERS: bool
         Vec::new(),
         goal,
     )
+}
+
+fn validate_checked_query<B: AsRef<[u8]> + Send + Sync + 'static>(
+    reader: &Reader<B>,
+    index: &Index,
+    catalogue: &EventIndex,
+    request: &DeadlineRequest<'_>,
+) -> Result<(), DeadlineError> {
+    let until = validate_request_shape(reader, request)?;
+    let config = TransferIndexConfig::for_query(request.query, catalogue.covered());
+    if !catalogue.is_bound_to(reader, index, request.transfers, &config) {
+        return Err(DeadlineError::BindingMismatch);
+    }
+    validate_catalogue(catalogue, request.window.start..until)
 }
 
 // No public unchecked entry point. The caller is the immutable owned session,
@@ -1514,6 +1523,64 @@ pub(super) fn query_prepared_preference_with_phases<'a>(
         },
         cached_prefix,
     )?;
+    let result = outcome.preference();
+    observe(DeadlinePhase::SearchFinished);
+    Ok(result)
+}
+
+// The immutable owner retains the same prepared or checked validation contract.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn query_preference_interruptible<'a>(
+    reader: &'a Reader<Vec<u8>>,
+    index: &'a Index,
+    catalogue: &'a EventIndex,
+    request: DeadlineRequest<'a>,
+    preference: DeadlinePreference,
+    suffix_pruning: DeadlineSuffixPruning,
+    cached_prefix: Option<&'a CachedPrefix>,
+    checked: bool,
+    closest: bool,
+    mut observe: impl FnMut(DeadlinePhase),
+    mut check: impl FnMut() -> DeadlineCheck<'a>,
+) -> Result<DeadlinePreferenceResult, DeadlineError> {
+    validate_winner_options(&request)?;
+    if closest
+        && (request.traversal != DeadlineTraversal::LatestArrival
+            || preference != DeadlinePreference::LatestDeparture
+            || suffix_pruning != DeadlineSuffixPruning::RowPrefix)
+    {
+        return Err(DeadlineError::InvalidRequest(
+            "closest arrival traversal is not prepared",
+        ));
+    }
+    if checked || closest {
+        validate_checked_query(reader, index, catalogue, &request)?;
+    }
+    let outcome = query_impl_with_prefix_interruptible::<_, true>(
+        reader,
+        index,
+        catalogue,
+        request,
+        |phase| {
+            if phase == DeadlinePhase::Prepared {
+                observe(phase);
+            }
+        },
+        !checked && !closest,
+        Vec::new(),
+        WinnerGoal {
+            preference: Some(preference),
+            suffix_pruning,
+            closest_arrival: closest,
+        },
+        if checked || closest {
+            None
+        } else {
+            cached_prefix
+        },
+        Some(&mut check),
+    )
+    .await?;
     let result = outcome.preference();
     observe(DeadlinePhase::SearchFinished);
     Ok(result)
@@ -1821,12 +1888,55 @@ fn query_impl_with_prefix<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINN
     reader: &'a Reader<B>,
     index: &'a Index,
     catalogue: &'a EventIndex,
+    request: DeadlineRequest<'a>,
+    observe: impl FnMut(DeadlinePhase),
+    session_bound: bool,
+    initial_points: Vec<R3Point>,
+    goal: WinnerGoal,
+    cached_prefix: Option<&'a CachedPrefix>,
+) -> Result<QueryOutcome<WINNERS>, DeadlineError> {
+    let future = query_impl_with_prefix_interruptible::<_, WINNERS>(
+        reader,
+        index,
+        catalogue,
+        request,
+        observe,
+        session_bound,
+        initial_points,
+        goal,
+        cached_prefix,
+        None,
+    );
+    let mut future = core::pin::pin!(future);
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    match core::future::Future::poll(future.as_mut(), &mut context) {
+        core::task::Poll::Ready(result) => result,
+        core::task::Poll::Pending => {
+            unreachable!("synchronous deadline search has no async callback")
+        }
+    }
+}
+
+pub type DeadlineCheck<'a> = core::pin::Pin<
+    alloc::boxed::Box<dyn core::future::Future<Output = Result<bool, EngineError>> + 'a>,
+>;
+
+#[allow(clippy::too_many_arguments)]
+async fn query_impl_with_prefix_interruptible<
+    'a,
+    B: AsRef<[u8]> + Send + Sync + 'static,
+    const WINNERS: bool,
+>(
+    reader: &'a Reader<B>,
+    index: &'a Index,
+    catalogue: &'a EventIndex,
     mut request: DeadlineRequest<'a>,
     mut observe: impl FnMut(DeadlinePhase),
     session_bound: bool,
     initial_points: Vec<R3Point>,
     goal: WinnerGoal,
     cached_prefix: Option<&'a CachedPrefix>,
+    mut check: Option<&mut dyn FnMut() -> DeadlineCheck<'a>>,
 ) -> Result<QueryOutcome<WINNERS>, DeadlineError> {
     if WINNERS && request.traversal == DeadlineTraversal::LatestArrival && !goal.closest_arrival {
         return Err(DeadlineError::InvalidRequest(
@@ -1835,6 +1945,11 @@ fn query_impl_with_prefix<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINN
     }
     let entries = entry_walks(reader, &request)?;
     let (optimistic, optimistic_diagnostics) = OptimisticBounds::build(reader, index, &request, 0)?;
+    if let Some(check) = check.as_mut() {
+        if check().await? {
+            return Err(EngineError::Aborted.into());
+        }
+    }
     let (prefix, prefix_diagnostics) = if let Some(cached) = cached_prefix {
         // Replayed nominal setup work remains in every original aggregate cap.
         // Config/caps are owned and immutable for this prepared slot.
@@ -1850,6 +1965,11 @@ fn query_impl_with_prefix<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINN
         )?;
         (prefix.map(PrefixStorage::Fresh), diagnostics)
     };
+    if let Some(check) = check.as_mut() {
+        if check().await? {
+            return Err(EngineError::Aborted.into());
+        }
+    }
     let origin_hints = if request.traversal == DeadlineTraversal::OriginPrefixWarmup {
         if prefix.is_some() {
             Some(alloc::vec![u8::MAX; catalogue.events.len()])
@@ -1958,6 +2078,11 @@ fn query_impl_with_prefix<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINN
         },
     };
     search.seed()?;
+    if let Some(check) = check.as_mut() {
+        if check().await? {
+            return Err(EngineError::Aborted.into());
+        }
+    }
     let origin_warmup = search.request.traversal == DeadlineTraversal::OriginPrefixWarmup;
     let mut warmup_remaining = if matches!(
         search.request.traversal,
@@ -1967,7 +2092,17 @@ fn query_impl_with_prefix<'a, B: AsRef<[u8]> + Send + Sync + 'static, const WINN
     } else {
         0
     };
+    let mut batch = 0;
     while let Some(id) = search.queue.pop() {
+        if let Some(check) = check.as_mut() {
+            batch += 1;
+            if batch == 256 {
+                batch = 0;
+                if check().await? {
+                    return Err(EngineError::Aborted.into());
+                }
+            }
+        }
         if search.segments[id].active {
             // Backward expansion preserves the final destination arrival.
             // Close every equal-arrival suffix before returning its winners.

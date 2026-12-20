@@ -393,6 +393,33 @@ describe("the owner worker host (H74)", () => {
     expect(f.run).toHaveBeenCalledOnce();
   });
 
+  it("cancels inside an interruptible winner and reuses the owner", async () => {
+    const f = host(true);
+    const create = f.factory.getMockImplementation()!;
+    const interruptible = vi.fn(async (goal: string, _suffix: string, checkpoint: () => boolean | Promise<boolean>) => {
+      if (await checkpoint()) throw Object.assign(new Error("cancelled"), { ptnCancelled: true });
+      return f.run(goal);
+    });
+    f.factory.mockImplementation((...args) => ({ ...create(...args), run_winner_journeys_interruptible: interruptible }));
+    await f.handle(init);
+    await f.handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    interruptible.mockImplementationOnce(async (_goal, _suffix, checkpoint) => {
+      setTimeout(() => f.handle.cancel(2), 0);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(await checkpoint()).toBe(true);
+      throw Object.assign(new Error("cancelled"), { ptnCancelled: true });
+    });
+    const req = { ...request(2), goal: "latest-departure" } as const;
+    expect(await f.handle({ id: 2, op: "arriveBy", request: req })).toMatchObject({ ok: true, value: {
+      ok: false, failure: { code: "Cancelled" }, state: { constructions: 1, ownerLive: true },
+    } });
+    expect(f.clear).toHaveBeenCalledOnce();
+    expect(f.free).not.toHaveBeenCalled();
+    expect(await f.handle({ id: 3, op: "arriveBy", request: req })).toMatchObject({ ok: true, value: { ok: true, state: { constructions: 1 } } });
+    expect(interruptible).toHaveBeenCalledTimes(2);
+    expect(f.run).toHaveBeenCalledOnce();
+  });
+
   it("returns a typed failure with a live reset owner, then processes the next request", async () => {
     const f = host(true), handle = f.handle;
     await handle(init); await handle({ id: 1, op: "setArriveByEnabled", enabled: true });
