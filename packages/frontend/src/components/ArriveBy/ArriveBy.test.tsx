@@ -201,13 +201,62 @@ describe("Arrive-by toolbar", () => {
     expect(channel.warm).not.toHaveBeenCalled();
   });
 
+  it("does not prepare a speculative warm-up in a hidden page", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
+      await act(async () => {});
+      expect(prepareArriveBy).not.toHaveBeenCalled();
+      expect(channel.warm).not.toHaveBeenCalled();
+    } finally { visibility.mockRestore(); }
+  });
+
+  it("does not dispatch preparation that finishes after becoming hidden", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const prepare = vi.mocked(prepareArriveBy);
+    const normally = prepare.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    prepare.mockImplementationOnce(async (...args) => { await held; return normally(...args); });
+    try {
+      render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
+      await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      await act(async () => {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        release();
+      });
+      expect(channel.warm).not.toHaveBeenCalled();
+    } finally { visibility.mockRestore(); }
+  });
+
+  it.each(["hidden", "battery-saver"] as const)("retires a posted speculative warm-up when policy changes to %s", async (policy) => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    let release!: () => void;
+    channel.warm.mockImplementationOnce(async () => { await new Promise<void>(r => { release = r; }); return "dropped"; });
+    try {
+      render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
+      await waitFor(() => expect(channel.warm).toHaveBeenCalledOnce());
+      const signal = channel.warm.mock.calls[0]![1] as AbortSignal;
+      expect(signal?.aborted).toBe(false);
+      await act(async () => {
+        if (policy === "hidden") {
+          visibility.mockReturnValue("hidden");
+          document.dispatchEvent(new Event("visibilitychange"));
+        } else useSettingsStore.setState({ searchPowerMode: "battery-saver" });
+      });
+      expect(signal.aborted).toBe(true);
+    } finally { release?.(); visibility.mockRestore(); }
+  });
+
   it("fills the default from the initial Recommended page and warms that query once, in Leave now (H75)", async () => {
     render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
     const deadline = Date.parse("2026-10-12T07:13:00Z");
     await waitFor(() => expect(channel.warm).toHaveBeenCalledTimes(1));
     expect(useArriveByUi.getState().mode).toBe("leave");
     expect(prepareArriveBy).toHaveBeenCalledWith(ORIGIN, DEST, deadline, useGtfsDataStore.getState().ptRouter, "results", expect.any(Function), expect.any(AbortSignal));
-    expect(channel.warm).toHaveBeenCalledWith(INPUT);
+    expect(channel.warm).toHaveBeenCalledWith(INPUT, expect.any(AbortSignal));
     await waitFor(() => expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)).toHaveLength(1));
     expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)[0]).toMatchObject({ detail: { result: "ran", deadlineMs: deadline, trigger: "results" } });
     // Choosing Arrive by fills that deadline and finds its query warm already.

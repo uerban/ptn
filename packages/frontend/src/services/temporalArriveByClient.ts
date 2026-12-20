@@ -80,8 +80,8 @@ export interface ArriveByChannel {
   /** The owner state the worker last reported; null before any report. */
   state(): ArriveByOwnerState | null;
   setEnabled(enabled: boolean): Promise<ArriveByOwnerState>;
-  /** H72: start the owner on arrive-by intent with the likely query. */
-  warm(input: ArriveBySearchInput): Promise<ArriveByWarmResult>;
+  /** H72: warm the likely query. The signal retires only unclaimed speculation. */
+  warm(input: ArriveBySearchInput, signal?: AbortSignal): Promise<ArriveByWarmResult>;
   /** Starts a search and cancels the previous one. */
   search(input: ArriveBySearchInput, onUpdate?: (state: ArriveBySearchState) => void): ArriveBySearch;
   /** The link passes each transfer update's owner state here. */
@@ -251,11 +251,11 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     void call({ op: "arriveByCancelWarm" }).catch(() => {});
   };
 
-  const warm = (input: ArriveBySearchInput): Promise<ArriveByWarmResult> => {
+  const warm = (input: ArriveBySearchInput, signal?: AbortSignal): Promise<ArriveByWarmResult> => {
     const revision = warmRevision;
     const stageBody = body(input, LATEST);
     const bodyKey = JSON.stringify(stageBody);
-    if (active || warming?.body === bodyKey || warmed?.body === bodyKey) return Promise.resolve("skipped");
+    if (signal?.aborted || active || warming?.body === bodyKey || warmed?.body === bodyKey) return Promise.resolve("skipped");
     // Post the enable and the warm-up back to back: the warm-up waits for the
     // enable in the worker queue, where a later request can still drop it.
     ensureEnabled().catch(() => {});
@@ -271,7 +271,12 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     }, (): ArriveByWarmResult => revision === warmRevision ? "failed" : "dropped");
     const entry = { body: bodyKey, promise };
     warming = entry;
-    void promise.then(() => { if (warming === entry) warming = null; });
+    const abort = () => { if (warming === entry && !active) retireWarm(); };
+    signal?.addEventListener("abort", abort, { once: true });
+    void promise.then(() => {
+      signal?.removeEventListener("abort", abort);
+      if (warming === entry) warming = null;
+    });
     return promise;
   };
 

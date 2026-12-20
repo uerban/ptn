@@ -534,6 +534,33 @@ describe("arrive-by channel", () => {
     for (const call of calls) expect(call.request).toMatchObject(settings);
   });
 
+  it("retires an unclaimed speculative warm-up on abort", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const controller = new AbortController();
+    const result = s.channel.warm(INPUT, controller.signal);
+    controller.abort();
+    expect(s.calls.filter(c => c.op === "arriveByCancelWarm")).toHaveLength(1);
+    const request = { ...body(), generation: 2 };
+    warm.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
+    expect(await result).toBe("dropped");
+    expect(await s.channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+  });
+
+  it("keeps a matching warm query that an applied search has claimed when speculation aborts", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const controller = new AbortController();
+    const result = s.channel.warm(INPUT, controller.signal);
+    const search = s.channel.search(INPUT);
+    controller.abort();
+    expect(s.calls.some(c => c.op === "arriveByCancelWarm")).toBe(false);
+    const request = { ...body(), generation: 2 };
+    warm.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
+    expect(await result).toBe("ran");
+    expect(await search.done).toMatchObject({ status: "complete", latestSource: "warm-up" });
+  });
+
   it("waits for an identical warm-up in flight instead of posting a second request", async () => {
     const warm = deferred();
     const s = scripted({ arriveByWarm: () => warm.promise });

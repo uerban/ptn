@@ -34,8 +34,14 @@ type WarmTrigger = Exclude<ArriveByCaller, "apply">;
 function warmArriveBy(origin: BaseEndpoint, destination: BaseEndpoint, deadlineMs: number,
   router: PtRouterHandle, trigger: WarmTrigger, onDispatch?: () => void): (() => void) | undefined {
   const channel = router.arriveBy;
-  if (!channel) return;
+  const mayWarm = () => document.visibilityState !== "hidden" &&
+    !(import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1" && useSettingsStore.getState().searchPowerMode === "battery-saver");
+  if (!channel || !mayWarm()) return;
   const cancellation = new AbortController();
+  let dispatched = false;
+  const onPolicyChange = () => { if (!mayWarm()) cancellation.abort(); };
+  document.addEventListener("visibilitychange", onPolicyChange);
+  const unsubscribe = useSettingsStore.subscribe(onPolicyChange);
   const assertCurrent = () => {
     cancellation.signal.throwIfAborted();
   };
@@ -43,13 +49,19 @@ function warmArriveBy(origin: BaseEndpoint, destination: BaseEndpoint, deadlineM
     const prepared = await prepareArriveBy(origin, destination, deadlineMs, router, trigger, assertCurrent, cancellation.signal);
     assertCurrent();
     if (prepared.kind !== "ready") { markArriveBy(ARRIVE_BY_MARKS.warm, { result: prepared.kind, trigger }); return; }
-    const result = channel.warm(prepared.prepared.input);
+    dispatched = true;
+    const result = channel.warm(prepared.prepared.input, cancellation.signal);
     onDispatch?.();
     markArriveBy(ARRIVE_BY_MARKS.warm, { result: await result, deadlineMs, trigger });
   })().catch((err: unknown) => {
     if (!cancellation.signal.aborted) markArriveBy(ARRIVE_BY_MARKS.warm, { result: "error", trigger, message: err instanceof Error ? err.message : String(err) });
+  }).finally(() => {
+    document.removeEventListener("visibilitychange", onPolicyChange);
+    unsubscribe();
   });
-  return () => cancellation.abort();
+  // Mode changes can immediately claim a posted warm result for Apply.
+  // Only an actual speculation-policy change retires an already-posted warm.
+  return () => { if (!dispatched) cancellation.abort(); };
 }
 
 const segmentClass = (active: boolean): string =>
