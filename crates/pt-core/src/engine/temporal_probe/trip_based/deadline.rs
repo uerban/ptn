@@ -1553,7 +1553,9 @@ pub(super) async fn query_preference_interruptible<'a>(
             "closest arrival traversal is not prepared",
         ));
     }
-    if checked || closest {
+    // The sealed session has already validated its immutable catalogue, even
+    // for closest arrival. Explicit checked calls still recompute the binding.
+    if checked {
         validate_checked_query(reader, index, catalogue, &request)?;
     }
     let outcome = query_impl_with_prefix_interruptible::<_, true>(
@@ -1566,7 +1568,7 @@ pub(super) async fn query_preference_interruptible<'a>(
                 observe(phase);
             }
         },
-        !checked && !closest,
+        !checked,
         Vec::new(),
         WinnerGoal {
             preference: Some(preference),

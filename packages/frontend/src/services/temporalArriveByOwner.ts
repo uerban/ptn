@@ -377,7 +377,7 @@ export class ArriveByWorkerOwner {
       const closest = req.goal === "closest-arrival";
       stage = "prepare"; code = "PreparationFailed"; marks.prepareStart = now();
       try {
-        owner.prepare(query, closest ? { ...prepared, validation: "checked", traversal: "latest-arrival",
+        owner.prepare(query, closest ? { ...prepared, traversal: "latest-arrival",
           prefixSetup: "rebuild", prefixCertificate: "duration", walkingBound: false, transferBound: false } : prepared);
       } finally { marks.prepareEnd = now(); }
       if (yield) {

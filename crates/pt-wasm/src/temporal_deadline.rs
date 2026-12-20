@@ -1151,12 +1151,15 @@ impl TemporalDeadlineProbe {
             )
             .into());
         }
+        let validation = self
+            .validation
+            .ok_or_else(|| JsError::new("deadline request is not prepared"))?;
         let result = self
             .session
             .run_preference_journey_interruptible(
                 DeadlinePreference::LatestDeparture,
                 DeadlineSuffixPruning::RowPrefix,
-                true,
+                matches!(validation, Validation::Checked),
                 true,
                 |_| {},
                 || Box::pin(cancellation_check(&check)),

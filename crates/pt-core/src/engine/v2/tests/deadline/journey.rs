@@ -275,6 +275,29 @@ fn closest_arrival_winner_matches_full_bucket_and_keeps_canonical_ties() {
                 owner.prepare(q.clone(), c).unwrap();
                 let (bucket, reference, _) = owner.run_latest_arrival_journey().unwrap();
                 let selected = owner.run_closest_arrival_winner_journey().unwrap();
+                for checked in [true, false] {
+                    let future = owner.run_preference_journey_interruptible(
+                        DeadlinePreference::LatestDeparture,
+                        DeadlineSuffixPruning::RowPrefix,
+                        checked,
+                        true,
+                        |_| {},
+                        || alloc::boxed::Box::pin(core::future::ready(Ok(false))),
+                    );
+                    let mut future = core::pin::pin!(future);
+                    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+                    let actual = match core::future::Future::poll(future.as_mut(), &mut context) {
+                        core::task::Poll::Ready(result) => result.unwrap(),
+                        core::task::Poll::Pending => {
+                            panic!("ready checkpoint unexpectedly suspended")
+                        }
+                    };
+                    assert_eq!(actual.journey, selected.journey);
+                    assert_eq!(
+                        alloc::format!("{:?}", actual.search),
+                        alloc::format!("{:?}", selected.search)
+                    );
+                }
                 assert!(selected.search.complete);
                 assert_eq!(selected.journey, reference);
                 assert_eq!(
