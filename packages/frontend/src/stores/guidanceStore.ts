@@ -140,6 +140,10 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   },
 
   setTransitProgress: (progress: TransitProgress | null) => {
+    const previous = get().transitProgress;
+    if (previous?.currentStopName === progress?.currentStopName &&
+        previous?.stopsRemaining === progress?.stopsRemaining &&
+        previous?.delaySeconds === progress?.delaySeconds) return;
     set({ transitProgress: progress });
   },
 
@@ -147,7 +151,7 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
     const rtStore = useRtStore.getState();
     if (isNearTransfer) {
       rtStore.setMode("transfer");
-    } else if (get().phase === "navigating") {
+    } else if (get().phase !== "idle" && get().itinerary) {
       rtStore.setMode("navigating");
     }
   },
