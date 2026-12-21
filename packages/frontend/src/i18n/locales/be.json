@@ -199,6 +199,7 @@
   "guidance.boarding_prompt": "Вы сядаеце?",
   "guidance.rider_exit": "Выйсці з рэжыму пасажыра",
   "dashboard.no_upcoming_connections": "Бліжэйшых рэйсаў няма",
+  "dashboard.departures_from_now": "Час да адпраўлення ад бягучага моманту",
   "status.backend_loading": "Дадзеныя транспарту загружаюцца — адпраўленні і маршруты з'явяцца неўзабаве",
   "status.backend_unreachable": "Сервер недаступны — паказваецца захаваны расклад. Час адпраўленняў можа быць састарэлым.",
   "geocoder.fallback.selfHostedUnreachable": "Уласны геакодар недаступны — выкарыстоўваецца толькі пошук на прыладзе.",

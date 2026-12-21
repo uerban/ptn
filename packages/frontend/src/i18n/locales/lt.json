@@ -195,6 +195,7 @@
   "guidance.boarding_prompt": "Ar sėdate?",
   "guidance.rider_exit": "Išeiti iš važiavimo režimo",
   "dashboard.no_upcoming_connections": "Nėra artėjančių persėdimų",
+  "dashboard.departures_from_now": "Išvykimo laikas nuo dabar",
   "status.backend_loading": "Transporto duomenys kraunami — išvykimai ir maršrutai netrukus pasirodys",
   "status.backend_unreachable": "Nepavyko prisijungti prie serverio – rodomas išsaugotas tvarkaraštis. Išvykimo laikai gali būti pasenę.",
   "geocoder.fallback.selfHostedUnreachable": "Neprieinamas savarankiškai talpinamas geokodavimo įrankis – naudojama tik pačiame įrenginyje esanti paieška.",

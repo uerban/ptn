@@ -68,6 +68,7 @@ export interface ConnectingDeparture {
 }
 
 export interface ConnectionAtStop {
+  stopId: string;
   stopName: string;
   departures: ConnectingDeparture[];
 }

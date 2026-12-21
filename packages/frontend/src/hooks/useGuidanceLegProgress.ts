@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Leg, LatLon, WalkingProgress, TransitProgress } from "@pt/shared";
 import { DEFAULT_WALK_SPEED_MPS, LEG_ARRIVAL_RADIUS_M } from "@pt/shared/constants";
 import { riderWalkSpeedMps } from "@pt/shared/routing";
@@ -12,6 +12,8 @@ import { captureCityData, useCityDataStore } from "../services/cityData.ts";
 import { useCityStore } from "../stores/cityStore.ts";
 import { decodePolyline } from "../utils/polyline.ts";
 import { useGuidanceStore } from "../stores/guidanceStore.ts";
+import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
+import type { RaptorIndex } from "../services/raptorIndex.ts";
 import { useRtStore } from "../stores/rtStore.ts";
 import { useSettingsStore } from "../stores/settingsStore.ts";
 import { serverTime } from "../services/serverTime.ts";
@@ -240,23 +242,35 @@ export function computeRideProgress(
   };
 }
 
-/**
- * The current ride's stops, boarding to alighting, from the local GTFS store.
- * "loading" until they are read; null for a walk, or when the leg carries no
- * pattern sequence or any of its stops is missing — callers then fall back
- * to the leg's endpoints.
- */
+/** Resolve the selected trip's served occurrences, including merged-pattern skips. */
+function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): string[] | null {
+  if (!leg || !leg.from.stopId || !leg.to.stopId) return null;
+  const { boardStopIdx: board, alightStopIdx: alight, patternStopIds: pattern } = leg;
+  if (board === undefined || alight === undefined || board < 0 || alight <= board) return null;
+  if (!index || !leg.routeId || !leg.tripId) return pattern?.[board] === leg.from.stopId && pattern[alight] === leg.to.stopId
+    ? pattern.slice(board, alight + 1) : null;
+
+  const route = leg.routeId ? index.routes[index.routeIdToIdx.get(leg.routeId) ?? -1] : undefined;
+  const candidates = (index.patternsAtStop?.get(leg.from.stopId) ?? []).map(i => index.patterns?.[i]);
+  candidates.push(route);
+  for (const candidate of candidates) {
+    if (!candidate || candidate.id !== leg.routeId || candidate.stopIds[board] !== leg.from.stopId ||
+        candidate.stopIds[alight] !== leg.to.stopId || (pattern && (pattern.length !== candidate.stopIds.length ||
+        pattern.some((id, i) => id !== candidate.stopIds[i])))) continue;
+    const trip = candidate.trips.find(t => t.tripId === leg.tripId);
+    if (trip && trip.departureSecs[board] >= 0 && trip.departureSecs[alight] >= 0) {
+      return candidate.stopIds.slice(board, alight + 1).filter((_, i) => trip.departureSecs[board + i] >= 0);
+    }
+  }
+  return null;
+}
+
+/** Read the current ride's named stops from the same city generation. */
 function useRideStops(leg: Leg | undefined): RideStop[] | null | "loading" {
   const cityId = useCityStore(state => state.activeCity.id);
   const revision = useCityDataStore(state => state.revision);
-  const ids =
-    leg &&
-    leg.patternStopIds &&
-    leg.boardStopIdx !== undefined &&
-    leg.alightStopIdx !== undefined &&
-    leg.alightStopIdx > leg.boardStopIdx
-      ? leg.patternStopIds.slice(leg.boardStopIdx, leg.alightStopIdx + 1)
-      : null;
+  const index = useGtfsDataStore(state => state.raptorIndex);
+  const ids = useMemo(() => rideStopIds(leg, index), [leg, index]);
   const idsKey = ids ? ids.join("|") : "";
   const key = idsKey ? JSON.stringify([cityId, revision, idsKey]) : "";
   const [loaded, setLoaded] = useState<{ key: string; stops: RideStop[] | null }>({
@@ -310,7 +324,7 @@ export function shouldAdvanceLeg(leg: Leg, position: LatLon): boolean {
 export function useGuidanceLegProgress(
   position: LatLon | null,
   speed: number | null
-): void {
+): RideStop[] | null | "loading" {
   const phase = useGuidanceStore((s) => s.phase);
   const itinerary = useGuidanceStore((s) => s.itinerary);
   const currentLegIndex = useGuidanceStore((s) => s.currentLegIndex);
@@ -397,4 +411,5 @@ export function useGuidanceLegProgress(
       }
     }
   }, [position, speed, phase, itinerary, currentLegIndex, riderTripId, rideStops, walkRoute, walkSpeedMps]);
+  return rideStops;
 }

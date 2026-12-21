@@ -190,6 +190,7 @@
   "guidance.boarding_prompt": "Vai jūs iekāpjat?",
   "guidance.rider_exit": "Iziet no pasažiera režīma",
   "dashboard.no_upcoming_connections": "Nav gaidāmu savienojumu",
+  "dashboard.departures_from_now": "Atiešanas laiks no šī brīža",
   "status.backend_loading": "Tiek ielādēti sabiedriskā transporta dati — drīz parādīsies atiešanas laiki un maršruti",
   "status.backend_unreachable": "Serveris nav sasniedzams — tiek parādīts saglabātais saraksts. Atiešanas laiki var būt novecojuši.",
   "geocoder.fallback.selfHostedUnreachable": "Pašuzstādītais ģeokodētājs nav pieejams — tiek izmantota tikai meklēšana ierīcē.",

@@ -32,6 +32,7 @@ function makePropsWithDepartures(departures: ConnectingDeparture[]) {
     upcomingStops: [{ id: "S2", name: "Stop S2" }],
     connectingDepartures: [
       {
+        stopId: "S2",
         stopName: "Stop S2",
         departures,
       },

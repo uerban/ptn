@@ -12,6 +12,8 @@ import {
 import { db } from "../../src/db/index.ts";
 import { useGuidanceStore } from "../../src/stores/guidanceStore.ts";
 import { useRtStore } from "../../src/stores/rtStore.ts";
+import { useGtfsDataStore } from "../../src/stores/gtfsDataStore.ts";
+import type { RaptorIndex } from "../../src/services/raptorIndex.ts";
 import type { Itinerary, Leg, MobilityProfile } from "@pt/shared";
 import { RT_CLIENT_NAVIGATE_INTERVAL_MS } from "@pt/shared/constants";
 import { walkGraphClient, type WalkRoute } from "../../src/services/walkGraphClient.ts";
@@ -318,6 +320,33 @@ describe("useGuidanceLegProgress — ride progress from the leg's stops", () => 
         delaySeconds: 0,
       }),
     );
+  });
+
+  it.each([true, false])("excludes a skipped platform with pattern index enabled=%s", async (patternsEnabled) => {
+    await db.gtfsStops.put({ id: "skip", name: "Skipped platform", lat: 54.68, lon: 25.265 });
+    const pattern = {
+      id: ride.routeId!, shortName: "3", mode: "BUS" as const,
+      stopIds: ["s1", "s2", "skip", "s3"],
+      trips: [{ tripId: ride.tripId!, serviceId: "s", headsign: "Charlie", departureSecs: [72180, 72300, -1, 72600] }],
+    };
+    const index: RaptorIndex = {
+      routes: [pattern], routeIdToIdx: new Map([[pattern.id, 0]]), routesAtStop: new Map(), services: new Map(),
+      ...(patternsEnabled ? { patterns: [pattern], patternsAtStop: new Map([["s1", [0]]]) } : {}),
+    };
+    const previous = useGtfsDataStore.getState().raptorIndex;
+    try {
+      useGtfsDataStore.setState({ raptorIndex: index });
+      navigate({ ...itinerary, legs: [{ ...ride, patternStopIds: patternsEnabled ? pattern.stopIds : undefined, alightStopIdx: 3, intermediateStops: 2 }] });
+      const { rerender } = renderHook(({ pos }) => useGuidanceLegProgress(pos, 8), {
+        initialProps: { pos: { lat: 54.68, lon: 25.2501 } },
+      });
+      await waitFor(() => expect(useGuidanceStore.getState().transitProgress?.stopsRemaining).toBe(2));
+      act(() => useGuidanceStore.getState().enterRiderMode("navigation", ride.tripId!));
+      rerender({ pos: { lat: 54.68, lon: 25.264 } });
+      await waitFor(() => expect(useGuidanceStore.getState().transitProgress?.stopsRemaining).toBe(1));
+    } finally {
+      useGtfsDataStore.setState({ raptorIndex: previous });
+    }
   });
 
   it("keeps tracking the selected ride after automatic rider mode activation", async () => {

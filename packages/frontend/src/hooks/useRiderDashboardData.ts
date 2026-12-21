@@ -2,11 +2,7 @@ import { useMemo } from "react";
 import type { UpcomingStop, ConnectionAtStop, ConnectingDeparture } from "@pt/shared";
 
 interface RaptorIndex {
-  getRouteStops: (routeId: string) => string[];
-  getStopName: (stopId: string) => string;
   routesAtStop: (stopId: string) => string[];
-  getRouteShortName?: (routeId: string) => string;
-  getRouteHeadsign?: (routeId: string) => string;
 }
 
 interface RtStoreForDashboard {
@@ -18,25 +14,9 @@ interface RtStoreForDashboard {
   } | null;
 }
 
-/**
- * Resolve upcoming stops from the route's stop sequence,
- * starting from the user's current position index.
- */
-export function resolveUpcomingStops(
-  routeId: string,
-  currentStopIndex: number,
-  raptorIndex: Pick<RaptorIndex, "getRouteStops" | "getStopName">
-): UpcomingStop[] {
-  const stopIds = raptorIndex.getRouteStops(routeId);
-  if (!stopIds || stopIds.length === 0) return [];
-
-  // Return stops after the current position
-  return stopIds
-    .slice(currentStopIndex)
-    .map((id) => ({
-      id,
-      name: raptorIndex.getStopName(id) ?? id,
-    }));
+/** The remaining suffix of the selected ride's served stops after boarding. */
+export function resolveUpcomingStops(stops: UpcomingStop[], remaining = stops.length): UpcomingStop[] {
+  return stops.slice(Math.max(0, stops.length - remaining));
 }
 
 /**
@@ -46,7 +26,7 @@ export function resolveUpcomingStops(
 export function resolveConnectingDepartures(
   upcomingStops: UpcomingStop[],
   currentRouteId: string,
-  raptorIndex: Pick<RaptorIndex, "routesAtStop" | "getRouteShortName" | "getRouteHeadsign">,
+  raptorIndex: RaptorIndex,
   rtStore: RtStoreForDashboard
 ): ConnectionAtStop[] {
   return upcomingStops.map((stop) => {
@@ -55,56 +35,36 @@ export function resolveConnectingDepartures(
 
     const departures: ConnectingDeparture[] = connectingRoutes
       .map((routeId) => {
-        if (rtStore.getNextDeparture) {
-          const dep = rtStore.getNextDeparture(routeId, stop.id);
-          if (dep) {
-            return {
-              routeShortName: dep.routeShortName,
-              headsign: dep.headsign,
-              minutesUntil: dep.minutesUntil,
-              ...(dep.isApproximate ? { isApproximate: true } : {}),
-            };
-          }
-        }
-        // Fallback: use static data from raptor index
-        const shortName = raptorIndex.getRouteShortName?.(routeId) ?? routeId;
-        const headsign = raptorIndex.getRouteHeadsign?.(routeId) ?? "";
-        return { routeShortName: shortName, headsign, minutesUntil: -1 };
+        const dep = rtStore.getNextDeparture?.(routeId, stop.id);
+        return dep ? {
+          routeShortName: dep.routeShortName,
+          headsign: dep.headsign,
+          minutesUntil: dep.minutesUntil,
+          ...(dep.isApproximate ? { isApproximate: true } : {}),
+        } : null;
       })
       .filter((d): d is ConnectingDeparture => d !== null && d.minutesUntil >= 0);
 
     return {
+      stopId: stop.id,
       stopName: stop.name,
       departures,
     };
   });
 }
 
-/**
- * Hook that sources data for the RiderDashboard component.
- *
- * @param tripId - The active trip ID
- * @param routeId - The route ID for stop sequence lookup
- * @param userStopIndex - Estimated current stop index along the route
- * @param raptorIndex - RAPTOR index for stop/route lookups
- * @param rtStore - RT store for live departure data
- */
+/** Departure information for upcoming platforms on the selected ride. */
 export function useRiderDashboardData(
-  tripId: string | null,
   routeId: string | null,
-  userStopIndex: number,
+  plannedStops: UpcomingStop[],
+  stopsRemaining: number | undefined,
   raptorIndex: RaptorIndex | null,
-  rtStore: RtStoreForDashboard
+  rtStore: RtStoreForDashboard,
 ): { upcomingStops: UpcomingStop[]; connectingDepartures: ConnectionAtStop[] } {
-  const upcomingStops = useMemo(() => {
-    if (!routeId || !raptorIndex) return [];
-    return resolveUpcomingStops(routeId, userStopIndex, raptorIndex);
-  }, [routeId, userStopIndex, raptorIndex]);
-
+  const upcomingStops = useMemo(() => resolveUpcomingStops(plannedStops, stopsRemaining), [plannedStops, stopsRemaining]);
   const connectingDepartures = useMemo(() => {
     if (!routeId || !raptorIndex || upcomingStops.length === 0) return [];
     return resolveConnectingDepartures(upcomingStops, routeId, raptorIndex, rtStore);
   }, [upcomingStops, routeId, raptorIndex, rtStore]);
-
   return { upcomingStops, connectingDepartures };
 }

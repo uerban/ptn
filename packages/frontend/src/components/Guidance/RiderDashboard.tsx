@@ -61,20 +61,25 @@ export function RiderDashboard({
 
       {/* Upcoming stops with connecting line */}
       <div className="overflow-y-auto flex-1 px-4 py-3">
+        {connectingDepartures.some(connection => connection.departures.length > 0) && (
+          <p className="mb-2 text-xs text-fg-muted">
+            {t("dashboard.departures_from_now", "Departure times from now")}
+          </p>
+        )}
         <div className="relative">
           {/* Vertical connecting line */}
           <div className="absolute left-[7px] top-3 bottom-3 w-0.5 bg-divider" />
 
           <div className="space-y-0">
-            {upcomingStops.map((stop) => {
-              const isDestination = stop.id === destinationStopId;
+            {upcomingStops.map((stop, index) => {
+              const isDestination = stop.id === destinationStopId && index === upcomingStops.length - 1;
               const connections = connectingDepartures.find(
-                (c) => c.stopName === stop.name
+                (c) => c.stopId === stop.id
               );
 
               return (
                 <div
-                  key={stop.id}
+                  key={`${stop.id}-${index}`}
                   className="relative"
                   style={{
                     paddingLeft: "1.5rem",
@@ -112,10 +117,7 @@ export function RiderDashboard({
                           data-testid="dashboard-no-upcoming"
                           className="text-xs text-fg-muted"
                         >
-                          {t(
-                            "dashboard.no_upcoming_connections",
-                            "No upcoming connections",
-                          )}
+                          {t("sheet.no_departures", "No upcoming departures")}
                         </p>
                       ) : (
                         connections.departures.map((dep, j) => (
