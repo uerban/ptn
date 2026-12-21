@@ -314,6 +314,7 @@ export function useGuidanceLegProgress(
   const phase = useGuidanceStore((s) => s.phase);
   const itinerary = useGuidanceStore((s) => s.itinerary);
   const currentLegIndex = useGuidanceStore((s) => s.currentLegIndex);
+  const riderTripId = useGuidanceStore((s) => s.riderTripId);
   // Match planning's speed policy, including changes without a new GPS fix.
   const walkSpeedMps = useSettingsStore((s) => riderWalkSpeedMps(s.mobilityProfile, s.walkSpeedMps));
   const currentLeg = itinerary?.legs[currentLegIndex];
@@ -327,13 +328,13 @@ export function useGuidanceLegProgress(
   const lastAlong = useRef<{ leg: Leg; route: WalkRoute; along: number } | null>(null);
 
   useEffect(() => {
-    if (!position || !itinerary || phase !== "navigating") return;
+    if (!position || !itinerary || phase === "idle") return;
 
     const leg = itinerary.legs[currentLegIndex];
-    if (!leg) return;
+    if (!leg || (phase === "riderMode" && (!leg.tripId || leg.tripId !== riderTripId))) return;
 
-    // Check if we should advance to next leg
-    if (shouldAdvanceLeg(leg, position)) {
+    // Rider mode tracks the selected ride until the rider exits it.
+    if (phase === "navigating" && shouldAdvanceLeg(leg, position)) {
       useGuidanceStore.getState().advanceLeg();
       return;
     }
@@ -395,5 +396,5 @@ export function useGuidanceLegProgress(
         useGuidanceStore.getState().setTransferProximity(false);
       }
     }
-  }, [position, speed, phase, itinerary, currentLegIndex, rideStops, walkRoute, walkSpeedMps]);
+  }, [position, speed, phase, itinerary, currentLegIndex, riderTripId, rideStops, walkRoute, walkSpeedMps]);
 }

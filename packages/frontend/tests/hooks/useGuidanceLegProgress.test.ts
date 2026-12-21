@@ -13,6 +13,7 @@ import { db } from "../../src/db/index.ts";
 import { useGuidanceStore } from "../../src/stores/guidanceStore.ts";
 import { useRtStore } from "../../src/stores/rtStore.ts";
 import type { Itinerary, Leg, MobilityProfile } from "@pt/shared";
+import { RT_CLIENT_NAVIGATE_INTERVAL_MS } from "@pt/shared/constants";
 import { walkGraphClient, type WalkRoute } from "../../src/services/walkGraphClient.ts";
 import { clearWalkRouteCache, getOrFetchWalkRoute } from "../../src/services/walkRouteCache.ts";
 import { useCityStore } from "../../src/stores/cityStore.ts";
@@ -317,6 +318,31 @@ describe("useGuidanceLegProgress — ride progress from the leg's stops", () => 
         delaySeconds: 0,
       }),
     );
+  });
+
+  it("keeps tracking the selected ride after automatic rider mode activation", async () => {
+    const { rerender } = renderHook(({ pos }) => useGuidanceLegProgress(pos, 8), {
+      initialProps: { pos: { lat: 54.68, lon: 25.2501 } },
+    });
+    await waitFor(() => expect(useGuidanceStore.getState().transitProgress?.stopsRemaining).toBe(2));
+    act(() => useGuidanceStore.getState().enterRiderMode("navigation", ride.tripId!));
+    rerender({ pos: { lat: 54.68, lon: 25.265 } });
+    await waitFor(() => expect(useGuidanceStore.getState().transitProgress?.stopsRemaining).toBe(1));
+    expect(useGuidanceStore.getState().phase).toBe("riderMode");
+    expect(useGuidanceStore.getState().currentLegIndex).toBe(0);
+    rerender({ pos: { lat: 54.69, lon: 25.265 } });
+    await waitFor(() => expect(useGuidanceStore.getState().transitProgress).toBeNull());
+    expect(useRtStore.getState().poller.getIntervalMs()).toBe(RT_CLIENT_NAVIGATE_INTERVAL_MS);
+  });
+
+  it("does not track a different rider-mode trip through the selected itinerary", async () => {
+    act(() => useGuidanceStore.getState().enterRiderMode("stopContext", "different-trip"));
+    const { rerender } = renderHook(({ pos }) => useGuidanceLegProgress(pos, 8), {
+      initialProps: { pos: { lat: 54.68, lon: 25.2501 } },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    rerender({ pos: { lat: 54.68, lon: 25.265 } });
+    expect(useGuidanceStore.getState().transitProgress).toBeNull();
   });
 
   it("does not put a rider who is off the route aboard", async () => {

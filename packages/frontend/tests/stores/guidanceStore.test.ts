@@ -201,6 +201,17 @@ describe("guidanceStore", () => {
     });
   });
 
+  it("retains identical transit progress across GPS updates", () => {
+    const progress = { currentStopName: "Stop C", stopsRemaining: 2, delaySeconds: 120 };
+    useGuidanceStore.getState().setTransitProgress(progress);
+    useGuidanceStore.getState().setTransitProgress({ ...progress });
+    expect(useGuidanceStore.getState().transitProgress).toBe(progress);
+    useGuidanceStore.getState().setTransitProgress({ ...progress, delaySeconds: 90 });
+    expect(useGuidanceStore.getState().transitProgress?.delaySeconds).toBe(90);
+    useGuidanceStore.getState().setTransitProgress(null);
+    expect(useGuidanceStore.getState().transitProgress).toBeNull();
+  });
+
   it("reset clears all state", () => {
     useGuidanceStore.getState().startNavigation(mockItinerary);
     useGuidanceStore.getState().advanceLeg();
