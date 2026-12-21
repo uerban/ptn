@@ -1,4 +1,5 @@
 import maplibregl from "../../map/maplibre.ts";
+import { automaticFollowDuration } from "../../map/followMotion.ts";
 import { liveLocation } from "../../services/liveLocation.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
 import type { LatLon } from "@pt/shared";
@@ -150,7 +151,7 @@ export class LocateControl implements maplibregl.IControl {
     if (this.following && this.map && state.position && state.timestamp !== this.followedFix) {
       this.followedFix = state.timestamp;
       this.map.easeTo({
-        center: [state.position.lon, state.position.lat], duration: 500,
+        center: [state.position.lon, state.position.lat], duration: automaticFollowDuration(500),
       }, { geolocateSource: true });
       return;
     }

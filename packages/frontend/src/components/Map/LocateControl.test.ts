@@ -38,6 +38,7 @@ describe("LocateControl follow mode", () => {
 
   beforeEach(() => {
     useSettingsStore.getState().setGpsMode("enabled");
+    useSettingsStore.setState({searchPowerMode:"balanced"});
     state = {
       position: null, speed: null, heading: null, accuracy: null, timestamp: null,
       loading: false, error: null, paused: false, requestId: 0,
@@ -60,6 +61,8 @@ describe("LocateControl follow mode", () => {
   afterEach(() => {
     control.onRemove();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    useSettingsStore.setState({searchPowerMode:"balanced"});
   });
 
   const button = () => (control as unknown as { button: HTMLButtonElement }).button;
@@ -74,6 +77,19 @@ describe("LocateControl follow mode", () => {
       expect.objectContaining({ center: [25, 54.2] }), { geolocateSource: true });
     fixAt(54.2, now + 2);
     expect(map.easeTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves each follow fix instantly in Battery saver and restores animation in Balanced", () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES","1");
+    useSettingsStore.setState({searchPowerMode:"battery-saver"});
+    control.trigger();
+    fixAt(54.1,now+1);
+    expect(map.fitBounds).toHaveBeenCalledTimes(1);
+    fixAt(54.2,now+2);
+    expect(map.easeTo).toHaveBeenLastCalledWith({center:[25,54.2],duration:0},{geolocateSource:true});
+    useSettingsStore.setState({searchPowerMode:"balanced"});
+    fixAt(54.3,now+3);
+    expect(map.easeTo).toHaveBeenLastCalledWith({center:[25,54.3],duration:500},{geolocateSource:true});
   });
 
   it("keeps following through its own moves, zooms and resizes", () => {

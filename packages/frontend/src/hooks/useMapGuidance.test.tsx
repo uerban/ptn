@@ -1,10 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import type * as maplibregl from "maplibre-gl";
 import type { Itinerary, LatLon } from "@pt/shared";
 import { useMapGuidance } from "./useMapGuidance.ts";
 import { useGuidanceStore } from "../stores/guidanceStore.ts";
 import { useMapObstaclesStore } from "../stores/mapObstaclesStore.ts";
+import { useSettingsStore } from "../stores/settingsStore.ts";
+
+vi.mock("../config/featureFlags.ts", () => ({ GUIDANCE_AUTO_FOLLOW_ENABLED: true }));
 
 vi.mock("../map/maplibre.ts", () => {
   class LngLatBounds {
@@ -52,12 +55,41 @@ const fittedPoints = (map: ReturnType<typeof fakeMap>, call = 0) =>
 describe("useMapGuidance: trip start", () => {
   beforeEach(() => {
     useGuidanceStore.setState({ phase: "idle", itinerary: null, currentLegIndex: 0 });
+    useSettingsStore.setState({ searchPowerMode: "balanced" });
     useMapObstaclesStore.getState().setObstacle("step-list", {
       top: 440,
       bottom: 800,
       left: 0,
       right: 400,
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    useSettingsStore.setState({ searchPowerMode: "balanced" });
+  });
+
+  it.each(["balanced", "battery-saver"] as const)("preserves walking and on-board camera targets in %s", (mode) => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    useSettingsStore.setState({searchPowerMode: mode});
+    const map = fakeMap();
+    act(() => useGuidanceStore.setState({ phase: "navigating", itinerary }));
+    const {rerender} = renderHook(({position}: {position: LatLon}) =>
+      useMapGuidance(map as unknown as maplibregl.Map, itinerary, position, 90), {initialProps:{position: START}});
+    expect(map.fitBounds).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({duration: 500}));
+    rerender({position: STOP});
+    expect(map.easeTo).toHaveBeenLastCalledWith({center:[STOP.lon, STOP.lat], duration: mode === "battery-saver" ? 0 : 300});
+    act(() => useGuidanceStore.setState({phase:"riderMode"}));
+    expect(map.easeTo).toHaveBeenLastCalledWith({center:[STOP.lon, STOP.lat], bearing:90, pitch:45, duration:mode === "battery-saver" ? 0 : 500});
+  });
+
+  it("keeps the existing automatic duration if power modes are disabled", () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "0");
+    useSettingsStore.setState({searchPowerMode:"battery-saver"});
+    const map = fakeMap();
+    act(() => useGuidanceStore.setState({phase:"navigating",itinerary}));
+    renderHook(() => useMapGuidance(map as unknown as maplibregl.Map,itinerary,START));
+    expect(map.easeTo).toHaveBeenLastCalledWith({center:[START.lon,START.lat],duration:300});
   });
 
   it("frames the first leg and the rider above the step list", () => {

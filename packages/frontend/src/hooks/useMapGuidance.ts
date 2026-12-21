@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
 import maplibregl from "../map/maplibre.ts";
+import { automaticFollowDuration } from "../map/followMotion.ts";
 import type { Itinerary, LatLon } from "@pt/shared";
 import { AUTO_FOLLOW_PADDING_PX } from "@pt/shared/constants";
 import { decodePolyline } from "../utils/polyline.ts";
@@ -109,7 +110,7 @@ export function useMapGuidance(
     if (isWalking) {
       map.easeTo({
         center: [userPosition.lon, userPosition.lat],
-        duration: 300,
+        duration: automaticFollowDuration(300),
       });
     }
   }, [map, itinerary, userPosition, phase, currentLegIndex]);
@@ -166,7 +167,7 @@ export function useMapGuidance(
         center: [userPosition.lon, userPosition.lat],
         bearing: mapBearing,
         pitch: 45,
-        duration: 500,
+        duration: automaticFollowDuration(500),
       });
     }
 
@@ -175,7 +176,7 @@ export function useMapGuidance(
       map.easeTo({
         bearing: 0,
         pitch: 0,
-        duration: 500,
+        duration: automaticFollowDuration(500),
       });
     }
 
