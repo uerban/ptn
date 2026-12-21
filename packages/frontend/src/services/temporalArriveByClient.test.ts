@@ -714,7 +714,7 @@ describe("buildPtRouter in an opt-in build", () => {
     hoisted.makeOwnerWorker = () => { const w = new FakeOwnerWorker(); owners.push(w); return w; };
     vi.stubGlobal("Worker", FakeRouterWorker);
   });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
   it("runs the owner in its own worker; transfers reach it only after the router accepted them", async () => {
     const router = await buildPtRouter(new Uint8Array([1, 2, 3]), "vilnius");
@@ -749,6 +749,67 @@ describe("buildPtRouter in an opt-in build", () => {
     ]);
     const update = owners[0]!.received.find(request => request.op === "replaceTransfers");
     expect(update?.op === "replaceTransfers" && [...new Uint8Array(update.bytes)]).toEqual([3, 4]);
+  });
+
+  it("releases an idle owner and restores the same immutable bundle and transfers for the next search", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    const bytes = new Uint8Array([1, 2, 3]);
+    const router = await buildPtRouter(bytes, "vilnius");
+    const transfers = new Uint8Array([4, 5]);
+    await router.setTransfers(transfers);
+    const channel = router.arriveBy!;
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete" });
+    bytes.fill(9); transfers.fill(9);
+    expect(channel.releaseIdle?.()).toBe(true);
+    expect(owners[0]!.terminated).toBe(true);
+    expect(routers[0]!.terminated).toBe(false);
+    expect(channel.isAlive()).toBe(true);
+    expect(channel.state()).toBeNull();
+    expect(await router.plan(query)).toEqual(["normal"]);
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+    expect(owners).toHaveLength(2);
+    const init = owners[1]!.received.find(message => message.op === "init");
+    const update = owners[1]!.received.find(message => message.op === "replaceTransfers");
+    expect(init?.op === "init" && [...new Uint8Array(init.bytes)]).toEqual([1, 2, 3]);
+    expect(update?.op === "replaceTransfers" && [...new Uint8Array(update.bytes)]).toEqual([4, 5]);
+    router.free();
+  });
+
+  it("retains only the last successful transfer artifact while an owner is released", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await router.setTransfers(new Uint8Array([2]));
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete" });
+    expect(channel.releaseIdle()).toBe(true);
+    await router.setTransfers(new Uint8Array([3]));
+    const latest = new Uint8Array([4, 5]);
+    await router.setTransfers(latest); latest.fill(9);
+    expect(owners).toHaveLength(1);
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete" });
+    const replacements = owners[1]!.received.filter(message => message.op === "replaceTransfers");
+    expect(replacements).toHaveLength(1);
+    expect([...new Uint8Array(replacements[0]!.bytes)]).toEqual([4, 5]);
+    expect(channel.releaseIdle()).toBe(true);
+    FakePtRouter.transfersFault = new Error("bad PTFT");
+    await expect(router.setTransfers(new Uint8Array([6]))).rejects.toThrow("bad PTFT");
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "failed", failure: { code: "TransfersUnavailable" } });
+    expect(owners[2]!.received.some(message => message.op === "replaceTransfers")).toBe(false);
+    router.free();
+  });
+
+  it("does not release an owner that is serving an applied request", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    const runtime = deferred<void>();
+    FakeOwnerWorker.gate = runtime.promise;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    const search = channel.search(INPUT);
+    expect(channel.releaseIdle?.()).toBe(false);
+    expect(owners[0]!.terminated).toBe(false);
+    runtime.resolve();
+    expect(await search.done).toMatchObject({ status: "complete" });
+    router.free();
   });
 
   it("preserves transfer invalidation if a deferred owner's router update fails", async () => {

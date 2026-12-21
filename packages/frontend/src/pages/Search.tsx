@@ -215,7 +215,12 @@ export function SearchPage() {
     setUnavailableTrip(null);
     return true;
   }, []);
-  const tripStart = useTripStart(useCallback(() => navigate("/"), [navigate]), undefined, canStartTrip);
+  const tripStart = useTripStart(useCallback(() => {
+    if (import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1" && useSettingsStore.getState().searchPowerMode === "battery-saver") {
+      useGtfsDataStore.getState().ptRouter?.arriveBy?.releaseIdle();
+    }
+    navigate("/");
+  }, [navigate]), undefined, canStartTrip);
   const [searchParams] = useSearchParams();
   const { location: userLocation, loading: locating, error: locationError } = useGeolocation();
   const requestedGpsField = useRef<"from" | "to" | null>(null);

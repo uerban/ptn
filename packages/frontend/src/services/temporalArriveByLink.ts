@@ -41,13 +41,14 @@ const OWNER_REQUEST_TIMEOUT_MS = 30_000;
 function message(err: unknown): string { return err instanceof Error ? err.message : String(err); }
 
 export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByOwnerBundle, deferStart = false): ArriveByLink {
+  const retainForRelease = import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1";
   const pending = new Map<number, { op: ArriveByOwnerWorkerRequest["op"]; resolve: (value: unknown) => void; reject: (err: Error) => void }>();
   let nextId = 0;
   let freed = false;
   let crashed: Error | null = null;
   let worker: Worker | null = null;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
-  let initBytes: ArrayBuffer | null = bundle.bytes.slice().buffer;
+  let sourceBytes: ArrayBuffer | null = bundle.bytes.slice().buffer;
   const { mode, city } = bundle;
   // Undefined is the initial empty table. Null is an invalidated table with no
   // accepted replacement. A buffer is the latest accepted snapshot.
@@ -59,6 +60,8 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     crashed = new Error(text);
     clearTimeout(drainTimer);
     invalidateChannel();
+    sourceBytes = null;
+    deferredTransfers = undefined;
     worker?.terminate();
     for (const entry of pending.values()) entry.reject(crashed);
     pending.clear();
@@ -108,13 +111,18 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     });
   };
 
+  const sendTransfers = (bytes: ArrayBuffer): Promise<unknown> => {
+    const payload = retainForRelease ? bytes.slice(0) : bytes;
+    return send({ op: "replaceTransfers", bytes: payload }, [payload]);
+  };
+
   const start = (): void => {
-    if (worker || freed || crashed || !initBytes) return;
+    if (worker || freed || crashed || !sourceBytes) return;
     try {
       worker = createWorker();
     } catch (err) {
       crashed = new Error(`arrive-by worker failed to start: ${message(err)}`);
-      initBytes = null;
+      sourceBytes = null;
       deferredTransfers = undefined;
       return;
     }
@@ -144,21 +152,27 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     worker.onmessageerror = () => crash("arrive-by owner worker sent an unreadable reply");
 
     // The owner handles these in FIFO order before the first user request.
-    const bytes = initBytes;
-    initBytes = null;
+    const bytes = retainForRelease ? sourceBytes.slice(0) : sourceBytes;
+    if (!retainForRelease) sourceBytes = null;
     void send({ op: "init", bytes, mode, city }, [bytes]).catch(() => {});
     const transfers = deferredTransfers;
-    deferredTransfers = undefined;
+    if (!retainForRelease) deferredTransfers = undefined;
     if (transfers !== undefined) {
       void send({ op: "invalidateTransfers" }).catch(() => {});
-      if (transfers) void send({ op: "replaceTransfers", bytes: transfers }, [transfers]).catch(() => {});
+      if (transfers) void sendTransfers(transfers).catch(() => {});
     }
   };
 
   const channel = createArriveByChannel((req, signal) => {
     start();
     return send(req, [], signal);
-  }, () => !freed && !crashed);
+  }, () => !freed && !crashed, () => {
+    if (!sourceBytes || !worker || pending.size) return false;
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    worker.terminate();
+    worker = null;
+    return true;
+  });
   invalidateChannel = () => channel.invalidateInputs();
   if (!deferStart) start();
 
@@ -166,26 +180,22 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     channel,
     invalidateTransfers(): void {
       channel.invalidateInputs();
-      if (initBytes) {
-        deferredTransfers = null;
-        return;
-      }
+      if (retainForRelease || !worker) deferredTransfers = null;
+      if (!worker) return;
       void send({ op: "invalidateTransfers" }).then((value) => channel.observeTransfers(value), () => {});
     },
     async replaceTransfers(bytes: Uint8Array): Promise<void> {
       if (freed || crashed) return;
       const buffer = bytes.slice().buffer;
-      if (initBytes) {
-        deferredTransfers = buffer;
-        return;
-      }
-      try { channel.observeTransfers(await send({ op: "replaceTransfers", bytes: buffer }, [buffer])); }
+      if (retainForRelease || !worker) deferredTransfers = buffer;
+      if (!worker) return;
+      try { channel.observeTransfers(await sendTransfers(buffer)); }
       catch { /* The owner stays without transfers; its requests fail typed. */ }
     },
     free(): void {
       if (freed) return;
       freed = true;
-      initBytes = null;
+      sourceBytes = null;
       deferredTransfers = undefined;
       channel.invalidateInputs();
       if (!crashed && pending.size > 0) {

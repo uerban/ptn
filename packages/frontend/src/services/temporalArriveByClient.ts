@@ -86,6 +86,8 @@ export interface ArriveByChannel {
   search(input: ArriveBySearchInput, onUpdate?: (state: ArriveBySearchState) => void): ArriveBySearch;
   /** The link passes each transfer update's owner state here. */
   observeTransfers(value: unknown): void;
+  /** Release idle owner memory while preserving the router and its exact inputs. */
+  releaseIdle(): boolean;
   /** Immediately revoke displayed/in-flight certificates, before a queued worker update. */
   invalidateInputs(): void;
 }
@@ -129,7 +131,7 @@ const LATER: readonly Stage[] = [
   { goal: "least-walking", latestStage: "reverse-scan", walkingTransferBounds: true },
 ];
 
-function body(input: ArriveBySearchInput, stage: Stage): Omit<ArriveByOwnerRequest, "generation"> {
+function body(input: ArriveBySearchInput, stage: Pick<ArriveByOwnerRequest, "goal" | "latestStage" | "walkingTransferBounds">): Omit<ArriveByOwnerRequest, "generation"> {
   const s = input.scope;
   return {
     scope: {
@@ -146,12 +148,9 @@ function body(input: ArriveBySearchInput, stage: Stage): Omit<ArriveByOwnerReque
   };
 }
 
-/** Field order is fixed here, so equal requests give equal keys. */
+/** Normalize the reply with the same field order and stop snapshots as the request. */
 function requestKey(r: ArriveByOwnerRequest): string {
-  const s = r.scope;
-  return JSON.stringify([r.generation, r.goal, r.latestStage, r.prefixPolicy, r.walkingTransferBounds, r.durationBound, r.mobilityProfile, r.excludedModes, r.excludedRouteIds ?? [],
-    r.walkSpeedMps, r.minTransferSecs, s.serviceDate, s.windowStart, s.windowEnd, s.arrivalDeadline, s.maxRounds,
-    s.entryStops.map((x) => [x.stopId, x.walkSecs]), s.exitStops.map((x) => [x.stopId, x.walkSecs])]);
+  return JSON.stringify([r.generation, { ...body(r, r), prefixPolicy: r.prefixPolicy, durationBound: r.durationBound }]);
 }
 
 function isState(value: unknown): value is ArriveByOwnerState {
@@ -195,7 +194,7 @@ function mergeStages(byGoal: ReadonlyMap<ArriveBySelector, readonly ArriveByJour
     Object.freeze({ journey, selectors: Object.freeze(selectors) })));
 }
 
-export function createArriveByChannel(call: ArriveByCall, isAlive = () => true): ArriveByChannel {
+export function createArriveByChannel(call: ArriveByCall, isAlive = () => true, releaseOwner = () => false): ArriveByChannel {
   let current: ArriveByOwnerState | null = null;
   let enabling: Promise<ArriveByOwnerState> | null = null;
   // One successful warm-up result, used once by an identical request.
@@ -284,10 +283,11 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     // Both stages share a copied input snapshot, even if a caller mutates its input.
     const closest = input.objective === "closest-arrival";
     const latestBody = body(input, LATEST);
+    const bodyKey = JSON.stringify(latestBody);
     displayed?.invalidate(); displayed = null;
     active?.cancel(false);
     // A warm-up for another query yields at its next ownership checkpoint.
-    if (warming && (closest || warming.body !== JSON.stringify(latestBody))) retireWarm();
+    if (warming && (closest || warming.body !== bodyKey)) retireWarm();
     const cancellation = new AbortController();
     let cancelled = false, terminal = false;
     let certifiedLatest: readonly ArriveByJourneyOption[] = [];
@@ -359,7 +359,7 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
         const latestRequest = { generation, ...latestBody };
         const key = requestKey(latestRequest);
         // An identical warm-up still in flight can answer this request.
-        if (warmed?.key !== key && warming?.body === JSON.stringify(latestBody)) await warming.promise;
+        if (warmed?.key !== key && warming?.body === bodyKey) await warming.promise;
         if (cancelled) return last;
         const hit = warmed?.key === key ? warmed.outcome : null;
         if (hit) warmed = null;
@@ -415,6 +415,12 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true):
     setEnabled,
     warm,
     search,
+    releaseIdle(): boolean {
+      if (active || warming || enabling || !releaseOwner()) return false;
+      warmed = null;
+      current = null;
+      return true;
+    },
     observeTransfers(value: unknown): void { if (isState(value)) observe(value); },
     invalidateInputs(): void {
       warmed = null;
