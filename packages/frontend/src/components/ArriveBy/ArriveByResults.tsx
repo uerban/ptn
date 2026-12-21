@@ -16,6 +16,7 @@ import { captureCityData } from "../../services/cityData.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useGtfsDataStore } from "../../stores/gtfsDataStore.ts";
+import { useGuidanceStore } from "../../stores/guidanceStore.ts";
 import { useRoutingStore } from "../../stores/routingStore.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
 import type { ArriveBySearchState } from "../../services/temporalArriveByClient.ts";
@@ -104,6 +105,7 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
   const [attempt, setAttempt] = useState(0);
   const ownerRecoveryAttempt = useRef<number | null>(null);
   const [closest, setClosest] = useState(false);
+  const selectedForGuidance = useRef<Itinerary | null>(null);
   const originLabel = t("route.origin", "Origin");
   const destinationLabel = t("route.destination", "Destination");
 
@@ -162,6 +164,7 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
       const { prepared } = result;
       const scope = prepared.input.scope;
       const input = closest ? { ...prepared.input, objective: "closest-arrival" as const } : prepared.input;
+      const guidanceBeforeSearch = import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1" ? useGuidanceStore.getState().itinerary : null;
       const search = channel.search(input, (state) => {
         if (stale) return;
         if (state.status === "cancelled") {
@@ -180,7 +183,20 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
           if (!stale && mine === sequence) { finish(); setView({ kind: "error", message: err instanceof Error ? err.message : String(err) }); }
         });
       });
-      cancel = () => search.cancel();
+      cancel = () => {
+        search.cancel();
+        if (import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1" && useSettingsStore.getState().searchPowerMode === "battery-saver") {
+          const selected = useGuidanceStore.getState().itinerary;
+          if (selected && selected === selectedForGuidance.current && selected !== guidanceBeforeSearch) {
+            // Search unmounts after navigation starts. Its already-posted
+            // alternative selector must drain before the idle owner can close.
+            void search.done.then(() => {
+              if (useGuidanceStore.getState().itinerary === selected &&
+                  useSettingsStore.getState().searchPowerMode === "battery-saver") channel.releaseIdle();
+            });
+          }
+        }
+      };
     })().catch((err: unknown) => {
       if (!stale) { finish(); setView({ kind: "error", message: err instanceof Error ? err.message : String(err) }); }
     });
@@ -256,7 +272,11 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect, findLaterP
           .replace("{time}", deadlineText);
     body = (
       <>
-        <RouteResults itineraries={ordered.map((c) => c.itinerary)} onSelect={onSelect} loading={pending}
+        <RouteResults itineraries={ordered.map((c) => c.itinerary)}
+          onSelect={import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1" ? itinerary => {
+            selectedForGuidance.current = itinerary;
+            onSelect(itinerary);
+          } : onSelect} loading={pending}
           origin={origin} destination={destination} feedTz={tz} arriveByMs={deadlineMs}
           findDifferentPlans={view.kind === "search" && view.state.status === "complete" ? findDifferentPlans : undefined}
           findLaterPlans={view.kind === "search" && view.state.status === "complete" ? findLaterPlans : undefined} />

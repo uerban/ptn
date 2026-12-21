@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { BaseEndpoint, Itinerary } from "@pt/shared";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useGtfsDataStore } from "../../stores/gtfsDataStore.ts";
+import { useGuidanceStore } from "../../stores/guidanceStore.ts";
 import { useRoutingStore } from "../../stores/routingStore.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
 import type { PtRouterHandle } from "../../services/raptorWasm.ts";
@@ -60,7 +61,7 @@ function state(status: ArriveBySearchState["status"], options: readonly ArriveBy
     ownerMarks: { "latest-departure": null, fastest: null, "fewest-transfers": null, "least-walking": null } };
 }
 
-interface Run { input: ArriveBySearchInput; onUpdate: (s: ArriveBySearchState) => void; cancelled: boolean }
+interface Run { input: ArriveBySearchInput; onUpdate: (s: ArriveBySearchState) => void; cancelled: boolean; settle: (s: ArriveBySearchState) => void }
 let runs: Run[];
 let channel: ArriveByChannel & { warm: ReturnType<typeof vi.fn>; search: ReturnType<typeof vi.fn> };
 
@@ -71,12 +72,15 @@ function installRouter(withChannel = true): void {
     state: () => null,
     setEnabled: vi.fn(),
     observeTransfers: vi.fn(),
+    releaseIdle: vi.fn(() => true),
     warm: vi.fn(async () => "ran" as const),
     search: vi.fn((input: ArriveBySearchInput, onUpdate: (s: ArriveBySearchState) => void) => {
-      const run: Run = { input, onUpdate, cancelled: false };
+      let settle!: Run["settle"];
+      const done = new Promise<ArriveBySearchState>(resolve => { settle = resolve; });
+      const run: Run = { input, onUpdate, cancelled: false, settle };
       runs.push(run);
       onUpdate(state("pending"));
-      return { done: new Promise<ArriveBySearchState>(() => {}), cancel: () => { run.cancelled = true; } };
+      return { done, cancel: () => { run.cancelled = true; } };
     }),
   } as never;
   const router = { plan: vi.fn(), resolveTime: vi.fn(), setTransfers: vi.fn(), free: vi.fn(), isAlive: () => true,
@@ -88,11 +92,11 @@ const recommended = (arrival: string): Itinerary[] => [{
   legs: [], departureTime: arrival, arrivalTime: arrival, durationSeconds: 0, transfers: 0, walkingDistanceMeters: 0,
 }];
 
-function Page({ origin = ORIGIN, destination = DEST, page = [] as Itinerary[] }) {
+function Page({ origin = ORIGIN, destination = DEST, page = [] as Itinerary[], onSelect = () => {} }: { origin?: BaseEndpoint; destination?: BaseEndpoint; page?: Itinerary[]; onSelect?: (itinerary: Itinerary) => void }) {
   return (
     <MemoryRouter>
       <ArriveByToolbar origin={origin} destination={destination} recommended={page} recommendedInitial />
-      <ArriveByResults origin={origin} destination={destination} onSelect={() => {}}>
+      <ArriveByResults origin={origin} destination={destination} onSelect={onSelect}>
         <div data-testid="normal-results">normal</div>
       </ArriveByResults>
     </MemoryRouter>
@@ -121,6 +125,7 @@ beforeEach(() => {
   useArriveByUi.setState({ cityId: null, mode: "leave", leaveOption: "now", leaveAtMs: null, draftMs: null, edited: false, draftVersion: 0, appliedMs: null, defaults: {} });
   useRoutingStore.setState({ ranking: "fastest" });
   useSettingsStore.setState({ searchPowerMode: "balanced" });
+  useGuidanceStore.setState({ phase: "idle", itinerary: null });
   useCityStore.setState({ activeCity: { ...useCityStore.getState().activeCity, tz: TZ } });
   vi.mocked(prepareArriveBy).mockReset().mockResolvedValue({
     kind: "ready",
@@ -132,7 +137,46 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  useGuidanceStore.setState({ phase: "idle", itinerary: null });
   vi.unstubAllEnvs();
+});
+
+describe("Battery saver guidance owner retirement", () => {
+  it("releases the owner after a confirmed early selection drains", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    useSettingsStore.setState({ searchPowerMode: "battery-saver" });
+    const page = render(<Page onSelect={itinerary => useGuidanceStore.setState({ phase: "navigating", itinerary })} />);
+    chooseArriveBy();
+    fireEvent.click(screen.getByTestId("arrive-by-apply"));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    emit(state("latest", [LATEST]));
+    await waitFor(() => expect(cardTexts()).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("itinerary-card"));
+    page.unmount();
+    expect(runs[0]!.cancelled).toBe(true);
+    expect(channel.releaseIdle).not.toHaveBeenCalled();
+    await act(async () => runs[0]!.settle(state("cancelled")));
+    expect(channel.releaseIdle).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["balanced", "stopped", "unselected"] as const)("keeps the owner if guidance policy becomes %s", async (control) => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    useSettingsStore.setState({ searchPowerMode: "battery-saver" });
+    const trip = recommended("2026-10-12T10:00:00Z")[0]!;
+    const page = render(<Page onSelect={itinerary => useGuidanceStore.setState({ phase: "navigating", itinerary })} />);
+    chooseArriveBy();
+    fireEvent.click(screen.getByTestId("arrive-by-apply"));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    emit(state("latest", [LATEST]));
+    await waitFor(() => expect(cardTexts()).toHaveLength(1));
+    if (control === "unselected") useGuidanceStore.setState({ phase: "navigating", itinerary: trip });
+    else fireEvent.click(screen.getByTestId("itinerary-card"));
+    page.unmount();
+    if (control === "balanced") useSettingsStore.setState({ searchPowerMode: "balanced" });
+    if (control === "stopped") useGuidanceStore.setState({ phase: "idle", itinerary: null });
+    await act(async () => runs[0]!.settle(state("cancelled")));
+    expect(channel.releaseIdle).not.toHaveBeenCalled();
+  });
 });
 
 describe("Applied Arrive By elapsed budget", () => {
