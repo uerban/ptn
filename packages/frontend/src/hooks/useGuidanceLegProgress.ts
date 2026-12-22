@@ -41,6 +41,7 @@ export interface RideStop {
   name: string;
   lat: number;
   lon: number;
+  arrivalOffsetSecs?: number;
 }
 
 /** A step this close behind the rider counts as passed. */
@@ -243,14 +244,14 @@ export function computeRideProgress(
 }
 
 /** Resolve the selected trip's served occurrences, including merged-pattern skips. */
-function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): string[] | null {
+function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): { id: string; arrivalOffsetSecs?: number }[] | null {
   if (!leg || !leg.from.stopId || !leg.to.stopId) return null;
   const { boardStopIdx: board, alightStopIdx: alight, patternStopIds: pattern } = leg;
   if (board === undefined || alight === undefined || board < 0 || alight <= board) return null;
   if (!index || !leg.routeId || !leg.tripId) return pattern?.[board] === leg.from.stopId && pattern[alight] === leg.to.stopId
-    ? pattern.slice(board, alight + 1) : null;
+    ? pattern.slice(board, alight + 1).map(id => ({ id })) : null;
 
-  const route = leg.routeId ? index.routes[index.routeIdToIdx.get(leg.routeId) ?? -1] : undefined;
+  const route = index.routes[index.routeIdToIdx.get(leg.routeId) ?? -1];
   const candidates = (index.patternsAtStop?.get(leg.from.stopId) ?? []).map(i => index.patterns?.[i]);
   candidates.push(route);
   for (const candidate of candidates) {
@@ -259,7 +260,11 @@ function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): string[] 
         pattern.some((id, i) => id !== candidate.stopIds[i])))) continue;
     const trip = candidate.trips.find(t => t.tripId === leg.tripId);
     if (trip && trip.departureSecs[board] >= 0 && trip.departureSecs[alight] >= 0) {
-      return candidate.stopIds.slice(board, alight + 1).filter((_, i) => trip.departureSecs[board + i] >= 0);
+      return candidate.stopIds.slice(board, alight + 1).flatMap((id, i) => {
+        const pos = board + i;
+        const seconds = trip.departureSecs[pos];
+        return seconds >= 0 ? [{ id, arrivalOffsetSecs: seconds - (trip.dwellSecs?.[pos] ?? 0) - trip.departureSecs[board] }] : [];
+      });
     }
   }
   return null;
@@ -270,26 +275,25 @@ function useRideStops(leg: Leg | undefined): RideStop[] | null | "loading" {
   const cityId = useCityStore(state => state.activeCity.id);
   const revision = useCityDataStore(state => state.revision);
   const index = useGtfsDataStore(state => state.raptorIndex);
-  const ids = useMemo(() => rideStopIds(leg, index), [leg, index]);
-  const idsKey = ids ? ids.join("|") : "";
-  const key = idsKey ? JSON.stringify([cityId, revision, idsKey]) : "";
+  const occurrences = useMemo(() => rideStopIds(leg, index), [leg, index]);
+  const key = occurrences ? JSON.stringify([cityId, revision, occurrences]) : "";
   const [loaded, setLoaded] = useState<{ key: string; stops: RideStop[] | null }>({
     key: "",
     stops: null,
   });
 
   useEffect(() => {
-    if (!key) return;
+    if (!occurrences) return;
     let cancelled = false;
     captureCityData(cityId).gtfsStops
-      .bulkGet(idsKey.split("|"))
+      .bulkGet(occurrences.map(stop => stop.id))
       .then((rows) => {
         if (cancelled) return;
         const complete = rows.every((r) => r !== undefined);
         setLoaded({
           key,
           stops: complete
-            ? rows.map((r) => ({ id: r!.id, name: r!.name, lat: r!.lat, lon: r!.lon }))
+            ? rows.map((r, i) => ({ ...occurrences[i], name: r!.name, lat: r!.lat, lon: r!.lon }))
             : null,
         });
       })
@@ -299,7 +303,7 @@ function useRideStops(leg: Leg | undefined): RideStop[] | null | "loading" {
     return () => {
       cancelled = true;
     };
-  }, [key, cityId, idsKey]);
+  }, [key, cityId, occurrences]);
 
   if (!key) return null;
   return loaded.key === key ? loaded.stops : "loading";

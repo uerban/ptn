@@ -190,7 +190,6 @@
   "guidance.walk_direction": "Idź",
   "guidance.boarding_prompt": "Czy wsiadasz?",
   "guidance.rider_exit": "Zamknij tryb pasażera",
-  "dashboard.no_upcoming_connections": "Brak nadchodzących połączeń",
   "dashboard.departures_from_now": "Czas do odjazdu od teraz",
   "status.backend_loading": "Dane transportowe się ładują — odjazdy i trasy pojawią się wkrótce",
   "status.backend_unreachable": "Nie można połączyć się z serwerem — wyświetlany jest zapisany rozkład. Godziny odjazdów mogą być nieaktualne.",

@@ -66,9 +66,3 @@ export interface ConnectingDeparture {
   // prefix on the dashboard chip.
   isApproximate?: boolean;
 }
-
-export interface ConnectionAtStop {
-  stopId: string;
-  stopName: string;
-  departures: ConnectingDeparture[];
-}

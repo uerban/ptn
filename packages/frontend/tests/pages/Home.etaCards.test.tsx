@@ -223,9 +223,7 @@ vi.mock("../../src/hooks/useRiderModeDetection.ts", () => ({
   findStopContextCandidates: () => [],
 }));
 vi.mock("../../src/hooks/useMapGuidance.ts", () => ({ useMapGuidance: () => ({ zoomToLeg: vi.fn() }) }));
-vi.mock("../../src/hooks/useRiderDashboardData.ts", () => ({
-  useRiderDashboardData: () => ({ upcomingStops: [], connectingDepartures: [] }),
-}));
+
 vi.mock("../../src/config/cities.ts", () => ({
   findNearestCity: () => ({ id: "vilnius", name: "Vilnius" }),
 }));

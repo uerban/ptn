@@ -39,3 +39,22 @@ export function serviceDayFrame(unixSec: number, feedTz?: string): ServiceDayFra
     yesterdayShiftSecs: serviceDayOriginUnix(today, tz) - serviceDayOriginUnix(Number(yesterdayYmd), tz),
   };
 }
+
+/** Service-day origins for exact timetable reads, including overnight trips. */
+export function departureServiceDays(nowMs: number, feedTz: string | undefined, activeOn: (date: string) => Set<string>, includePrevious = true, latestMs = nowMs) {
+  const nowSecs = Math.floor(nowMs / 1000);
+  const frame = serviceDayFrame(nowSecs, feedTz);
+  const origin = (nowSecs - frame.nowSecs) * 1000;
+  const days = [{ origin, active: activeOn(frame.todayYmd), minSecs: 0 }];
+  if (includePrevious || frame.nowSecs < 5 * 3600) days.push({
+    origin: origin - frame.yesterdayShiftSecs * 1000, active: activeOn(frame.yesterdayYmd), minSecs: includePrevious ? 0 : 86_400,
+  });
+  if (latestMs > nowMs) {
+    const end = Math.floor(latestMs / 1000);
+    const next = serviceDayFrame(end, feedTz);
+    if (next.todayYmd !== frame.todayYmd) days.push({
+      origin: (end - next.nowSecs) * 1000, active: activeOn(next.todayYmd), minSecs: 0,
+    });
+  }
+  return days;
+}

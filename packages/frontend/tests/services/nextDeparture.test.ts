@@ -80,6 +80,45 @@ describe("makeGetNextDeparture", () => {
     });
   });
 
+  it("finds the next departure after the rider's predicted arrival and transfer floor", () => {
+    const fn = makeGetNextDeparture(makeIndex(), { getTripDelay: () => null, getReceivedAt: () => null }, () => PINNED_MS);
+    expect(fn("R1", "S2", { arrivalMs: PINNED_MS + 450_000, transferSecs: () => 120 })?.tripId).toBe("T2");
+  });
+
+  it("retains a delayed scheduled-earlier trip that becomes boardable", () => {
+    const index = makeIndex();
+    const fn = makeGetNextDeparture(index, { getTripDelay: id => id === "T1" ? { delaySeconds: 240, cancelled: false } : null, getReceivedAt: () => PINNED_MS }, () => PINNED_MS);
+    expect(fn("R1", "S2", { arrivalMs: PINNED_MS + 550_000, transferSecs: () => 120 })?.departureMs).toBe(PINNED_MS + 740_000);
+  });
+
+  it("compares effective departure times and rejects an early trip that misses the transfer floor", () => {
+    const index = makeIndex();
+    const fn = makeGetNextDeparture(index, { getTripDelay: id => id === "T1" ? { delaySeconds: -180, cancelled: false } : null, getReceivedAt: () => PINNED_MS }, () => PINNED_MS);
+    expect(fn("R1", "S2", { arrivalMs: PINNED_MS + 300_000, transferSecs: () => 120 })?.tripId).toBe("T2");
+  });
+
+  it("rejects a stale prediction and a forbidden trip-specific transfer", () => {
+    const fn = makeGetNextDeparture(makeIndex(), { getTripDelay: id => id === "T1" ? { delaySeconds: 240, cancelled: false } : null, getReceivedAt: () => PINNED_MS - 121_000 }, () => PINNED_MS);
+    expect(fn("R1", "S2", { arrivalMs: PINNED_MS + 550_000, transferSecs: () => 120 })?.tripId).toBe("T2");
+    expect(fn("R1", "S2", { arrivalMs: PINNED_MS, transferSecs: trip => trip.tripId === "T1" ? null : 120 })?.tripId).toBe("T2");
+  });
+
+  it("ranks a delayed departure scheduled before now by its effective time", () => {
+    const fn = makeGetNextDeparture(makeIndex(), {
+      getTripDelay: id => id === "T1" ? { delaySeconds: 1800, cancelled: false } : null,
+      getReceivedAt: () => PINNED_MS,
+    }, () => PINNED_MS);
+    expect(fn("R1", "S1", { arrivalMs: PINNED_MS, transferSecs: () => 120 })?.tripId).toBe("T2");
+  });
+
+  it("finds eligible departures in the next service day", () => {
+    const index = makeIndex();
+    index.routes[0].trips[0].departureSecs = [300, 600];
+    const now = new Date(2026, 5, 17, 23, 58).getTime();
+    const fn = makeGetNextDeparture(index, { getTripDelay: () => null, getReceivedAt: () => null }, () => now);
+    expect(fn("R1", "S1", { arrivalMs: now + 30_000, transferSecs: () => 120 })?.departureMs).toBe(now + 420_000);
+  });
+
   it("never offers a cancelled trip — the next one that runs instead", () => {
     const rtStore: RtStoreLite = {
       getTripDelay: (tripId) => (tripId === "T1" ? { delaySeconds: 0, cancelled: true } : null),
@@ -1024,6 +1063,9 @@ describe("makeGetNextDeparture — pattern-exact path (PR #395 follow-up)", () =
     expect(dep?.minutesUntil).toBe(3);
     // exact_times=0 is headway-based (no fixed schedule) → keep the ~ flag.
     expect(dep?.isApproximate).toBe(true);
+    const later = fn("R1", "X", { arrivalMs: PINNED_MS + 100_000, transferSecs: () => 120 });
+    expect(later?.minutesUntil).toBe(13);
+    expect(later?.isApproximate).toBe(true);
   });
 
   it("frequency exact_times=1 is a real schedule → not flagged approximate", () => {

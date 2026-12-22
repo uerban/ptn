@@ -1,9 +1,9 @@
+import { resolveActiveServicesForYmd } from "./serviceDay.ts";
 import type { FirstRideConstraint, RaptorTransitLeg, TransportMode } from "@pt/shared";
 import { effectiveTransferFloor } from "./effectiveTransferRule.ts";
-import { NEXT_DEPARTURE_FRESHNESS_WINDOW_MS, type RtStoreLite } from "./nextDeparture.ts";
+import { freshDelay as freshRtDelay, type RtStoreLite } from "./nextDeparture.ts";
 import type { RaptorIndex } from "./raptorIndex.ts";
-import { resolveActiveServicesForYmd } from "./serviceDay.ts";
-import { serviceDayFrame } from "./serviceDayFrame.ts";
+import { departureServiceDays } from "./serviceDayFrame.ts";
 
 export interface LiveTransferCandidate {
   firstRide: FirstRideConstraint & { tripId: string };
@@ -27,22 +27,11 @@ interface LiveTransferInput {
 }
 
 function freshDelay(realtime: RtStoreLite, tripId: string, nowMs: number): number | null {
-  const update = realtime.getTripDelay(tripId);
-  const receivedAt = realtime.getReceivedAt(tripId);
-  if (!update || update.cancelled || update.deleted || !Number.isFinite(update.delaySeconds) ||
-      receivedAt === null || !Number.isFinite(receivedAt) ||
-      receivedAt > nowMs || nowMs - receivedAt >= NEXT_DEPARTURE_FRESHNESS_WINDOW_MS) return null;
-  return update.delaySeconds;
+  return freshRtDelay(realtime.getTripDelay(tripId), realtime.getReceivedAt(tripId), nowMs);
 }
 
 function transferServiceDays(index: RaptorIndex, nowMs: number, feedTz: string) {
-  const nowSecs = Math.floor(nowMs / 1000);
-  const frame = serviceDayFrame(nowSecs, feedTz);
-  const todayOrigin = (nowSecs - frame.nowSecs) * 1000;
-  return [
-    { origin: todayOrigin, active: resolveActiveServicesForYmd(index.services, frame.todayYmd) },
-    { origin: todayOrigin - frame.yesterdayShiftSecs * 1000, active: resolveActiveServicesForYmd(index.services, frame.yesterdayYmd) },
-  ];
+  return departureServiceDays(nowMs, feedTz, date => resolveActiveServicesForYmd(index.services, date));
 }
 
 /** Limit optional acquisition to the two lines with eligible timetable

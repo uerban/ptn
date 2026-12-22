@@ -1,5 +1,5 @@
 import type { FrequencyWindow, RaptorIndex, RaptorIndexRoute } from "./raptorIndex.ts";
-import { resolveActiveServicesForYmd } from "./serviceDay.ts";
+import { resolveActiveServicesForYmd, firstServedDeparture } from "./serviceDay.ts";
 import { serviceDayFrame } from "./serviceDayFrame.ts";
 
 const SECS_PER_DAY = 86400;
@@ -88,14 +88,6 @@ function depInWindow(
   if (dep === undefined || dep === -1) return false;
   if (onToday && dep >= w.nowSecs && dep <= w.windowEndSecs) return true;
   return onYesterday && dep >= w.nowSecs + w.yesterdayShiftSecs && dep <= w.windowEndSecs + w.yesterdayShiftSecs;
-}
-
-/** First non-sentinel departure of a trip — the frequency template's anchor
- *  (`frequencyBoard`'s `templateFirstDepartureSecs`, tolerant of folded
- *  members whose leading columns are `-1`). */
-function firstServedDeparture(departureSecs: readonly number[]): number | undefined {
-  for (const d of departureSecs) if (d !== undefined && d !== -1) return d;
-  return undefined;
 }
 
 /** Last non-sentinel departure of a trip (see {@link firstServedDeparture}). */
