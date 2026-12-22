@@ -2,7 +2,7 @@ import { resolveActiveServicesForYmd } from "./serviceDay.ts";
 import type { FirstRideConstraint, RaptorTransitLeg, TransportMode } from "@pt/shared";
 import { effectiveTransferFloor } from "./effectiveTransferRule.ts";
 import { freshDelay as freshRtDelay, type RtStoreLite } from "./nextDeparture.ts";
-import type { RaptorIndex } from "./raptorIndex.ts";
+import type { RaptorIndex, RaptorIndexRoute } from "./raptorIndex.ts";
 import { departureServiceDays } from "./serviceDayFrame.ts";
 
 export interface LiveTransferCandidate {
@@ -35,8 +35,9 @@ function transferServiceDays(index: RaptorIndex, nowMs: number, latestMs: number
 }
 
 /** Exact boarding occurrences with at least one ordinarily usable alighting. */
-function* servedTransferTrips(index: RaptorIndex, board: string, alight: ReadonlySet<string>,
-  excludedRoutes?: ReadonlySet<string>, excludedModes?: ReadonlySet<TransportMode>) {
+function forEachServedTransferTrip(index: RaptorIndex, board: string, alight: ReadonlySet<string>,
+  excludedRoutes: ReadonlySet<string> | undefined, excludedModes: ReadonlySet<TransportMode> | undefined,
+  visit: (routeId: string, trip: RaptorIndexRoute["trips"][number], boardSecs: number, alightStopId: string, alightSecs: number) => void) {
   for (const i of index.patternsAtStop?.get(board) ?? []) {
     const pattern = index.patterns?.[i];
     if (!pattern || excludedRoutes?.has(pattern.id) || excludedModes?.has(pattern.mode)) continue;
@@ -61,7 +62,7 @@ function* servedTransferTrips(index: RaptorIndex, board: string, alight: Readonl
             alightStopId = pattern.stopIds[j];
           }
         }
-        if (alightStopId) yield { routeId: pattern.id, trip, boardSecs, alightStopId, alightSecs };
+        if (alightStopId) visit(pattern.id, trip, boardSecs, alightStopId, alightSecs);
       }
     }
   }
@@ -74,7 +75,7 @@ export function liveTransferRouteIds(index: RaptorIndex, board: string, alight: 
   latestBoardMs: number, feedTz: string): string[] {
   const routes = new Map<string, number>();
   const serviceDays = transferServiceDays(index, arrivalMs, latestBoardMs, feedTz);
-  for (const { routeId, trip, boardSecs } of servedTransferTrips(index, board, alight, excludedRoutes, excludedModes)) {
+  forEachServedTransferTrip(index, board, alight, excludedRoutes, excludedModes, (routeId, trip, boardSecs) => {
     for (const { origin, active } of serviceDays) {
       if (!active.has(trip.serviceId)) continue;
       const departure = origin + boardSecs * 1000;
@@ -82,7 +83,7 @@ export function liveTransferRouteIds(index: RaptorIndex, board: string, alight: 
       const distance = Math.abs(departure - arrivalMs);
       if (distance < (routes.get(routeId) ?? Infinity)) routes.set(routeId, distance);
     }
-  }
+  });
   return [...routes].sort(([a, aDistance], [b, bDistance]) => aDistance - bDistance || a.localeCompare(b))
     .slice(0, 2).map(([routeId]) => routeId);
 }
@@ -98,28 +99,28 @@ export function findLiveTransferCandidate(input: LiveTransferInput): LiveTransfe
 
   const serviceDays = transferServiceDays(index, nowMs, input.latestBoardMs, input.feedTz);
   let best: LiveTransferCandidate | null = null;
-  for (const { routeId, trip, boardSecs, alightStopId, alightSecs } of servedTransferTrips(
-    index, incoming.toStopId, input.alightStopIds, input.excludedRouteIds, input.excludedModes)) {
-    if (trip.tripId === incoming.tripId) continue;
-    const outgoingDelay = freshDelay(realtime, trip.tripId, nowMs);
-    if (outgoingDelay === null || outgoingDelay <= 0) continue;
-    const floor = effectiveTransferFloor(index, incoming, {
-      fromStopId: incoming.toStopId, routeId, tripId: trip.tripId,
-    }, input.minTransferSecs);
-    if (floor === null) continue;
-    for (const { origin, active } of serviceDays) {
-      if (!active.has(trip.serviceId)) continue;
-      const scheduledBoardMs = origin + boardSecs * 1000;
-      const predictedBoardMs = scheduledBoardMs + outgoingDelay * 1000;
-      if (scheduledBoardMs >= input.incomingScheduledArrivalMs + floor * 1000 ||
-          predictedBoardMs < arrivalMs + floor * 1000 || predictedBoardMs > input.latestBoardMs) continue;
-      const predictedAlightMs = origin + (alightSecs + outgoingDelay) * 1000;
-      if (best && best.predictedAlightMs <= predictedAlightMs) continue;
-      best = {
-        firstRide: { routeId, tripId: trip.tripId, boardStopId: incoming.toStopId, alightStopId },
-        scheduledBoardMs, predictedBoardMs, predictedAlightMs,
-      };
-    }
-  }
+  forEachServedTransferTrip(index, incoming.toStopId, input.alightStopIds, input.excludedRouteIds, input.excludedModes,
+    (routeId, trip, boardSecs, alightStopId, alightSecs) => {
+      if (trip.tripId === incoming.tripId) return;
+      const outgoingDelay = freshDelay(realtime, trip.tripId, nowMs);
+      if (outgoingDelay === null || outgoingDelay <= 0) return;
+      const floor = effectiveTransferFloor(index, incoming, {
+        fromStopId: incoming.toStopId, routeId, tripId: trip.tripId,
+      }, input.minTransferSecs);
+      if (floor === null) return;
+      for (const { origin, active } of serviceDays) {
+        if (!active.has(trip.serviceId)) continue;
+        const scheduledBoardMs = origin + boardSecs * 1000;
+        const predictedBoardMs = scheduledBoardMs + outgoingDelay * 1000;
+        if (scheduledBoardMs >= input.incomingScheduledArrivalMs + floor * 1000 ||
+            predictedBoardMs < arrivalMs + floor * 1000 || predictedBoardMs > input.latestBoardMs) continue;
+        const predictedAlightMs = origin + (alightSecs + outgoingDelay) * 1000;
+        if (best && best.predictedAlightMs <= predictedAlightMs) continue;
+        best = {
+          firstRide: { routeId, tripId: trip.tripId, boardStopId: incoming.toStopId, alightStopId },
+          scheduledBoardMs, predictedBoardMs, predictedAlightMs,
+        };
+      }
+    });
   return best;
 }
