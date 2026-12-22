@@ -40,19 +40,25 @@ function* servedTransferTrips(index: RaptorIndex, board: string, alight: Readonl
   for (const i of index.patternsAtStop?.get(board) ?? []) {
     const pattern = index.patterns?.[i];
     if (!pattern || excludedRoutes?.has(pattern.id) || excludedModes?.has(pattern.mode)) continue;
+    const boards: number[] = [];
+    const targets: number[] = [];
+    for (const [position, id] of pattern.stopIds.entries()) {
+      if (id === board) boards.push(position);
+      else if (alight.has(id)) targets.push(position);
+    }
     for (const trip of pattern.trips) {
       if (index.frequenciesByTrip?.has(trip.ptbTripIdx!)) continue;
-      for (const [position, stopId] of pattern.stopIds.entries()) {
+      for (const position of boards) {
         const boardSecs = trip.departureSecs[position];
-        if (stopId !== board || trip.pickupTypes?.[position] || !Number.isFinite(boardSecs) || boardSecs < 0) continue;
+        if (trip.pickupTypes?.[position] || !Number.isFinite(boardSecs) || boardSecs < 0) continue;
         let alightSecs = Infinity;
         let alightStopId: string | undefined;
-        for (let j = position + 1; j < pattern.stopIds.length; j++) {
-          const id = pattern.stopIds[j];
+        for (const j of targets) {
+          if (j <= position) continue;
           const secs = trip.departureSecs[j] - (trip.dwellSecs?.[j] ?? 0);
-          if (id !== board && alight.has(id) && !trip.dropOffTypes?.[j] && secs >= boardSecs && secs < alightSecs) {
+          if (!trip.dropOffTypes?.[j] && secs >= boardSecs && secs < alightSecs) {
             alightSecs = secs;
-            alightStopId = id;
+            alightStopId = pattern.stopIds[j];
           }
         }
         if (alightStopId) yield { routeId: pattern.id, trip, boardSecs, alightStopId, alightSecs };
