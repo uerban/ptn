@@ -54,6 +54,8 @@ export interface GuidanceSnapshot {
 export interface UpcomingStop {
   name: string;
   id: string;
+  /** Ordinary alighting is unavailable on this selected trip occurrence. */
+  alightingRestricted?: boolean;
 }
 
 export interface ConnectingDeparture {

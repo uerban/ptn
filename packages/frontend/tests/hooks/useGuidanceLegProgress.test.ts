@@ -327,7 +327,7 @@ describe("useGuidanceLegProgress — ride progress from the leg's stops", () => 
     const pattern = {
       id: ride.routeId!, shortName: "3", mode: "BUS" as const,
       stopIds: ["s1", "s2", "skip", "s3"],
-      trips: [{ tripId: ride.tripId!, serviceId: "s", headsign: "Charlie", departureSecs: [72180, 72300, -1, 72600] }],
+      trips: [{ tripId: ride.tripId!, serviceId: "s", headsign: "Charlie", departureSecs: [72180, 72300, -1, 72600], dwellSecs: [0, 30, 0, 0], dropOffTypes: [0, 1, 0, 0] }],
     };
     const index: RaptorIndex = {
       routes: [pattern], routeIdToIdx: new Map([[pattern.id, 0]]), routesAtStop: new Map(), services: new Map(),
@@ -337,10 +337,13 @@ describe("useGuidanceLegProgress — ride progress from the leg's stops", () => 
     try {
       useGtfsDataStore.setState({ raptorIndex: index });
       navigate({ ...itinerary, legs: [{ ...ride, patternStopIds: patternsEnabled ? pattern.stopIds : undefined, alightStopIdx: 3, intermediateStops: 2 }] });
-      const { rerender } = renderHook(({ pos }) => useGuidanceLegProgress(pos, 8), {
+      const { rerender, result } = renderHook(({ pos }) => useGuidanceLegProgress(pos, 8), {
         initialProps: { pos: { lat: 54.68, lon: 25.2501 } },
       });
       await waitFor(() => expect(useGuidanceStore.getState().transitProgress?.stopsRemaining).toBe(2));
+      expect(result.current).toMatchObject([
+        { id: "s1" }, { id: "s2", arrivalOffsetSecs: 90, alightingRestricted: true }, { id: "s3", alightingRestricted: false },
+      ]);
       act(() => useGuidanceStore.getState().enterRiderMode("navigation", ride.tripId!));
       rerender({ pos: { lat: 54.68, lon: 25.264 } });
       await waitFor(() => expect(useGuidanceStore.getState().transitProgress?.stopsRemaining).toBe(1));

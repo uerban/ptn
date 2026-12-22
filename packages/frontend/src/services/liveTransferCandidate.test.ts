@@ -54,6 +54,20 @@ it.each([
   expect(discover(overrides)).toBeNull();
 });
 
+it.each([1, 2, 3])("rejects a live offer with restricted pickup or drop-off type %i", type => {
+  const trip = pattern.trips[0];
+  try {
+    trip.pickupTypes = [type, 0];
+    expect(discover()).toBeNull();
+    trip.pickupTypes = [0, 0];
+    trip.dropOffTypes = [0, type];
+    expect(discover()).toBeNull();
+  } finally {
+    delete trip.pickupTypes;
+    delete trip.dropOffTypes;
+  }
+});
+
 it("prioritizes timetable proximity before capping live route acquisition", () => {
   const makePattern = (id: string, boardSecs: number): RaptorIndexRoute => ({
     ...pattern, id, trips: [{ ...pattern.trips[0], departureSecs: [boardSecs, boardSecs + 240] }],

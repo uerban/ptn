@@ -48,7 +48,7 @@ export function liveTransferRouteIds(index: RaptorIndex, board: string, alight: 
       if (stopId !== board || !pattern.stopIds.slice(position + 1).some(stop => stop !== board && alight.has(stop))) continue;
       for (const trip of pattern.trips) {
         const seconds = trip.departureSecs[position];
-        if (!Number.isFinite(seconds) || seconds < 0 || trip.pickupTypes?.[position] === 1) continue;
+        if (!Number.isFinite(seconds) || seconds < 0 || trip.pickupTypes?.[position]) continue;
         for (const { origin, active } of serviceDays) {
           if (!active.has(trip.serviceId)) continue;
           const departure = origin + seconds * 1000;
@@ -88,7 +88,7 @@ export function findLiveTransferCandidate(input: LiveTransferInput): LiveTransfe
       if (floor === null) continue;
       for (const [board, stopId] of pattern.stopIds.entries()) {
         const boardSecs = trip.departureSecs[board];
-        if (stopId !== incoming.toStopId || trip.pickupTypes?.[board] === 1 ||
+        if (stopId !== incoming.toStopId || trip.pickupTypes?.[board] ||
             !Number.isFinite(boardSecs) || boardSecs < 0) continue;
         for (const { origin, active } of serviceDays) {
           if (!active.has(trip.serviceId)) continue;
@@ -100,7 +100,7 @@ export function findLiveTransferCandidate(input: LiveTransferInput): LiveTransfe
             const alightStopId = pattern.stopIds[alight];
             const alightSecs = trip.departureSecs[alight] - (trip.dwellSecs?.[alight] ?? 0);
             if (alightStopId === stopId || !input.alightStopIds.has(alightStopId) ||
-                trip.dropOffTypes?.[alight] === 1 || !Number.isFinite(alightSecs) || alightSecs < boardSecs) continue;
+                trip.dropOffTypes?.[alight] || !Number.isFinite(alightSecs) || alightSecs < boardSecs) continue;
             const predictedAlightMs = origin + (alightSecs + outgoingDelay) * 1000;
             if (best && best.predictedAlightMs <= predictedAlightMs) continue;
             best = {

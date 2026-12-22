@@ -46,6 +46,18 @@ describe("resolveConnectingDepartures", () => {
     result.forEach((c: ConnectingDeparture[]) => expect(c).toHaveLength(2));
   });
 
+  it("keeps a restricted stop in the sequence but skips its departure lookup", () => {
+    const reader = vi.fn().mockReturnValue({ minutesUntil: 5, routeShortName: "R1", headsign: "Destination" });
+    const stops = [
+      { name: "Restricted", id: "s3", alightingRestricted: true },
+      { name: "Permitted", id: "s3" },
+    ];
+    const result = resolveConnectingDepartures(stops, "r1", mockRaptorIndex, reader);
+    expect(result.map(connection => connection.length)).toEqual([0, 1]);
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(reader.mock.calls[0][1]).toBe(stops[1]);
+  });
+
   it("excludes the current route from connections", () => {
     const upcomingStops: UpcomingStop[] = [{ name: "Stop A", id: "s3" }];
     const singleRouteIndex = {

@@ -189,7 +189,8 @@ export function makeGetNextDeparture(
         .filter(p => p.stopIds.includes(stopId)).map(p => p.headsign)) : null;
       for (const trip of pattern.trips) {
         if (headsigns && !headsigns.has(trip.headsign)) continue;
-        if (!approximate && (trip.departureSecs[position] < 0 || trip.pickupTypes?.[position] === 1)) continue;
+        const pickup = trip.pickupTypes?.[position];
+        if (!approximate && (trip.departureSecs[position] < 0 || pickup === 1 || (constraint && pickup))) continue;
         const update = rtStore?.getTripDelay(trip.tripId);
         if (update?.cancelled || update?.deleted) continue;
         const delay = update ? freshDelay(update, rtStore!.getReceivedAt(trip.tripId), nowMs, !constraint) ?? 0 : 0;

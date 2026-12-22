@@ -99,7 +99,7 @@ export function RiderDashboard({
                   </div>
 
                   {/* Connecting departures at this stop */}
-                  {connections && (
+                  {connections && !stop.alightingRestricted && (
                     <div
                       data-testid={`connecting-departures-${stop.id}`}
                       className="mt-1 flex flex-wrap gap-1.5"

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Leg, LatLon, WalkingProgress, TransitProgress } from "@pt/shared";
+import type { Leg, LatLon, WalkingProgress, TransitProgress, UpcomingStop } from "@pt/shared";
 import { DEFAULT_WALK_SPEED_MPS, LEG_ARRIVAL_RADIUS_M } from "@pt/shared/constants";
 import { riderWalkSpeedMps } from "@pt/shared/routing";
 import {
@@ -36,9 +36,7 @@ const BOARDING_GRACE_MS = 60_000;
 const RIDE_OFF_ROUTE_M = 300;
 
 /** A stop of the current ride, boarding to alighting, in order. */
-export interface RideStop {
-  id: string;
-  name: string;
+export interface RideStop extends UpcomingStop {
   lat: number;
   lon: number;
   arrivalOffsetSecs?: number;
@@ -244,7 +242,7 @@ export function computeRideProgress(
 }
 
 /** Resolve the selected trip's served occurrences, including merged-pattern skips. */
-function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): { id: string; arrivalOffsetSecs?: number }[] | null {
+function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): { id: string; arrivalOffsetSecs?: number; alightingRestricted?: boolean }[] | null {
   if (!leg || !leg.from.stopId || !leg.to.stopId) return null;
   const { boardStopIdx: board, alightStopIdx: alight, patternStopIds: pattern } = leg;
   if (board === undefined || alight === undefined || board < 0 || alight <= board) return null;
@@ -263,7 +261,7 @@ function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): { id: str
       return candidate.stopIds.slice(board, alight + 1).flatMap((id, i) => {
         const pos = board + i;
         const seconds = trip.departureSecs[pos];
-        return seconds >= 0 ? [{ id, arrivalOffsetSecs: seconds - (trip.dwellSecs?.[pos] ?? 0) - trip.departureSecs[board] }] : [];
+        return seconds >= 0 ? [{ id, arrivalOffsetSecs: seconds - (trip.dwellSecs?.[pos] ?? 0) - trip.departureSecs[board], alightingRestricted: Boolean(trip.dropOffTypes?.[pos]) }] : [];
       });
     }
   }

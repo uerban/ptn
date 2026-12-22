@@ -21,7 +21,7 @@ export function resolveConnectingDepartures(
   raptorIndex: RaptorIndex,
   getDeparture: DepartureReader
 ): ConnectingDeparture[][] {
-  return upcomingStops.map(stop =>
+  return upcomingStops.map(stop => stop.alightingRestricted ? [] :
     (raptorIndex.routesAtStop.get(stop.id) ?? []).flatMap(i => {
       const route = raptorIndex.routes[i];
       const dep = route.id === currentRouteId ? null : getDeparture(route, stop);

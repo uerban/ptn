@@ -55,6 +55,15 @@ describe("RiderDashboard connecting-departures", () => {
     expect(empty.textContent).toMatch(/no upcoming/i);
   });
 
+  it("shows a restricted served stop without departure chips or empty departure text", () => {
+    const props = makePropsWithDepartures([]);
+    const { getByText, queryByTestId } = render(<RiderDashboard {...props}
+      upcomingStops={[{ id: "S2", name: "Restricted stop", alightingRestricted: true }]} />);
+    expect(getByText("Restricted stop")).toBeVisible();
+    expect(queryByTestId("connecting-departures-S2")).toBeNull();
+    expect(queryByTestId("dashboard-no-upcoming")).toBeNull();
+  });
+
   it("renders a `~` prefix and an approximate aria-label when isApproximate is true", () => {
     // Return-only stops on bidirectional routes carry positional minute
     // counts (per-stop departure column is unknown). The dashboard chip

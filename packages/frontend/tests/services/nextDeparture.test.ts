@@ -119,6 +119,14 @@ describe("makeGetNextDeparture", () => {
     expect(fn("R1", "S1", { arrivalMs: now + 30_000, transferSecs: () => 120 })?.departureMs).toBe(now + 420_000);
   });
 
+  it.each([1, 2, 3])("excludes pickup type %i from a feasible connection", pickupType => {
+    const index = makeIndex();
+    index.routes[0].trips[0].pickupTypes = [0, pickupType];
+    const fn = makeGetNextDeparture(index, null, () => PINNED_MS);
+    expect(fn("R1", "S2", { arrivalMs: PINNED_MS, transferSecs: () => 120 })?.tripId).toBe("T2");
+    expect(fn("R1", "S2")?.tripId).toBe(pickupType === 1 ? "T2" : "T1");
+  });
+
   it("never offers a cancelled trip — the next one that runs instead", () => {
     const rtStore: RtStoreLite = {
       getTripDelay: (tripId) => (tripId === "T1" ? { delaySeconds: 0, cancelled: true } : null),
