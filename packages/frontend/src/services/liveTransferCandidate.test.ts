@@ -81,3 +81,47 @@ it("prioritizes timetable proximity before capping live route acquisition", () =
   expect(choose()).toEqual(["close", "next"]);
   expect(choose(["close"])).toEqual(["next", "far"]);
 });
+
+it("does not spend capped realtime requests on trips that cannot serve a target platform", () => {
+  const makePattern = (id: string, boardSecs: number, extra: Partial<RaptorIndexRoute["trips"][number]> = {}): RaptorIndexRoute => ({
+    ...pattern, id, trips: [{ ...pattern.trips[0], departureSecs: [boardSecs, boardSecs + 240], ...extra }],
+  });
+  const patterns = [
+    makePattern("skips", 55_080, { departureSecs: [55_080, -1] }),
+    makePattern("restricted", 55_081, { dropOffTypes: [0, 2] }),
+    makePattern("frequency", 55_082, { ptbTripIdx: 7 }),
+    makePattern("valid", 55_000),
+    makePattern("other", 54_990),
+  ];
+  const feed = { ...index, patterns, patternsAtStop: new Map([["5264", [0, 1, 2, 3, 4]]]),
+    frequenciesByTrip: new Map([[7, [{ tripIdx: 7, startSecs: 55_000, endSecs: 56_000, headwaySecs: 300, exactTimes: 0 as const }]]]) };
+  expect(liveTransferRouteIds(feed, "5264", new Set(["683"]), new Set(), new Set(),
+    scheduled, scheduled + 600_000, "Europe/Vilnius")).toEqual(["valid", "other"]);
+});
+
+it("finds a delayed next-service-day departure crossing local midnight", () => {
+  const midnight = Date.parse("2026-11-20T22:00:00Z");
+  const nextPattern: RaptorIndexRoute = { ...pattern, trips: [
+    { ...pattern.trips[0], serviceId: "sat", departureSecs: [0, 240] },
+  ] };
+  const midnightIndex: RaptorIndex = {
+    ...index, patterns: [nextPattern], routes: [nextPattern],
+    services: new Map([["sat", {
+      serviceId: "sat", days: [false, false, false, false, false, true, false],
+      startDate: "20261101", endDate: "20261130", exceptions: {},
+    }]]),
+  };
+  const at = midnight - 60_000;
+  const incomingScheduledArrival = midnight + 60_000;
+  expect(findLiveTransferCandidate({
+    index: midnightIndex, incoming: { routeId: "incoming", tripId: "incoming", toStopId: "5264" },
+    realtime: {
+      getTripDelay: id => ({ delaySeconds: id === "incoming" ? -30 : 150, cancelled: false }),
+      getReceivedAt: () => at - 20_000,
+    },
+    incomingScheduledArrivalMs: incomingScheduledArrival, alightStopIds: new Set(["683"]),
+    minTransferSecs: 120, feedTz: "Europe/Vilnius", nowMs: at, latestBoardMs: midnight + 600_000,
+  })?.predictedBoardMs).toBe(midnight + 150_000);
+  expect(liveTransferRouteIds(midnightIndex, "5264", new Set(["683"]), new Set(), new Set(),
+    midnight - 10_000, midnight + 600_000, "Europe/Vilnius")).toEqual([pattern.id]);
+});

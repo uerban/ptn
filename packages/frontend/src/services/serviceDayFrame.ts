@@ -41,7 +41,7 @@ export function serviceDayFrame(unixSec: number, feedTz?: string): ServiceDayFra
 }
 
 /** Service-day origins for exact timetable reads, including overnight trips. */
-export function departureServiceDays(nowMs: number, feedTz: string | undefined, activeOn: (date: string) => Set<string>, includePrevious = true, latestMs = nowMs) {
+export function departureServiceDays(nowMs: number, feedTz: string | undefined, activeOn: (date: string) => Set<string>, latestMs = nowMs, includePrevious = true) {
   const nowSecs = Math.floor(nowMs / 1000);
   const frame = serviceDayFrame(nowSecs, feedTz);
   const origin = (nowSecs - frame.nowSecs) * 1000;

@@ -181,7 +181,7 @@ export function makeGetNextDeparture(
     const arrivalMs = Math.max(nowMs, constraint?.arrivalMs ?? nowMs);
     if (!Number.isFinite(arrivalMs)) return null;
     const latestMs = constraint ? arrivalMs + 90 * 60_000 : Infinity;
-    const days = departureServiceDays(arrivalMs, feedTz, activeOn, !!constraint, constraint ? latestMs : arrivalMs);
+    const days = departureServiceDays(arrivalMs, feedTz, activeOn, constraint ? latestMs : arrivalMs, !!constraint);
 
     let best: NextDeparture | null = null;
     const scan = (pattern: RaptorIndexRouteLite, position: number, approximate: boolean) => {
