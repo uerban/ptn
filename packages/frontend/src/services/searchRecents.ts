@@ -21,7 +21,7 @@ export function recencyBoost(usedAt: number, now: number): number {
  * `confidence` stays the 0..1 match component; the recency boost lives in `score` ONLY.
  * `_hint` is currently ignored (forward-compat seam for future proximity scoring).
  */
-export function recentToCandidate(ref: RecentRef, nq: string, _hint: LatLon | null, now: number): RecentableSuggestion | null {
+export function recentToCandidate(ref: RecentRef, nq: string, _hint: LatLon | null, now: number): SearchSuggestion | null {
   const base = ref.base;
   if (base.kind === "mappoint" && !base.label) return null; // D3: label-less raw coords
   const label = base.kind === "stop" ? base.name : base.label;
@@ -33,6 +33,11 @@ export function recentToCandidate(ref: RecentRef, nq: string, _hint: LatLon | nu
 
   if (base.kind === "stop") {
     return { kind: "stop", stopId: base.stopId, name: base.name, lat: base.lat, lon: base.lon, score: match + boost, recent: marker };
+  }
+  if (base.kind === "stopGroup") {
+    const stopIds = [...base.stopIds];
+    return { kind: "stopGroup", groupId: `recent:${JSON.stringify([...stopIds].sort())}`,
+      name: label, lat: base.lat, lon: base.lon, stopIds, stopCount: stopIds.length, score: match + boost, recent: marker };
   }
   // geocoded OR labeled mappoint → geocoded-arm row with a synthetic `recent:` identity.
   return {
@@ -48,13 +53,8 @@ export function recentToCandidate(ref: RecentRef, nq: string, _hint: LatLon | nu
  *  just under (never at) the sibling it must not outrank. */
 const DOMINANCE_EPSILON = 1e-6;
 
-/** The suggestion arms that carry a `recent?` marker (stop + geocoded — NOT
- *  stopGroup). Used to narrow before reading/assigning `recent`. */
-type RecentableSuggestion = Extract<SearchSuggestion, { kind: "stop" | "geocoded" }>;
-
-/** Read the `recent` marker if the arm carries one (stopGroup never does). */
 function recentOf(s: SearchSuggestion): RecentMarker | undefined {
-  return s.kind === "stopGroup" ? undefined : s.recent;
+  return s.recent;
 }
 
 /**
@@ -115,8 +115,7 @@ export function mergeRecentsIntoCandidates(live: SearchSuggestion[], recents: Se
       if (s.score > gate + DOMINANCE_EPSILON) cap = Math.min(cap, s.score - DOMINANCE_EPSILON);
     }
     if (idx >= 0) {
-      // sameRecentPlace only matches stop/geocoded, so out[idx] carries `recent`.
-      const hit = out[idx] as RecentableSuggestion;
+      const hit = out[idx];
       const lifted = Math.max(hit.score, Math.min(hit.score + boost, cap));
       out[idx] = { ...hit, recent: marker, score: lifted };
     } else {
@@ -128,6 +127,7 @@ export function mergeRecentsIntoCandidates(live: SearchSuggestion[], recents: Se
 
 function sameRecentPlace(a: SearchSuggestion, b: SearchSuggestion): boolean {
   if (a.kind === "stop" && b.kind === "stop") return a.stopId === b.stopId;
+  if (a.kind === "stopGroup" && b.kind === "stopGroup") return a.stopIds.length === b.stopIds.length && a.stopIds.every(id => b.stopIds.includes(id));
   if (a.kind === "geocoded" && b.kind === "geocoded" && b.poiIdentity.startsWith("recent:")) {
     const nameSim = nameMatchScore(normalizeQuery(a.label), b.label) > 0 || nameMatchScore(normalizeQuery(b.label), a.label) > 0;
     return nameSim && haversineMeters(a.lat, a.lon, b.lat, b.lon) <= RECENT_DEDUP_METERS;

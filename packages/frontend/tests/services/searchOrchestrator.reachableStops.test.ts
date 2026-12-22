@@ -29,7 +29,9 @@ describe("SearchOrchestrator.reachableStops", () => {
     let planned: RaptorQuery | null = null;
     const osrm = { isReady: () => false, table: vi.fn(), init: vi.fn(async () => { throw new Error("no osrm"); }) };
     const captures: ReachCapture[] = [];
+    const directWalkRoute = vi.fn();
     const config: SearchConfig = {
+      directWalkRoute,
       reachCapture: record => captures.push(record),
       raptorIndex: index, allStops, getDelay: () => null, cityId: "vilnius", feedTz: "Europe/Vilnius",
       osrm: osrm as never, runToCatch: true,
@@ -44,11 +46,12 @@ describe("SearchOrchestrator.reachableStops", () => {
     await orchestrator.search({ ...query, departureTime: new Date("2026-10-12T08:00:00+03:00"), ranking: "fastest" });
     expect(osrm.init).toHaveBeenCalledTimes(2);
     expect(planned).not.toBeNull();
+    expect(directWalkRoute).not.toHaveBeenCalled();
     const walks = (stops: { stopId: string; walkSecs: number }[]) => stops.map((s) => ({ stopId: s.stopId, walkSecs: s.walkSecs }));
     expect(walks(entryStops)).toEqual(planned!.entryStops);
     expect(walks(exitStops)).toEqual(planned!.exitStops);
     expect(entryStops.map((s) => s.stopId)).toEqual(["S1", "S2"]);
-    expect(exitStops.find((s) => s.stopId === "S4")?.walkSecs).toBe(0);
+    expect(exitStops).toEqual([{ stopId: "S4", walkSecs: 0, distanceMeters: 0 }]);
     expect(entryStops.concat(exitStops).some((s) => s.stopId === "FAR")).toBe(false);
   });
 });

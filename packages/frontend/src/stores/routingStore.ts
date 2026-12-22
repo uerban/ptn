@@ -285,7 +285,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       };
 
       if (originStops.length === 0 || destStops.length === 0) {
-        const route = await optionalPedestrianRoute(() => config.directWalkRoute!(endpointCoord(origin), endpointCoord(destination)));
+        const route = origin.kind !== "stopGroup" && destination.kind !== "stopGroup" && await optionalPedestrianRoute(() => config.directWalkRoute!(endpointCoord(origin), endpointCoord(destination)));
         if (!isCurrent()) return;
         data.assertCurrent();
         if (!route) {

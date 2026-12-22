@@ -59,8 +59,7 @@ export function __resetSearchModeAccessorForTests(): void {
 /** Recents marker carried by a suggestion that originated from (or matched) a
  *  recorded recent place. Drives the "Recent" badge in the suggestion row and the
  *  age-decay recency boost in searchRecents.ts. Lives on the `stop` and `geocoded`
- *  arms only (a stopGroup is never a recent — a stopGroup recent pick is recorded
- *  as a labeled mappoint → surfaced via the geocoded arm). */
+ *  and stop-area arms. */
 export type RecentMarker = { usedAt: number; usedAsOrigin: boolean };
 
 export type SearchSuggestion =
@@ -84,6 +83,7 @@ export type SearchSuggestion =
        *  seed every sibling (resolveToEntryStops / the orchestrator force-in). */
       stopIds: string[];
       score: number;
+      recent?: RecentMarker;
     }
   | {
       kind: "geocoded";
@@ -532,8 +532,8 @@ export async function searchSuggestionsStream(
     }
     // recents already live inside bestN from computeInitial; re-merge so a NEW landed
     // live POI that matches a recent collapses (proximity/name) rather than duplicating.
-    // `isRecentRow` narrows past the stopGroup arm (which carries no `recent`).
-    const isRecentRow = (s: SearchSuggestion): boolean => s.kind !== "stopGroup" && s.recent !== undefined;
+    // Group recents retain their member-set identity in the same merge.
+    const isRecentRow = (s: SearchSuggestion): boolean => s.recent !== undefined;
     const recents = bestN.filter(isRecentRow);
     const fresh = mergeRecentsIntoCandidates([...bestN.filter((s) => !isRecentRow(s)), ...scored], recents, Date.now());
     return finalize(fresh, cb.isListboxFocused?.() === true);

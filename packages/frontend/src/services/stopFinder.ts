@@ -54,6 +54,11 @@ export interface FindStopsOptions {
   osmLookup?: OsmTransferLookup;
 }
 
+/** Walking within an abstract stop area is unspecified. Seed its members only. */
+export function abstractStopArea(stopIds: readonly string[]): ReachableStop[] {
+  return [...new Set(stopIds)].map(stopId => ({ stopId, walkSecs: 0, distanceMeters: 0 }));
+}
+
 /**
  * Equirectangular approximation of distance between two points in meters.
  * Accurate enough for short distances (< 10km).

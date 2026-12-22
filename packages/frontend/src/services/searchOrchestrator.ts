@@ -123,10 +123,8 @@ export interface SearchQuery {
   /** Stop id for the destination endpoint; same contract as `originStopId`. */
   destStopId?: string;
   /**
-   * Opaque stop ids forced into the entry reachable-set at walkSecs:0 (e.g. a
-   * tapped stop group's members). NOTE the plural vs `originStopId` (singular):
-   * the singular tunes transfer-table accuracy; this plural OVERRIDES the walk
-   * time to 0. Forwarded verbatim to `findReachableStops`.
+   * Abstract stop-area member IDs. Only these platforms are seeded at zero
+   * access cost when no specific platform is supplied.
    */
   originStopIds?: string[];
   /** Same as `originStopIds`, for the exit side. */
@@ -251,7 +249,7 @@ export class SearchOrchestrator {
     const [entryStops, exitStops] = await Promise.all([
       captureReachableStops(
         query.origin, allStops,
-        { ...baseIsoOptions, originStopId: query.originStopId, originStopIds: query.originStopIds, role: "origin" },
+        { ...baseIsoOptions, originStopId: query.originStopId, originStopIds: query.originStopIds, abstractGroup: true, role: "origin" },
         osrm, this.config.mobilityProfile, trace ? record => {trace.reach("entry", record); this.config.reachCapture?.(record);} : this.config.reachCapture,
       ),
       // Exit walk goes "candidate stop → destination" — pass destStopId
@@ -262,7 +260,7 @@ export class SearchOrchestrator {
       // (Dijkstra is; OSRM with its foot profile may not be).
       captureReachableStops(
         query.destination, allStops,
-        { ...baseIsoOptions, destStopId: query.destStopId, destStopIds: query.destStopIds, role: "destination" },
+        { ...baseIsoOptions, destStopId: query.destStopId, destStopIds: query.destStopIds, abstractGroup: true, role: "destination" },
         osrm, this.config.mobilityProfile, trace ? record => {trace.reach("exit", record); this.config.reachCapture?.(record);} : this.config.reachCapture,
       ),
     ]);
@@ -348,7 +346,8 @@ export class SearchOrchestrator {
     // A diverse portfolio only needs a probe when it lacks an identified direct ride.
     if (!direct && directAlternative && directAlternative.shownRoutes.length > 1) return [];
     const firstRide = query.firstRide ?? direct;
-    const pedestrianRoute = this.config.directWalkRoute
+    const abstractGroup = (query.originStopIds && !query.originStopId) || (query.destStopIds && !query.destStopId);
+    const pedestrianRoute = !abstractGroup && this.config.directWalkRoute
       ? await optionalPedestrianRoute(() => this.config.directWalkRoute!(query.origin, query.destination)) : null;
     assertCurrent?.();
     trace?.direct(pedestrianRoute);

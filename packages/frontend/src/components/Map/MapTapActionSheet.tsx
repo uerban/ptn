@@ -131,9 +131,9 @@ export function MapTapActionSheet({ picker }: {
   function handleUseNearest(role: "origin" | "destination") {
     if (!nearest) return;
     const endpoint: BaseEndpoint = {
-      kind: "stop",
-      stopId: nearest.stopId,
-      name: nearest.group.name,
+      kind: "stopGroup",
+      stopIds: nearest.group.stopIds,
+      label: nearest.group.name,
       lat: nearest.group.lat,
       lon: nearest.group.lon,
     };
@@ -181,7 +181,7 @@ export function MapTapActionSheet({ picker }: {
 
   const tappedLabel = t("mapTap.row.tapped", "Use tapped point");
   const nearestLabel = nearest
-    ? t("mapTap.row.nearest", "Use nearest stop: {name}").replace(
+    ? t("mapTap.row.nearestArea", "Use nearest stop area: {name}").replace(
         "{name}",
         nearest.group.name,
       )
@@ -407,19 +407,16 @@ function pickNearestStopGroup(
   lon: number,
   snapRadiusMeters: number,
   groups: StopGroupRecord[],
-): { group: StopGroupRecord; stopId: string; distance: number } | null {
+): { group: StopGroupRecord; distance: number } | null {
   if (snapRadiusMeters <= 0 || groups.length === 0) return null;
 
   let nearest: { group: StopGroupRecord; distance: number } | null = null;
   for (const group of groups) {
     const d = distanceMeters(lat, lon, group.lat, group.lon);
-    if (d <= snapRadiusMeters && (!nearest || d < nearest.distance)) {
+    if (group.stopIds.length && d <= snapRadiusMeters && (!nearest || d < nearest.distance)) {
       nearest = { group, distance: d };
     }
   }
 
-  if (!nearest) return null;
-  const stopId = nearest.group.stopIds[0];
-  if (!stopId) return null;
-  return { group: nearest.group, stopId, distance: nearest.distance };
+  return nearest;
 }

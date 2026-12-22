@@ -1,6 +1,6 @@
 import type { BaseEndpoint, MobilityProfile } from "@pt/shared";
 import {riderWalkSpeedMps} from "@pt/shared/routing";
-import { findStopsInWalkingBudget, type OsmTransferLookup, type ReachableStop } from "./stopFinder.ts";
+import { abstractStopArea, findStopsInWalkingBudget, type OsmTransferLookup, type ReachableStop } from "./stopFinder.ts";
 
 export interface ResolveOptions {
   maxWalkSecs: number;
@@ -46,6 +46,8 @@ export function resolveToEntryStops(
   stops: StopLocation[],
   opts: ResolveOptions,
 ): ReachableStop[] {
+  // An abstract stop area specifies its platforms, not a rider's position.
+  if (ep.kind === "stopGroup") return abstractStopArea(ep.stopIds);
   const endpointStopId = ep.kind === "stop" ? ep.stopId : undefined;
   const role = opts.role ?? "origin";
   const speed = riderWalkSpeedMps(opts.mobilityProfile ?? "default", opts.walkSpeedMps);
@@ -62,20 +64,6 @@ export function resolveToEntryStops(
       osmLookup: opts.osmLookup,
     },
   );
-  if (ep.kind === "stopGroup") {
-    // Force EVERY member to walkSecs:0 (rider is "at the group" and walks the
-    // last metres to whichever sibling the route serves), then append radius
-    // neighbours minus the members so a member isn't duplicated with a non-zero
-    // haversine walk.
-    const members = new Set(ep.stopIds);
-    const forced = ep.stopIds.map((stopId) => ({
-      stopId,
-      walkSecs: 0,
-      distanceMeters: 0,
-    }));
-    const rest = nearby.filter((s) => !members.has(s.stopId));
-    return [...forced, ...rest];
-  }
   if (ep.kind === "stop") {
     const already = nearby.some((s) => s.stopId === ep.stopId);
     return already

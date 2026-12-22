@@ -62,6 +62,7 @@ import { savePlace } from "../services/saves.ts";
 import { RecentRow } from "../components/Search/RecentRow.tsx";
 import { RecentNotice, type RecentNoticeState } from "../components/Search/RecentNotice.tsx";
 import { VehicleFilters, type VehicleFilter } from "../components/Search/VehicleFilters.tsx";
+import { StopAreaPlatform } from "../components/Search/StopAreaAccess.tsx";
 import { SortChip } from "../components/Search/SortChip.tsx";
 import { ArriveByResults, ArriveByToolbar, useAppliedArriveBy } from "../components/ArriveBy/arriveByEntry.ts";
 import { convertRaptorResults, serviceDateYmdFor } from "../services/convertRaptorResults.ts";
@@ -276,6 +277,8 @@ export function SearchPage() {
       : null;
   });
 
+  const abstractStopArea = fromEndpoint?.kind === "stopGroup" || toEndpoint?.kind === "stopGroup";
+
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
   // Recents hidden by Remove while its Undo is offered, then forgotten.
   const [hiddenRecents, setHiddenRecents] = useState<ReadonlySet<string>>(() => new Set());
@@ -308,7 +311,7 @@ export function SearchPage() {
   const [mapPickerField, setMapPickerField] = useState<"from" | "to" | null>(null);
   // A removed recent leaves the list and the count at once, not after Undo expires.
   const shownSuggestions = useMemo(
-    () => suggestions.filter((s) => s.kind === "stopGroup" || !s.recent || !hiddenRecents.has(suggestionKey(s))),
+    () => suggestions.filter((s) => !s.recent || !hiddenRecents.has(suggestionKey(s))),
     [suggestions, hiddenRecents],
   );
   const activeQuery = activeField === "from" ? (fromText ?? "") : activeField === "to" ? toText : "";
@@ -369,9 +372,9 @@ export function SearchPage() {
   // Standing remote use needs an allowed routing flow; a per-search grant on
   // an on-device setup must not turn into automatic remote searches.
   const remoteAllowed = useCanUseRemoteRouting("operator") && routingMode !== "on-device";
-  // Transitous cannot enforce the constraints of a non-default mobility profile.
+  // Transitous cannot enforce non-default mobility or abstract platform sets.
   const transitousAllowed = useCanUseRemoteRouting("transitous") &&
-    routingMode !== "on-device" && mobilityProfile === "default";
+    routingMode !== "on-device" && mobilityProfile === "default" && !abstractStopArea;
   // Availability of the remote routing source — a cached,
   // fail-closed up/down hint refreshed OFF the search hot path. Gates only the
   // recovery affordance; the standing modes are NOT gated on it.
@@ -1260,8 +1263,9 @@ export function SearchPage() {
   }
 
   function removeRecent(key: string, suggestion: SearchSuggestion) {
-    if (suggestion.kind === "stopGroup") return;
-    const target: RecentTarget = suggestion.kind === "stop"
+    const target: RecentTarget = suggestion.kind === "stopGroup"
+      ? { stopIds: suggestion.stopIds, label: suggestion.name, lat: suggestion.lat, lon: suggestion.lon }
+      : suggestion.kind === "stop"
       ? { stopId: suggestion.stopId, label: suggestion.name, lat: suggestion.lat, lon: suggestion.lon }
       : { label: suggestion.label, lat: suggestion.lat, lon: suggestion.lon };
     setHiddenRecents((prev) => new Set(prev).add(key));
@@ -1676,7 +1680,7 @@ export function SearchPage() {
               >
                 {suggestions.map((suggestion) => {
                   const key = suggestionKey(suggestion);
-                  const isRecent = suggestion.kind !== "stopGroup" && !!suggestion.recent;
+                  const isRecent = !!suggestion.recent;
                   const notice = recentNotice?.key === key ? (
                     <RecentNotice
                       key={`notice:${key}`}
@@ -1737,9 +1741,9 @@ export function SearchPage() {
                         {/* Badge and subtitle are separate words, not one run —
                             they need a gap or they read as "RECENTPOI". */}
                         {(subtitle ||
-                          (suggestion.kind !== "stopGroup" && suggestion.recent)) && (
+                          suggestion.recent) && (
                           <span className="flex min-w-0 items-center gap-1.5">
-                            {suggestion.kind !== "stopGroup" && suggestion.recent && (
+                            {suggestion.recent && (
                               <span
                                 data-testid="recent-badge"
                                 className="inline-flex shrink-0 items-center text-[0.625rem] text-fg-muted font-medium uppercase tracking-wide"
@@ -1809,7 +1813,21 @@ export function SearchPage() {
             locating={missingEndpoint === "from" && locating}
             onPick={() => focusField(missingEndpoint)}
           />
-        ) : ArriveByResults ? (
+        ) : <>{abstractStopArea && <section className="px-4 py-2 text-sm text-fg-muted">
+          <p role="status">{t("search.stop_area_access", "Stop area: walking to or from a platform is not included. Choose your location or a specific stop to include that walk.")}</p>
+          {fromEndpoint?.kind === "stopGroup" && <StopAreaPlatform area={fromEndpoint} field="from" onSelect={endpoint => {
+            protectEndpointChoice("from");
+            setFromEndpoint(endpoint);
+            setFromText(endpointDisplay(endpoint));
+            captureRecent(endpoint, "from");
+          }} />}
+          {toEndpoint?.kind === "stopGroup" && <StopAreaPlatform area={toEndpoint} field="to" onSelect={endpoint => {
+            protectEndpointChoice("to");
+            setToEndpoint(endpoint);
+            setToText(endpointDisplay(endpoint));
+            captureRecent(endpoint, "to");
+          }} />}
+        </section>}{ArriveByResults ? (
           // Opt-in build only: an applied arrive-by deadline replaces the list.
           <ArriveByResults origin={fromEndpoint} destination={toEndpoint} onSelect={handleItinerarySelect}
             findLaterPlans={findLaterPlans} findDifferentPlans={findDifferentPlans}>
@@ -1817,7 +1835,7 @@ export function SearchPage() {
           </ArriveByResults>
         ) : (
           normalResults
-        )}
+        )}</>}
       </div>
       {unavailableTrip && (
         <div role="alert" className="px-4 py-2 text-sm text-danger">

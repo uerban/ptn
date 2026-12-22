@@ -5,7 +5,7 @@ import {
 import { OSRM_FOOT_SPEED_MPS } from "@pt/shared/constants";
 import { riderWalkSpeedMps, runSpeedMps } from "@pt/shared/routing";
 import {
-  findStopsInWalkingBudget,
+  abstractStopArea, findStopsInWalkingBudget,
   type OsmTransferLookup,
   type ReachableStop,
 } from "./stopFinder.ts";
@@ -61,6 +61,8 @@ export interface IsochroneOptions {
   originStopIds?: string[];
   /** Same as `originStopIds`, for the exit-walk side. */
   destStopIds?: string[];
+  /** Explicit abstract-area semantics. Absent in older retained reach captures. */
+  abstractGroup?: boolean;
   /**
    * Which side of the journey the `origin` argument represents. "origin"
    * (default) treats `origin` as the user's start — both the OSRM-WASM
@@ -98,6 +100,12 @@ export async function findReachableStops(
   osrm: Pick<OsrmWasmClient, "isReady" | "table">,
   mobilityProfile: MobilityProfile = "default",
 ): Promise<ReachableStop[]> {
+  if (options.abstractGroup) {
+    const destination = options.role === "destination";
+    const platform = destination ? options.destStopId : options.originStopId;
+    const members = destination ? options.destStopIds : options.originStopIds;
+    if (platform === undefined && members !== undefined) return abstractStopArea(members);
+  }
   const { maxWalkSecs, walkSpeedMps, radiusMeters } = options;
   const runToCatchEnabled = options.runToCatch ?? false;
 
@@ -120,7 +128,7 @@ export async function findReachableStops(
     ? options.destStopIds
     : options.originStopIds;
   const applyForced = (rows: ReachableStop[]): ReachableStop[] => {
-    if (!forceIds || forceIds.length === 0) return rows;
+    if (options.abstractGroup || !forceIds || forceIds.length === 0) return rows;
     const byId = new Map(rows.map((r) => [r.stopId, r]));
     for (const id of forceIds) {
       const existing = byId.get(id);

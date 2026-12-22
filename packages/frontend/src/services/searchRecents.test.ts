@@ -14,11 +14,17 @@ describe("searchRecents", () => {
     expect(c.kind).toBe("stop");
     expect(c.recent?.usedAt).toBe(NOW);
   });
-  it("surfaces a labeled mappoint (stopGroup) but not a label-less one", () => {
+  it("surfaces a labeled mappoint but not a label-less one", () => {
     const labeled = { ...stopRecent, base: { kind: "mappoint", lat: 1, lon: 1, label: "Centras" } } as const;
     const bare = { ...stopRecent, base: { kind: "mappoint", lat: 1, lon: 1 } } as const;
     expect(recentToCandidate(labeled, "", null, NOW)).not.toBeNull();
     expect(recentToCandidate(bare, "", null, NOW)).toBeNull();
+  });
+  it("preserves abstract group membership and merges a live group by member set", () => {
+    const recent = recentToCandidate({ ...stopRecent, base: { kind: "stopGroup", stopIds: ["S1", "S2"], label: "Stoties", lat: 54.7, lon: 25.2 } }, "", null, NOW)!;
+    expect(recent).toMatchObject({ kind: "stopGroup", name: "Stoties", stopIds: ["S1", "S2"], recent: { usedAt: NOW } });
+    const live: SearchSuggestion = {kind: "stopGroup", groupId: "live", stopIds: ["S2", "S1"], stopCount: 2, name: "Stoties", lat: 54.7, lon: 25.2, score: 1};
+    expect(mergeRecentsIntoCandidates([live], [recent], NOW)).toMatchObject([{ kind: "stopGroup", groupId: "live", stopIds: ["S2", "S1"], recent: { usedAt: NOW } }]);
   });
   it("a weak recent never outranks a strictly stronger live match", () => {
     const liveExact: SearchSuggestion = { kind: "stop", stopId: "L", name: "Stoties", lat: 0, lon: 0, score: 1.0 };

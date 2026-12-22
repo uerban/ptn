@@ -541,3 +541,14 @@ it.each([
   if(retained) expect(far?.runToCatch).toBe(true);
   expect(results.find(stop=>stop.stopId==="near")?.walkSecs).toBe(0);
 });
+
+it.each(["origin", "destination"] as const)("abstract %s returns only group members without consulting the centroid", async (role) => {
+  const table = vi.fn();
+  const options = {maxWalkSecs: 900, walkSpeedMps: 1.25, radiusMeters: 1200, role, abstractGroup: true,
+    originStopIds: role === "origin" ? ["S4", "S4"] : undefined,
+    destStopIds: role === "destination" ? ["S4", "S4"] : undefined};
+  expect(await findReachableStops(origin, stops, options, {isReady: () => true, table})).toEqual([
+    {stopId: "S4", walkSecs: 0, distanceMeters: 0},
+  ]);
+  expect(table).not.toHaveBeenCalled();
+});

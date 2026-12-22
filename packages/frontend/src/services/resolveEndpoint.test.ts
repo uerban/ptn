@@ -177,10 +177,8 @@ describe("resolveToEntryStops", () => {
     }
   });
 
-  test("stopGroup still appends radius neighbours beyond its members", () => {
-    // Member set {S1} is a subset of the in-radius stops {S1, S2, S3};
-    // the non-member neighbours S2 and S3 must still appear (with their
-    // own haversine walk), so the group doesn't shrink the entry set.
+  test("abstract stopGroup excludes centroid radius neighbours beyond its members", () => {
+    // A group centroid is not the physical location of the rider.
     const ep: BaseEndpoint = {
       kind: "stopGroup",
       stopIds: ["S1"],
@@ -189,11 +187,7 @@ describe("resolveToEntryStops", () => {
       label: "Stop A",
     };
     const result = resolveToEntryStops(ep, stops, opts);
-    const ids = result.map((s) => s.stopId);
-    expect(ids).toContain("S2");
-    expect(ids).toContain("S3");
-    const s2 = result.find((s) => s.stopId === "S2");
-    expect(s2!.walkSecs).toBeGreaterThan(0);
+    expect(result).toEqual([{ stopId: "S1", walkSecs: 0, distanceMeters: 0 }]);
   });
 
   test("degenerate single-member stopGroup behaves like a stop endpoint", () => {

@@ -199,7 +199,7 @@ describe("MapTapActionSheet", () => {
       renderSheet();
 
       const nearestGroup = screen.getByRole("group", {
-        name: /Use nearest stop: Cathedral Sq/i,
+        name: /Use nearest stop area: Cathedral Sq/i,
       });
       fireEvent.click(
         within(nearestGroup).getByRole("button", { name: /Use as origin/i }),
@@ -360,7 +360,7 @@ describe("MapTapActionSheet", () => {
       ).toBeNull();
     });
 
-    test("shows BOTH 'Use tapped point' and 'Use nearest stop: X' rows when a group is within radius", () => {
+    test("shows BOTH 'Use tapped point' and 'Use nearest stop area: X' rows when a group is within radius", () => {
       usePrivacyStore.getState().setLevel("standard"); // 25m radius
       mocks.stopGroups = [nearbyGroup, farGroup];
       useMapTapStore.getState().emitTap(54.687251, 25.279734);
@@ -370,18 +370,18 @@ describe("MapTapActionSheet", () => {
         screen.getByRole("group", { name: /Use tapped point/i }),
       ).toBeDefined();
       expect(
-        screen.getByRole("group", { name: /Use nearest stop: Cathedral Sq/i }),
+        screen.getByRole("group", { name: /Use nearest stop area: Cathedral Sq/i }),
       ).toBeDefined();
     });
 
-    test("selecting 'Use nearest stop — Use as origin' constructs a stop endpoint and clears the raw tap", () => {
+    test("selecting 'Use nearest stop — Use as origin' constructs an abstract stop group endpoint and clears the raw tap", () => {
       usePrivacyStore.getState().setLevel("standard"); // 25m radius
       mocks.stopGroups = [nearbyGroup];
       useMapTapStore.getState().emitTap(54.687251, 25.279734);
       renderSheet();
 
       const nearestGroup = screen.getByRole("group", {
-        name: /Use nearest stop: Cathedral Sq/i,
+        name: /Use nearest stop area: Cathedral Sq/i,
       });
       const originBtn = within(nearestGroup).getByRole("button", {
         name: /Use as origin/i,
@@ -390,25 +390,25 @@ describe("MapTapActionSheet", () => {
 
       const origin = useRoutingStore.getState().origin;
       expect(origin).not.toBeNull();
-      expect(origin!.kind).toBe("stop");
+      expect(origin!.kind).toBe("stopGroup");
       expect(origin).toMatchObject({
-        kind: "stop",
-        stopId: "stop-a",
-        name: "Cathedral Sq",
+        kind: "stopGroup",
+        stopIds: ["stop-a", "stop-b"],
+        label: "Cathedral Sq",
         lat: nearbyGroup.lat,
         lon: nearbyGroup.lon,
       });
       expect(useMapTapStore.getState().rawTap).toBeNull();
     });
 
-    test("selecting 'Use nearest stop — Use as destination' constructs a stop endpoint", () => {
+    test("selecting 'Use nearest stop — Use as destination' constructs an abstract stop group endpoint", () => {
       usePrivacyStore.getState().setLevel("standard");
       mocks.stopGroups = [nearbyGroup];
       useMapTapStore.getState().emitTap(54.687251, 25.279734);
       renderSheet();
 
       const nearestGroup = screen.getByRole("group", {
-        name: /Use nearest stop: Cathedral Sq/i,
+        name: /Use nearest stop area: Cathedral Sq/i,
       });
       const destBtn = within(nearestGroup).getByRole("button", {
         name: /Use as destination/i,
@@ -417,11 +417,11 @@ describe("MapTapActionSheet", () => {
 
       const destination = useRoutingStore.getState().destination;
       expect(destination).not.toBeNull();
-      expect(destination!.kind).toBe("stop");
+      expect(destination!.kind).toBe("stopGroup");
       expect(destination).toMatchObject({
-        kind: "stop",
-        stopId: "stop-a",
-        name: "Cathedral Sq",
+        kind: "stopGroup",
+        stopIds: ["stop-a", "stop-b"],
+        label: "Cathedral Sq",
       });
     });
 
@@ -448,10 +448,10 @@ describe("MapTapActionSheet", () => {
       renderSheet();
 
       expect(
-        screen.getByRole("group", { name: /Use nearest stop: Closer Stop/i }),
+        screen.getByRole("group", { name: /Use nearest stop area: Closer Stop/i }),
       ).toBeDefined();
       expect(
-        screen.queryByRole("group", { name: /Use nearest stop: Further Stop/i }),
+        screen.queryByRole("group", { name: /Use nearest stop area: Further Stop/i }),
       ).toBeNull();
     });
   });

@@ -205,6 +205,13 @@ describe("named places", () => {
 });
 
 describe("forgetRecent", () => {
+  it("removes a group by member set without deleting a physical stop", async () => {
+    await recordRecent(stopEndpoint, { usedAsOrigin: true, now: () => 10 });
+    const area: BaseEndpoint = {kind: "stopGroup", stopIds: ["S1", "S2"], label: "Central", lat: 54.35, lon: 18.65};
+    await recordRecent(area, {usedAsOrigin: true, now: () => 20});
+    await forgetRecent({stopIds: ["S2", "S1"], label: "Central", lat: 54.35, lon: 18.65});
+    expect((await listRecents()).map(row => row.base.kind)).toEqual(["stop"]);
+  });
   it("removes only the named stop or place", async () => {
     await recordRecent(stopEndpoint, { usedAsOrigin: true, now: () => 10 });
     await recordRecent(geocodedEndpoint, { usedAsOrigin: false, now: () => 20 });
