@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { Itinerary } from "@pt/shared";
 import { useGuidanceStore } from "../stores/guidanceStore.ts";
+import { useCityStore } from "../stores/cityStore.ts";
+import { alreadyNotified } from "../services/guidanceRecovery.ts";
 import { useSettingsStore } from "../stores/settingsStore.ts";
 import {
   notifyIfBackground,
@@ -45,6 +47,7 @@ export function useTripNotifications(): void {
     const destination = lastLeg?.to.name ?? "";
 
     firedRef.current.add("started");
+    if (import.meta.env.VITE_PTN_GUIDANCE_RECOVERY === "1" && alreadyNotified(useCityStore.getState().activeCity.id, "started")) return;
     notifyIfBackground(
       t("notif.trip_started", "Navigation started"),
       t("notif.trip_started_body", "Navigation started — {destination}").replace(
@@ -68,6 +71,7 @@ export function useTripNotifications(): void {
 
     const nextLine = nextLeg.routeShortName ?? nextLeg.mode;
     firedRef.current.add(eventKey);
+    if (import.meta.env.VITE_PTN_GUIDANCE_RECOVERY === "1" && alreadyNotified(useCityStore.getState().activeCity.id, eventKey)) return;
     notifyIfBackground(
       t("notif.transfer_approaching", "Transfer coming up"),
       t("notif.transfer_approaching_body", "Transfer in {n} stops — get ready for {nextLine}")
@@ -88,6 +92,7 @@ export function useTripNotifications(): void {
     const stopName = currentLeg?.to.name ?? "";
 
     firedRef.current.add(eventKey);
+    if (import.meta.env.VITE_PTN_GUIDANCE_RECOVERY === "1" && alreadyNotified(useCityStore.getState().activeCity.id, eventKey)) return;
     notifyIfBackground(
       t("notif.getoff_alert", "Your stop is next"),
       t("notif.getoff_alert_body", "Your stop is next: {stopName}").replace(

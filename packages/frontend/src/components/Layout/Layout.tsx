@@ -11,6 +11,8 @@ import { PersonalStorageNotice } from "../Privacy/PersonalStorageNotice.tsx";
 import { Icon } from "../Icon.tsx";
 import { usePresentationText } from "../../i18n/presentationStrings.ts";
 
+import ContinueJourney from "../Guidance/ContinueJourney.tsx";
+
 export function Layout() {
   const [pickerMode, setPickerMode] = useState<SearchPickerMode>(null);
   const fitSearchPicker = pickerMode !== null;
@@ -44,6 +46,7 @@ export function Layout() {
       <GeocoderStatusChip />
       {!fitSearchPicker && <PersonalStorageNotice />}
 
+      {import.meta.env.VITE_PTN_GUIDANCE_RECOVERY === "1" && <ContinueJourney />}
       <main id="main-content" tabIndex={-1} className="flex-1 overflow-hidden relative">
         <Outlet />
       </main>

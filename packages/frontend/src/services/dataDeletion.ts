@@ -185,6 +185,7 @@ export interface ClearDownloadedDataOptions {
 export async function clearDownloadedData(
   opts: ClearDownloadedDataOptions = {},
 ): Promise<void> {
+  if (import.meta.env.VITE_PTN_GUIDANCE_RECOVERY === "1") useGuidanceStore.getState().reset();
   clearTransferArtifactMemory();
   clearCityArtifactMemory();
   useServiceNoticesStore.setState({ byCity: {} });

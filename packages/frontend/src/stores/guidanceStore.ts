@@ -7,6 +7,8 @@ import type {
   WalkingProgress,
   TransitProgress,
 } from "@pt/shared";
+import { useCityStore } from "./cityStore.ts";
+import { clearGuidanceRecovery, saveGuidanceRecovery } from "../services/guidanceRecovery.ts";
 import { useRtStore } from "./rtStore.ts";
 
 interface GuidanceState {
@@ -25,7 +27,7 @@ interface GuidanceState {
    */
   completedItinerary: Itinerary | null;
 
-  startNavigation: (itinerary: Itinerary) => void;
+  startNavigation: (itinerary: Itinerary, legIndex?: number, resume?: boolean) => void;
   replaceRemainingJourney: (expected: Itinerary, legIndex: number, replacement: Itinerary) => boolean;
   stopNavigation: () => void;
   advanceLeg: () => void;
@@ -70,13 +72,14 @@ const initialState = {
 export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   ...initialState,
 
-  startNavigation: (itinerary: Itinerary) => {
+  startNavigation: (itinerary: Itinerary, legIndex = 0, resume = false) => {
+    if (!resume && import.meta.env.VITE_PTN_GUIDANCE_RECOVERY === "1") clearGuidanceRecovery();
     set({
       phase: "navigating",
       itinerary,
       completedItinerary: null,
-      currentLegIndex: 0,
-      legStatuses: computeLegStatuses(itinerary.legs.length, 0),
+      currentLegIndex: legIndex,
+      legStatuses: computeLegStatuses(itinerary.legs.length, legIndex),
       walkingProgress: null,
       transitProgress: null,
       riderModeActivation: null,
@@ -88,7 +91,7 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
     // subscribing trip ids asked for routes that don't exist, so guidance
     // never received live data at all.
     // Independent route holds in the RT store survive replacing this list.
-    subscribeItineraryRoutes(itinerary);
+    subscribeItineraryRoutes(itinerary, legIndex);
     useRtStore.getState().setMode("navigating");
   },
 
@@ -110,6 +113,7 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   },
 
   stopNavigation: () => {
+    clearGuidanceRecovery();
     useRtStore.getState().setMode("idle");
     useRtStore.getState().unsubscribeAll();
     set({ ...initialState });
@@ -175,8 +179,20 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   },
 
   reset: () => {
+    clearGuidanceRecovery();
     useRtStore.getState().setMode("idle");
     useRtStore.getState().unsubscribeAll();
     set({ ...initialState });
   },
 }));
+
+if (import.meta.env.VITE_PTN_GUIDANCE_RECOVERY === "1") {
+  useGuidanceStore.subscribe((state, previous) => {
+    if (state.itinerary === previous.itinerary && state.currentLegIndex === previous.currentLegIndex) return;
+    if (state.itinerary) saveGuidanceRecovery(useCityStore.getState().activeCity.id, state.itinerary, state.currentLegIndex);
+    else clearGuidanceRecovery();
+  });
+  useCityStore.subscribe((state, previous) => {
+    if (state.activeCity.id !== previous.activeCity.id) useGuidanceStore.getState().reset();
+  });
+}
