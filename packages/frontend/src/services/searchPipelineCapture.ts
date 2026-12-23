@@ -109,9 +109,8 @@ export async function replaySearchPipeline(record: PipelineCapture): Promise<Com
   check(input.walkSpeedMps, riderWalkSpeedMps(reach.entry.input.profile, reach.entry.input.options.walkSpeedMps), "walk pace");
   check(input.minTransferSecs, minTransferSecsFor(reach.entry.input.profile), "transfer floor");
   check(input.ranking, query.ranking, "ranking");
-  check(input.entryWalks, entry.map(s => ({stopId: s.stopId, walkSecs: s.walkSecs, distanceMeters: s.distanceMeters,
-    ...(s.runToCatch ? {runToCatch: true} : {})})), "entry walks");
-  check(input.exitWalks, exit.map(s => ({stopId: s.stopId, walkSecs: s.walkSecs, distanceMeters: s.distanceMeters})), "exit walks");
+  check(input.entryWalks, entry, "entry walks");
+  check(input.exitWalks, exit.map(({runToCatch: _run, ...s}) => s), "exit walks");
   if (!entry.length || !exit.length) {
     check(planner, null, "skipped planner");check(input.itineraries, [], "no endpoint transit");
   } else {

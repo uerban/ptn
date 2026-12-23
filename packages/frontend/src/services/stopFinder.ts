@@ -13,6 +13,7 @@ export interface ReachableStop {
   stopId: string;
   walkSecs: number;
   distanceMeters: number;
+  distanceEstimated?: boolean;
   /** True if this stop is only reachable by running (beyond normal walk budget) */
   runToCatch?: boolean;
 }

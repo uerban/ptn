@@ -18,6 +18,7 @@ import { SearchOrchestrator } from "../../services/searchOrchestrator.ts";
 import {
   ARRIVE_BY_WINDOW_SECS, arriveByScope, type ArriveBySearchInput,
 } from "../../services/temporalArriveByClient.ts";
+import type { ReachableStop } from "../../services/stopFinder.ts";
 import type { ArriveByStop } from "./arriveByItineraries.ts";
 import { ARRIVE_BY_MARKS, markArriveBy, type ArriveByCaller } from "./arriveByMarks.ts";
 import { arriveByRouteColors, arriveByStopTable } from "./arriveByTables.ts";
@@ -28,6 +29,7 @@ export interface ArriveByPrepared {
   readonly destination: LatLon;
   readonly stops: ReadonlyMap<string, ArriveByStop>;
   readonly runToCatchStops: ReadonlySet<string>;
+  readonly endpointWalks?: {entry: ReachableStop[]; exit: ReachableStop[]; pace: number};
 }
 
 export type ArriveByPrepareResult =
@@ -109,5 +111,8 @@ export async function prepareArriveBy(
   markArriveBy(ARRIVE_BY_MARKS.prepared, {
     caller, start, stopsRead, reachable, resolveTime, lookup: performance.now(), stops: table.rows.length,
   });
-  return { kind: "ready", prepared: { input, origin: from, destination: to, stops: table.lookup, runToCatchStops } };
+  const endpointWalks = import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" ? {
+    entry: entryStops, exit: exitStops, pace: input.walkSpeedMps,
+  } : undefined;
+  return { kind: "ready", prepared: { input, origin: from, destination: to, stops: table.lookup, runToCatchStops, endpointWalks } };
 }

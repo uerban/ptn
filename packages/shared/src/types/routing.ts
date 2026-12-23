@@ -121,6 +121,7 @@ export interface ComposedItinerary {
    *  endpoints' distances are known. Independent of the speed that turned
    *  them into seconds (a slower rider, or a run to catch). */
   totalWalkMeters?: number;
+  walkingDistanceEstimated?: boolean;
 }
 
 export type RankingCriteria = "fastest" | "fewest_transfers" | "least_walking";

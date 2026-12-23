@@ -1,9 +1,8 @@
 import type { LatLon } from "@pt/shared";
 
-interface OsrmTableResult {
-  /** Duration matrix in seconds. durations[source][destination]. -1 = unreachable. */
-  durations: number[][];
-}
+type OsrmTableResult = { durations: number[][]; distances?: never }
+  | { distances: number[][]; durations?: never };
+
 
 /**
  * OSRM WASM client for in-browser pedestrian routing.

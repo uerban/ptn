@@ -72,6 +72,15 @@ describe("arriveByItinerary", () => {
       walkingDistanceMeters: Math.round(570 * DEFAULT_WALK_SPEED_MPS) });
   });
 
+  it("uses endpoint path metres and rider pace for estimated transfer walks", () => {
+    const it = arriveByItinerary(twoRides(), {...ctx, endpointWalks: {
+      entry: [{stopId:"A", walkSecs:300, distanceMeters:240}],
+      exit: [{stopId:"E", walkSecs:90, distanceMeters:72}], pace:0.8,
+    }});
+    expect(it.walkingDistanceMeters).toBe(456);
+    expect(it.walkingDistanceEstimated).toBe(true);
+  });
+
   it("draws no walk for an in-seat continuation and counts no transfer", () => {
     const it = arriveByItinerary(twoRides(["latest-departure"], "in-seat"), ctx);
     expect(it.legs.map((l) => l.mode)).toEqual(["WALK", "BUS", "BUS", "WALK", "WALK"]);

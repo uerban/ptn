@@ -36,6 +36,7 @@ import { minTransferSecsFor, riderWalkSpeedMps } from "@pt/shared/routing";
 import { unixToGtfsSecs, unixToServiceDate } from "@pt/shared/time";
 import type { RaptorIndex } from "./raptorIndex.ts";
 import { makeOsmTransferLookup } from "./raptorIndex.ts";
+import { graphEndpointReach } from "./graphEndpointReach.ts";
 import type { OsrmWasmClient } from "./osrmWasm.ts";
 import { resolveActiveServices } from "./serviceDay.ts";
 import { planOnDevice, resolveDepartureOnDevice, type WasmPlanContext } from "./wasmPlanner.ts";
@@ -165,6 +166,10 @@ export class SearchOrchestrator {
       maxResults: ROUTING_MAX_RESULTS,
       ...config,
     };
+    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && config.cityId) {
+      const {mobilityProfile, maxWalkSecs, walkSpeedMps, runToCatch, signal, assertCurrent} = this.config;
+      this.config.osrm = graphEndpointReach(config.cityId, mobilityProfile ?? "default", maxWalkSecs, walkSpeedMps, !!runToCatch, signal, assertCurrent);
+    }
   }
 
   /**
@@ -214,11 +219,13 @@ export class SearchOrchestrator {
    * benefit from OSRM if it loads quickly. Falls back to radius-based stop
    * lookup if init takes too long or fails.
    */
-  private async awaitOsrm(): Promise<void> {
+  private async awaitOsrm(query: EndpointStopsQuery): Promise<void> {
+    if (query.originStopIds && !query.originStopId && query.destStopIds && !query.destStopId) return;
     const { osrm } = this.config;
     if (!osrm.isReady() && this.config.cityId) {
       try {
-        await Promise.race([
+        if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1") await osrm.init(this.config.cityId);
+        else await Promise.race([
           osrm.init(this.config.cityId),
           new Promise<void>((resolve) => setTimeout(resolve, 2000)),
         ]);
@@ -245,6 +252,7 @@ export class SearchOrchestrator {
       maxWalkSecs, walkSpeedMps, radiusMeters: fallbackRadiusMeters,
       runToCatch: this.config.runToCatch,
       osmLookup,
+      ...(import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && this.config.cityId ? {graphExpected: true} : {}),
     };
     const [entryStops, exitStops] = await Promise.all([
       captureReachableStops(
@@ -274,7 +282,7 @@ export class SearchOrchestrator {
    */
   async reachableStops(query: EndpointStopsQuery): Promise<EndpointStops> {
     this.config.assertCurrent?.();
-    await this.awaitOsrm();
+    await this.awaitOsrm(query);
     this.config.assertCurrent?.();
     return this.findEndpointStops(query);
   }
@@ -299,9 +307,8 @@ export class SearchOrchestrator {
     }
     return composeSearchResults({itineraries: results,
       ...(transferWalkTimes.length ? { transferWalkTimes } : {}),
-      entryWalks: entry.map(s => ({stopId: s.stopId, walkSecs: s.walkSecs, distanceMeters: s.distanceMeters,
-        ...(s.runToCatch ? {runToCatch: true} : {})})),
-      exitWalks: exit.map(s => ({stopId: s.stopId, walkSecs: s.walkSecs, distanceMeters: s.distanceMeters})),
+      entryWalks: entry,
+      exitWalks: exit.map(({runToCatch: _run, ...s}) => s),
       departureSecs, stops: this.config.allStops, walking, ranking,
       walkSpeedMps: riderWalkSpeedMps(this.config.mobilityProfile, this.config.walkSpeedMps),
       maxResults: this.config.maxResults, minTransferSecs: minTransferSecsFor(this.config.mobilityProfile)},
@@ -323,7 +330,7 @@ export class SearchOrchestrator {
     assertCurrent?.();
 
     // 0. Lazy OSRM init.
-    await this.awaitOsrm();
+    await this.awaitOsrm(query);
     assertCurrent?.();
 
     const { entryStops, exitStops } = await this.findEndpointStops(query, trace);

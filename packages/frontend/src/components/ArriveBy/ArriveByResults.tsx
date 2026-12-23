@@ -70,7 +70,7 @@ async function cardsFor(options: readonly ArriveByJourneyOption[], prepared: Arr
   for (const trip of trips) if (trip?.headsign) headsigns.set(trip.tripId, trip.headsign);
   const cards = arriveByCards(options, {
     serviceDate: prepared.input.scope.serviceDate, tz, origin: prepared.origin, destination: prepared.destination,
-    labels, stops: prepared.stops, headsigns, routeColors, runToCatchStops: prepared.runToCatchStops,
+    labels, stops: prepared.stops, headsigns, routeColors, runToCatchStops: prepared.runToCatchStops, endpointWalks: prepared.endpointWalks,
   });
   markArriveBy(ARRIVE_BY_MARKS.cards, {
     status, start, tripsRead, routesRead, trips: tripIds.length, routes: routeColors.size, options: options.length,

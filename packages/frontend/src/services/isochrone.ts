@@ -63,6 +63,8 @@ export interface IsochroneOptions {
   destStopIds?: string[];
   /** Explicit abstract-area semantics. Absent in older retained reach captures. */
   abstractGroup?: boolean;
+  /** Mark the fallback when the profile-aware graph cannot supply a table. */
+  graphExpected?: boolean;
   /**
    * Which side of the journey the `origin` argument represents. "origin"
    * (default) treats `origin` as the user's start — both the OSRM-WASM
@@ -112,7 +114,7 @@ export async function findReachableStops(
   const isWheelchair = mobilityProfile === "wheelchair";
   const effectiveWalkSpeed = riderWalkSpeedMps(mobilityProfile, walkSpeedMps);
   // Wheelchair users can't run — force-disable run-to-catch regardless of user toggle.
-  const runToCatchActive = runToCatchEnabled && !isWheelchair;
+  const runToCatchActive = runToCatchEnabled && !isWheelchair && !(options.graphExpected && options.role === "destination");
   // Run-to-catch buys speed, never budget: `maxWalkSecs` still bounds every
   // stop returned here. An earlier revision instead handed out a flat 120 s of
   // extra budget, which let a stop in at its full *walking* time — so the
@@ -156,20 +158,20 @@ export async function findReachableStops(
       ? await osrm.table(stopLocs, [origin])
       : await osrm.table([origin], stopLocs);
 
-    if (tableResult && tableResult.durations.length > 0) {
-      const durations = role === "destination"
-        ? tableResult.durations.map((row) => row[0])
-        : tableResult.durations[0];
+    const matrix = tableResult?.distances ?? tableResult?.durations;
+    if (matrix?.length) {
+      const values = role === "destination" ? matrix.map(row => row[0]) : matrix[0];
+      const exact = !!tableResult?.distances;
+      const time = exact ? Math.ceil : Math.round;
       const results: ReachableStop[] = [];
 
       for (let i = 0; i < stops.length; i++) {
-        const osrmSecs = Math.round(durations[i]);
-        if (osrmSecs < 0) continue;
-        // OSRM returns durations from its 5 km/h foot profile. Convert back to
-        // physical distance, then rescale to the caller's effective speed so
-        // slower-walking profiles (wheelchair) get realistic walkSecs budgets.
-        const distanceMeters = Math.round(osrmSecs * OSRM_FOOT_SPEED_MPS);
-        const walkSecs = Math.round(distanceMeters / effectiveWalkSpeed);
+        const value = values[i];
+        if (!Number.isFinite(value) || value < 0) continue;
+        // Legacy OSRM durations use a fixed 5 km/h profile; the local graph
+        // returns physical metres for the selected mobility profile directly.
+        const distanceMeters = exact ? value : Math.round(Math.round(value) * OSRM_FOOT_SPEED_MPS);
+        const walkSecs = time(distanceMeters / effectiveWalkSpeed);
 
         if (walkSecs <= maxWalkSecs) {
           results.push({ stopId: stops[i].id, walkSecs, distanceMeters });
@@ -179,7 +181,7 @@ export async function findReachableStops(
         // Same budget, faster pace. `walkSecs` carries the running time so the
         // plan's departure math reflects the trip the rider is actually asked
         // to make.
-        const runSecs = Math.round(distanceMeters / runSpeed);
+        const runSecs = time(distanceMeters / runSpeed);
         if (runSecs <= maxWalkSecs) {
           results.push({
             stopId: stops[i].id,
@@ -206,5 +208,6 @@ export async function findReachableStops(
 
   // Force-in applied at the FINAL return so it survives the runToCatch
   // second pass above.
+  if (options.graphExpected) for (const stop of baseResults) if (stop.walkSecs > 0) stop.distanceEstimated = true;
   return applyForced(baseResults);
 }

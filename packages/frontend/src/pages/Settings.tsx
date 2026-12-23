@@ -55,19 +55,19 @@ const OfflinePrepSection = lazy(() =>
 );
 
 const PrivacyLevelSection = lazy(() =>
-  import("../components/Settings/PrivacyLevelSection.tsx").then((m) => ({
+  import("../components/Settings/PrivacyControls.ts").then((m) => ({
     default: m.PrivacyLevelSection,
   }))
 );
 
 const PrivacyStorageSettings = lazy(() =>
-  import("../components/Privacy/PrivacyStorageSettings.tsx").then((m) => ({
+  import("../components/Settings/PrivacyControls.ts").then((m) => ({
     default: m.PrivacyStorageSettings,
   }))
 );
 
 const DataDeletionControls = lazy(() =>
-  import("../components/Privacy/DataDeletionControls.tsx").then((m) => ({
+  import("../components/Settings/PrivacyControls.ts").then((m) => ({
     default: m.DataDeletionControls,
   }))
 );

@@ -12,15 +12,12 @@ import type {
  */
 export function composeItineraries(
   itineraries: RaptorItinerary[],
-  entryStops: { stopId: string; walkSecs: number; distanceMeters?: number; runToCatch?: boolean }[],
-  exitStops: { stopId: string; walkSecs: number; distanceMeters?: number }[],
+  entryStops: { stopId: string; walkSecs: number; distanceMeters?: number; runToCatch?: boolean; distanceEstimated?: boolean }[],
+  exitStops: { stopId: string; walkSecs: number; distanceMeters?: number; distanceEstimated?: boolean }[],
   departureSecs: number,
 ): ComposedItinerary[] {
-  const entryMap = new Map(entryStops.map((s) => [s.stopId, s.walkSecs]));
-  const runEntries = new Set(entryStops.filter((s) => s.runToCatch).map((s) => s.stopId));
-  const exitMap = new Map(exitStops.map((s) => [s.stopId, s.walkSecs]));
-  const entryMeters = new Map(entryStops.map((s) => [s.stopId, s.distanceMeters]));
-  const exitMeters = new Map(exitStops.map((s) => [s.stopId, s.distanceMeters]));
+  const entryMap = new Map(entryStops.map(s => [s.stopId, s]));
+  const exitMap = new Map(exitStops.map(s => [s.stopId, s]));
 
   const composed: ComposedItinerary[] = [];
 
@@ -30,8 +27,10 @@ export function composeItineraries(
     const firstLeg = itin.legs[0];
     const lastLeg = itin.legs[itin.legs.length - 1];
 
-    const sourceWalkSecs = entryMap.get(firstLeg.fromStopId) ?? 0;
-    const destWalkSecs = exitMap.get(lastLeg.toStopId) ?? 0;
+    const entry = entryMap.get(firstLeg.fromStopId);
+    const exit = exitMap.get(lastLeg.toStopId);
+    const sourceWalkSecs = entry?.walkSecs ?? 0;
+    const destWalkSecs = exit?.walkSecs ?? 0;
 
     const arrivalSecs = itin.alightSecs + destWalkSecs;
     const totalSecs = arrivalSecs - departureSecs;
@@ -42,12 +41,12 @@ export function composeItineraries(
       ? leg.distanceMeters : undefined);
     const transferMetersKnown = distances.every(distance => distance !== undefined);
     const transferMeters = distances.reduce<number>((sum, distance) => sum + (distance ?? 0), 0);
-    const sourceMeters = entryMeters.get(firstLeg.fromStopId);
-    const destMeters = exitMeters.get(lastLeg.toStopId);
+    const sourceMeters = entry?.distanceMeters;
+    const destMeters = exit?.distanceMeters;
 
     composed.push({
       sourceWalkSecs,
-      ...(runEntries.has(firstLeg.fromStopId) ? { sourceRunToCatch: true } : {}),
+      ...(entry?.runToCatch ? { sourceRunToCatch: true } : {}),
       legs: itin.legs,
       destWalkSecs,
       totalSecs,
@@ -55,6 +54,7 @@ export function composeItineraries(
       arrivalSecs,
       transfers: itin.transfers,
       totalWalkSecs,
+      ...(entry?.distanceEstimated || exit?.distanceEstimated ? {walkingDistanceEstimated: true} : {}),
       ...(sourceMeters !== undefined && destMeters !== undefined && transferMetersKnown
         ? { totalWalkMeters: sourceMeters + destMeters + transferMeters }
         : {}),

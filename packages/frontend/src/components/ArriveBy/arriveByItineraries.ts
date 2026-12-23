@@ -12,6 +12,7 @@
 import type { Itinerary, LatLon, Leg, LegPlace, RankingCriteria, TransportMode } from "@pt/shared";
 import { DEFAULT_WALK_SPEED_MPS } from "@pt/shared/constants";
 import { serviceDayOriginUnix } from "@pt/shared/time";
+import type { ArriveByPrepared } from "./arriveByQuery.ts";
 import type { ArriveByJourneyOption } from "../../services/temporalArriveByJourneys.ts";
 import { arriveByPointKey } from "../../services/temporalArriveByResults.ts";
 
@@ -34,6 +35,7 @@ export interface ArriveByDisplayContext {
   readonly routeColors: ReadonlyMap<string, string>;
   /** Entry stops reached at a running pace (run-to-catch). */
   readonly runToCatchStops: ReadonlySet<string>;
+  readonly endpointWalks?: ArriveByPrepared["endpointWalks"];
 }
 
 export interface ArriveByCard {
@@ -86,13 +88,20 @@ export function arriveByItinerary(option: ArriveByJourneyOption, ctx: ArriveByDi
     legs.push(walk(stop(e.exitStopId), { name: ctx.labels.destination, location: ctx.destination },
       alight + e.physicalWalkSecs, e.callerWalkSecs));
   }
+  const entry = ctx.endpointWalks?.entry.find(stop => stop.stopId === j.access.stopId);
+  const exit = ctx.endpointWalks?.exit.find(stop => stop.stopId === e.exitStopId);
+  const transferSecs = p.totalWalkSecs - j.access.walkSecs - e.callerWalkSecs;
+  const pace = ctx.endpointWalks?.pace ?? DEFAULT_WALK_SPEED_MPS;
+  const distance = (entry?.distanceMeters ?? j.access.walkSecs * pace) + (exit?.distanceMeters ?? e.callerWalkSecs * pace) + transferSecs * pace;
+  const estimated = ctx.endpointWalks && (transferSecs > 0 || !entry || !exit || entry.distanceEstimated || exit.distanceEstimated);
   return {
     legs,
     departureTime: iso(p.departureSecs),
     arrivalTime: iso(p.arrivalSecs),
     durationSeconds: p.arrivalSecs - p.departureSecs,
     transfers: p.actualTransfers,
-    walkingDistanceMeters: Math.round(p.totalWalkSecs * DEFAULT_WALK_SPEED_MPS),
+    walkingDistanceMeters: Math.round(distance),
+    ...(estimated ? {walkingDistanceEstimated: true} : {}),
   };
 }
 
