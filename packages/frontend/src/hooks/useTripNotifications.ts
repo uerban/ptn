@@ -67,7 +67,7 @@ export function useTripNotifications(): void {
 
     // Check if there is a next leg and it's a transit leg
     const nextLeg = itinerary.legs[currentLegIndex + 1];
-    if (!nextLeg || nextLeg.mode === "WALK" || nextLeg.mode === "BIKE" || nextLeg.mode === "SCOOTER") return;
+    if (!nextLeg || nextLeg.inSeat || nextLeg.mode === "WALK" || nextLeg.mode === "BIKE" || nextLeg.mode === "SCOOTER") return;
 
     const nextLine = nextLeg.routeShortName ?? nextLeg.mode;
     firedRef.current.add(eventKey);
@@ -83,7 +83,7 @@ export function useTripNotifications(): void {
   // Get-off alert (1 stop remaining)
   useEffect(() => {
     if (!notificationsEnabled || phase !== "navigating" || !itinerary) return;
-    if (!transitProgress || transitProgress.stopsRemaining !== 1) return;
+    if (!transitProgress || transitProgress.stopsRemaining !== 1 || itinerary.legs[currentLegIndex + 1]?.inSeat) return;
 
     const eventKey: TripNotificationEvent = `getoff-${currentLegIndex}`;
     if (firedRef.current.has(eventKey)) return;

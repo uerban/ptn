@@ -44,3 +44,20 @@ it("clears on manual stop and city switch", () => {
   expect(useGuidanceStore.getState().phase).toBe("idle");
   expect(readGuidanceRecovery(originalCity.id)).toBeNull();
 });
+
+
+it("switches a certified in-seat continuation's trip while keeping rider mode and recovery current", () => {
+  const base = makeJourney();
+  const itinerary = {...base, legs: [base.legs[0], {...base.legs[1], tripId: "continuation", inSeat: true}]};
+  const store = useGuidanceStore.getState();
+  store.startNavigation(itinerary);
+  store.enterRiderMode("navigation", "trip");
+  store.setTransitProgress({currentStopName: "Boundary", stopsRemaining: 1, delaySeconds: 30});
+  store.advanceLeg();
+  expect(useGuidanceStore.getState()).toMatchObject({phase: "riderMode", riderTripId: "continuation", currentLegIndex: 1,
+    transitProgress: null, legStatuses: ["completed", "current"]});
+  const recovery = readGuidanceRecovery(originalCity.id)!;
+  expect(recovery.legIndex).toBe(1);
+  store.startNavigation(recovery.itinerary, recovery.legIndex, true);
+  expect(useGuidanceStore.getState()).toMatchObject({phase: "navigating", riderTripId: null, currentLegIndex: 1});
+});
