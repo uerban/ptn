@@ -138,3 +138,17 @@ describe("pluralize", () => {
     expect(pluralize("lt", 21, "persėdimas", "persėdimai", "persėdimų")).toBe("persėdimas");
   });
 });
+
+describe("journey alternative controls", () => {
+  const keys = ["search.looking_for_departures", "settings.show_journey_alternatives", "settings.show_journey_alternatives_desc",
+    "search.different_journey", "search.alternative_transfer_count", "search.show_journey_alternatives",
+    "search.no_journey_alternative", "search.no_shorter_walking_alternative", "search.no_same_line_alternative"] as const;
+
+  it.each(SUPPORTED_LOCALES)("%s defines every alternative control and preserves its parameters", (locale) => {
+    for (const key of keys) {
+      const message = LOCALE_FILES[locale][key];
+      expect(message, `${locale} missing ${key}`).toBeTruthy();
+      expect(message.match(/\{\w+\}/g)?.sort() ?? [], `${locale} parameters in ${key}`).toEqual(en[key].match(/\{\w+\}/g)?.sort() ?? []);
+    }
+  });
+});

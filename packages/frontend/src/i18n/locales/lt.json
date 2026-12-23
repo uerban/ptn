@@ -662,5 +662,14 @@
   "search.recent_saved": "Išsaugota {label}",
   "search.recent_removed": "{label} pašalinta iš naujausių",
   "search.recent_undo": "Atšaukti",
-  "map.compass_reset": "Pasukti žemėlapį į šiaurę"
+  "map.compass_reset": "Pasukti žemėlapį į šiaurę",
+  "search.looking_for_departures": "Ieškoma kitų reisų…",
+  "settings.show_journey_alternatives": "Rodyti alternatyvas",
+  "settings.show_journey_alternatives_desc": "Leisti ieškoti papildomų kelionės variantų, kai paieška randa nedaug kelionių viešuoju transportu.",
+  "search.different_journey": "Važiuokite {lines} · išvyksta {departure} · atvyksta {arrival}",
+  "search.alternative_transfer_count": "Persėdimai: {n}",
+  "search.show_journey_alternatives": "Rodyti alternatyvas",
+  "search.no_journey_alternative": "Patikrintų alternatyvų nerasta",
+  "search.no_shorter_walking_alternative": "Nerasta patikrintų alternatyvų, kuriomis reikėtų mažiau eiti pėsčiomis",
+  "search.no_same_line_alternative": "Taupant akumuliatorių nepavyko rasti patikrinto kito šios linijos reiso."
 }

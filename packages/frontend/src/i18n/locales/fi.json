@@ -650,5 +650,14 @@
   "search.recent_saved": "Tallennettu {label}",
   "search.recent_removed": "{label} poistettu viimeisimmistä",
   "search.recent_undo": "Kumoa",
-  "map.compass_reset": "Käännä kartta pohjoiseen"
+  "map.compass_reset": "Käännä kartta pohjoiseen",
+  "search.looking_for_departures": "Tarkistetaan lähtöjä…",
+  "settings.show_journey_alternatives": "Näytä vaihtoehdot",
+  "settings.show_journey_alternatives_desc": "Salli lisäreittivaihtoehtojen haku, kun haku näyttää vähän joukkoliikennevaihtoehtoja.",
+  "search.different_journey": "Kulje linjoilla {lines} · lähtee {departure} · saapuu {arrival}",
+  "search.alternative_transfer_count": "Vaihtoja: {n}",
+  "search.show_journey_alternatives": "Näytä vaihtoehdot",
+  "search.no_journey_alternative": "Varmistettuja vaihtoehtoja ei löytynyt",
+  "search.no_shorter_walking_alternative": "Varmistettuja vaihtoehtoja lyhyemmällä kävelymatkalla ei löytynyt",
+  "search.no_same_line_alternative": "Akunsäästötila ei löytänyt varmistettua lähtöä tältä linjalta."
 }

@@ -305,7 +305,7 @@ export function SettingsPage() {
               <span>
                 <span className="block text-sm text-fg">{t("settings.show_journey_alternatives", "Show alternatives")}</span>
                 <span className="block text-xs text-fg-muted">
-                  {t("settings.show_journey_alternatives_desc", "Let me look for a later departure when Search finds one journey.")}
+                  {t("settings.show_journey_alternatives_desc", "Let me request extra journey options when few transit choices are shown.")}
                 </span>
               </span>
             </label>

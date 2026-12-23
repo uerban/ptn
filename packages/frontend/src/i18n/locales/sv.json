@@ -648,5 +648,14 @@
   "search.recent_saved": "Sparad {label}",
   "search.recent_removed": "{label} togs bort från senaste",
   "search.recent_undo": "Ångra",
-  "map.compass_reset": "Vänd kartan mot norr"
+  "map.compass_reset": "Vänd kartan mot norr",
+  "search.looking_for_departures": "Kontrollerar avgångar…",
+  "settings.show_journey_alternatives": "Visa alternativ",
+  "settings.show_journey_alternatives_desc": "Låt mig söka efter fler resealternativ när sökningen visar få kollektivtrafikalternativ.",
+  "search.different_journey": "Ta {lines} · avgår {departure} · ankommer {arrival}",
+  "search.alternative_transfer_count": "Byten: {n}",
+  "search.show_journey_alternatives": "Visa alternativ",
+  "search.no_journey_alternative": "Inga verifierade alternativ hittades",
+  "search.no_shorter_walking_alternative": "Inga verifierade alternativ med kortare gångsträcka hittades",
+  "search.no_same_line_alternative": "Batterisparläget hittade ingen verifierad avgång på den här linjen."
 }

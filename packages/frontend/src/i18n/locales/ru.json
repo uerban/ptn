@@ -661,5 +661,14 @@
   "search.recent_saved": "Сохранено {label}",
   "search.recent_removed": "{label} удалено из недавних",
   "search.recent_undo": "Отменить",
-  "map.compass_reset": "Повернуть карту на север"
+  "map.compass_reset": "Повернуть карту на север",
+  "search.looking_for_departures": "Проверяем отправления…",
+  "settings.show_journey_alternatives": "Показать альтернативы",
+  "settings.show_journey_alternatives_desc": "Разрешить искать дополнительные варианты поездки, если поиск находит мало вариантов поездки на общественном транспорте.",
+  "search.different_journey": "Поезжайте на {lines} · отправление {departure} · прибытие {arrival}",
+  "search.alternative_transfer_count": "Пересадки: {n}",
+  "search.show_journey_alternatives": "Показать альтернативы",
+  "search.no_journey_alternative": "Проверенные альтернативы не найдены",
+  "search.no_shorter_walking_alternative": "Не найдено проверенных альтернатив с меньшим расстоянием пешком",
+  "search.no_same_line_alternative": "В режиме экономии заряда не найдено проверенных отправлений на этом маршруте."
 }

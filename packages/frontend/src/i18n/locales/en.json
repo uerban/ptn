@@ -483,7 +483,7 @@
   "settings.power_battery_saver": "Battery saver",
   "settings.search_power_mode_desc": "Battery saver checks one later departure on request, skips map stop fades, and refreshes live arrivals less often outside guidance.",
   "settings.show_journey_alternatives": "Show alternatives",
-  "settings.show_journey_alternatives_desc": "Let me look for a later departure when Search finds one journey.",
+  "settings.show_journey_alternatives_desc": "Let me request extra journey options when few transit choices are shown.",
   "search.different_journey": "Take {lines} · leaves {departure} · arrives {arrival}",
   "search.alternative_transfer_count": "Transfers: {n}",
   "search.show_journey_alternatives": "Show alternatives",

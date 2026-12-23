@@ -649,5 +649,14 @@
   "search.recent_saved": "Salvestatud {label}",
   "search.recent_removed": "{label} eemaldati hiljutistest",
   "search.recent_undo": "Tühista",
-  "map.compass_reset": "Pööra kaart põhja poole"
+  "map.compass_reset": "Pööra kaart põhja poole",
+  "search.looking_for_departures": "Väljumiste kontrollimine…",
+  "settings.show_journey_alternatives": "Näita alternatiive",
+  "settings.show_journey_alternatives_desc": "Luba otsida täiendavaid reisivõimalusi, kui otsing leiab vähe ühistranspordivõimalusi.",
+  "search.different_journey": "Sõida liiniga {lines} · väljub {departure} · saabub {arrival}",
+  "search.alternative_transfer_count": "Ümberistumisi: {n}",
+  "search.show_journey_alternatives": "Näita alternatiive",
+  "search.no_journey_alternative": "Kontrollitud alternatiive ei leitud",
+  "search.no_shorter_walking_alternative": "Väiksema kõndimisteekonnaga kontrollitud alternatiive ei leitud",
+  "search.no_same_line_alternative": "Akusäästurežiim ei leidnud sellel liinil kontrollitud väljumist."
 }

@@ -642,5 +642,14 @@
   "search.recent_saved": "Zapisano {label}",
   "search.recent_removed": "Usunięto {label} z ostatnich",
   "search.recent_undo": "Cofnij",
-  "map.compass_reset": "Obróć mapę na północ"
+  "map.compass_reset": "Obróć mapę na północ",
+  "search.looking_for_departures": "Sprawdzanie odjazdów…",
+  "settings.show_journey_alternatives": "Pokaż alternatywy",
+  "settings.show_journey_alternatives_desc": "Pozwól mi wyszukać dodatkowe warianty podróży, gdy wyszukiwarka pokazuje niewiele połączeń komunikacją publiczną.",
+  "search.different_journey": "Wybierz {lines} · odjazd {departure} · przyjazd {arrival}",
+  "search.alternative_transfer_count": "Przesiadki: {n}",
+  "search.show_journey_alternatives": "Pokaż alternatywy",
+  "search.no_journey_alternative": "Nie znaleziono sprawdzonych alternatyw",
+  "search.no_shorter_walking_alternative": "Nie znaleziono sprawdzonych alternatyw z mniejszym dystansem do przejścia pieszo",
+  "search.no_same_line_alternative": "Tryb oszczędzania baterii nie znalazł sprawdzonego odjazdu na tej linii."
 }

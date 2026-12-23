@@ -662,5 +662,14 @@
   "search.recent_saved": "Збережено {label}",
   "search.recent_removed": "{label} видалено з нещодавніх",
   "search.recent_undo": "Скасувати",
-  "map.compass_reset": "Повернути карту на північ"
+  "map.compass_reset": "Повернути карту на північ",
+  "search.looking_for_departures": "Перевіряємо відправлення…",
+  "settings.show_journey_alternatives": "Показати альтернативи",
+  "settings.show_journey_alternatives_desc": "Дозволити шукати додаткові варіанти поїздки, якщо пошук знаходить мало варіантів громадського транспорту.",
+  "search.different_journey": "Їдьте на {lines} · відправлення {departure} · прибуття {arrival}",
+  "search.alternative_transfer_count": "Пересадки: {n}",
+  "search.show_journey_alternatives": "Показати альтернативи",
+  "search.no_journey_alternative": "Перевірених альтернатив не знайдено",
+  "search.no_shorter_walking_alternative": "Не знайдено перевірених альтернатив з меншою відстанню пішки",
+  "search.no_same_line_alternative": "У режимі економії заряду не знайдено перевірених відправлень на цьому маршруті."
 }

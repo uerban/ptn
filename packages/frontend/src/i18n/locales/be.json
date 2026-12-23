@@ -665,5 +665,14 @@
   "search.recent_saved": "Захаваны {label}",
   "search.recent_removed": "{label} выдалена з нядаўніх",
   "search.recent_undo": "Скасаваць",
-  "map.compass_reset": "Павярнуць карту на поўнач"
+  "map.compass_reset": "Павярнуць карту на поўнач",
+  "search.looking_for_departures": "Правяраюцца адпраўленні…",
+  "settings.show_journey_alternatives": "Паказаць альтэрнатывы",
+  "settings.show_journey_alternatives_desc": "Дазволіць шукаць дадатковыя варыянты паездкі, калі пошук знаходзіць мала варыянтаў грамадскага транспарту.",
+  "search.different_journey": "Едзьце на {lines} · адпраўленне {departure} · прыбыццё {arrival}",
+  "search.alternative_transfer_count": "Перасадкі: {n}",
+  "search.show_journey_alternatives": "Паказаць альтэрнатывы",
+  "search.no_journey_alternative": "Правераныя альтэрнатывы не знойдзены",
+  "search.no_shorter_walking_alternative": "Не знойдзена правераных альтэрнатыў з меншай адлегласцю пешшу",
+  "search.no_same_line_alternative": "Рэжым эканоміі зараду не знайшоў праверанага адпраўлення на гэтым маршруце."
 }

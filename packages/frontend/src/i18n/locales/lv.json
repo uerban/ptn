@@ -652,5 +652,14 @@
   "search.recent_saved": "Saglabāts {label}",
   "search.recent_removed": "{label} noņemta no nesenajiem",
   "search.recent_undo": "Atcelt",
-  "map.compass_reset": "Pagriezt karti uz ziemeļiem"
+  "map.compass_reset": "Pagriezt karti uz ziemeļiem",
+  "search.looking_for_departures": "Pārbauda atiešanas laikus…",
+  "settings.show_journey_alternatives": "Rādīt alternatīvas",
+  "settings.show_journey_alternatives_desc": "Atļaut meklēt papildu brauciena variantus, ja meklēšanā atrasts maz sabiedriskā transporta iespēju.",
+  "search.different_journey": "Brauciet ar {lines} · atiešana {departure} · pienākšana {arrival}",
+  "search.alternative_transfer_count": "Pārsēšanās: {n}",
+  "search.show_journey_alternatives": "Rādīt alternatīvas",
+  "search.no_journey_alternative": "Pārbaudītas alternatīvas nav atrastas",
+  "search.no_shorter_walking_alternative": "Nav atrasta pārbaudīta alternatīva ar īsāku iešanas attālumu",
+  "search.no_same_line_alternative": "Akumulatora taupīšanas režīmā šajā maršrutā nav atrasts pārbaudīts reiss."
 }

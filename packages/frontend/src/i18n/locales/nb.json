@@ -648,5 +648,14 @@
   "search.recent_saved": "Lagret {label}",
   "search.recent_removed": "{label} fjernet fra nylige",
   "search.recent_undo": "Angre",
-  "map.compass_reset": "Vend kartet mot nord"
+  "map.compass_reset": "Vend kartet mot nord",
+  "search.looking_for_departures": "Sjekker avganger…",
+  "settings.show_journey_alternatives": "Vis alternativer",
+  "settings.show_journey_alternatives_desc": "La meg søke etter flere reisealternativer når søket viser få kollektivtransportalternativer.",
+  "search.different_journey": "Ta {lines} · avgang {departure} · ankomst {arrival}",
+  "search.alternative_transfer_count": "Bytter: {n}",
+  "search.show_journey_alternatives": "Vis alternativer",
+  "search.no_journey_alternative": "Ingen verifiserte alternativer funnet",
+  "search.no_shorter_walking_alternative": "Ingen verifiserte alternativer med kortere gangavstand funnet",
+  "search.no_same_line_alternative": "Batterisparemodus fant ingen verifisert avgang på denne linjen."
 }
