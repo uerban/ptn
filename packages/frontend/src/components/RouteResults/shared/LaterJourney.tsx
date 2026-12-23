@@ -43,7 +43,7 @@ export function LaterJourney({
   const batterySaver = import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1" && powerMode === "battery-saver";
   const showJourneyAlternatives = useSettingsStore((state) => state.showJourneyAlternatives);
   const canRequest = import.meta.env.VITE_PTN_SHOW_JOURNEY_ALTERNATIVES === "1" && showJourneyAlternatives &&
-    (itineraries.length === 1 || (arriveByMs !== undefined && !!findDifferentPlans)) && !!findLaterPlans && !!firstRide?.routeId && !!firstRide.from.stopId &&
+    (itineraries.every(plan => plan === primary || plan.legs.every(leg => leg.mode === "WALK")) || (arriveByMs !== undefined && !!findDifferentPlans)) && !!findLaterPlans && !!firstRide?.routeId && !!firstRide.from.stopId &&
     !!firstRide.to.stopId && !primary.cancelled && !primary.timingUnreliable;
   const live = useFirstRideLive(primary);
   const display = deriveItineraryDisplay(primary, {
