@@ -16,7 +16,9 @@ import { useTranslation } from "../i18n/index.ts";
 import {usePresentationText} from "../i18n/presentationStrings.ts";
 import { searchResultSubtext } from "../services/searchResultSubtext.ts";
 import { pluralize } from "../i18n/plurals.ts";
-import { useSettingsStore } from "../stores/settingsStore.ts";
+import { useSettingsStore, selectRunSpeedRatio } from "../stores/settingsStore.ts";
+import { serverTime } from "../services/serverTime.ts";
+import { firstRideBoardable } from "../components/RouteResults/shared/itineraryDisplay.ts";
 import { useRoutingStore } from "../stores/routingStore.ts";
 import { clearGraphEndpointReach, openGraphEndpointReach } from "../services/graphEndpointReach.ts";
 import { useRtStore } from "../stores/rtStore.ts";
@@ -200,7 +202,7 @@ function suggestionEndpoint(suggestion: SearchSuggestion): { ep: BaseEndpoint; n
 export function SearchPage() {
   const presentationText = usePresentationText();
   const navigate = useNavigate();
-  const [unavailableTrip, setUnavailableTrip] = useState<"cancelled" | "removed" | null>(null);
+  const [unavailableTrip, setUnavailableTrip] = useState<"cancelled" | "removed" | "likely-miss" | null>(null);
   const canStartTrip = useCallback((itinerary: Itinerary) => {
     const live = useRtStore.getState();
     const now = Date.now();
@@ -213,6 +215,10 @@ export function SearchPage() {
         setUnavailableTrip(update.deleted ? "removed" : "cancelled");
         return false;
       }
+    }
+    if (!firstRideBoardable(itinerary, serverTime.now(), selectRunSpeedRatio(useSettingsStore.getState()), live.getTripDelay)) {
+      setUnavailableTrip("likely-miss");
+      return false;
     }
     setUnavailableTrip(null);
     return true;
@@ -1853,7 +1859,9 @@ export function SearchPage() {
         <div role="alert" className="px-4 py-2 text-sm text-danger">
           {unavailableTrip === "removed"
             ? t("trip.removed", "This trip is no longer scheduled")
-            : t("trip.cancelled", "This trip is cancelled")}
+            : unavailableTrip === "likely-miss"
+              ? t("route.likely_miss", "You'll likely miss this departure")
+              : t("trip.cancelled", "This trip is cancelled")}
         </div>
       )}
       {tripStart.dialog}

@@ -1,4 +1,5 @@
 import type { Itinerary } from "@pt/shared";
+import { firstRideBoardable } from "./itineraryDisplay.ts";
 import { useRtStore } from "../../../stores/rtStore.ts";
 
 const COMPARISONS = [
@@ -10,42 +11,43 @@ export function useRouteDistinctions(
   itineraries: readonly Itinerary[],
   t: (key: string, fallback: string) => string,
   nowMs: number,
+  runSpeedRatio?: number,
 ): string[][] {
-  const enabled = import.meta.env.VITE_PTN_DIRECT_TRADEOFF === "1";
-  useRtStore((state) => enabled ? state.updates : null);
-  return routeDistinctions(itineraries, t,
-    enabled ? { nowMs, getTripDelay: useRtStore.getState().getTripDelay } : undefined);
+  useRtStore((state) => state.updates);
+  return routeDistinctions(itineraries, t, { nowMs, runSpeedRatio, getTripDelay: useRtStore.getState().getTripDelay,
+    directTradeoff: import.meta.env.VITE_PTN_DIRECT_TRADEOFF === "1" });
 }
 
 export function routeDistinctions(
   itineraries: readonly Itinerary[],
   t: (key: string, fallback: string) => string,
-  liveContext?: { nowMs: number; getTripDelay: ReturnType<typeof useRtStore.getState>["getTripDelay"] },
+  liveContext?: { nowMs: number; runSpeedRatio?: number; directTradeoff?: boolean; getTripDelay: ReturnType<typeof useRtStore.getState>["getTripDelay"] },
 ): string[][] {
   const labels = itineraries.map((): string[] => []);
+  const eligible = itineraries.map(it => !it.cancelled && !it.timingUnreliable &&
+    (!liveContext || firstRideBoardable(it, liveContext.nowMs, liveContext.runSpeedRatio, liveContext.getTripDelay, true)));
   for (const [metric, key, fallback] of COMPARISONS) {
-    const values = itineraries.map((it) => it.cancelled || it.timingUnreliable ? NaN : it[metric]);
+    const values = itineraries.map((it, i) => eligible[i] ? it[metric] : NaN);
     const comparable = values.filter(Number.isFinite);
     const best = Math.min(...comparable);
     // Only call out a metric that distinguishes routes in the current list.
-    if (!comparable.some((value) => value > best)) continue;
+    if (Math.max(...comparable) <= best) continue;
     const label = t(key, fallback);
     values.forEach((value, index) => {
       if (value === best) labels[index].push(label);
     });
   }
-  if (liveContext) {
-    const { nowMs, getTripDelay } = liveContext;
-    const arrivals = itineraries.map((it) => {
+  if (liveContext && liveContext.directTradeoff !== false) {
+    const { getTripDelay } = liveContext;
+    const arrivals = itineraries.map((it, i) => {
       const rides = it.legs.filter((leg) => leg.mode !== "WALK");
       const first = rides[0];
-      if (it.cancelled || it.timingUnreliable || !first?.tripId) return NaN;
+      if (!eligible[i] || !first?.tripId) return NaN;
       const live = getTripDelay(first.tripId);
-      if (live?.cancelled || live?.deleted) return NaN;
       const shift = live ? live.delaySeconds - (first.appliedDelaySeconds ?? 0) : 0;
       // A first-ride shift on a multi-ride plan may invalidate a connection
       // even if the final scheduled arrival has not changed.
-      if ((rides.length > 1 && shift !== 0) || !(Date.parse(first.departureTime) + shift * 1000 > nowMs)) return NaN;
+      if (rides.length > 1 && shift !== 0) return NaN;
       // Onward updates can also invalidate the comparison until replanning.
       const onwardChanged = rides.slice(1).some((leg) => {
         const update = leg.tripId ? getTripDelay(leg.tripId) : null;

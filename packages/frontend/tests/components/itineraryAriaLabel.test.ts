@@ -81,6 +81,18 @@ describe("route distinctions", () => {
     expect(routeDistinctions([quick], t)).toEqual([[]]);
     expect(routeDistinctions([quick, { ...quick, transfers: 2 }], t)).toEqual([["Fewest transfers"], []]);
   });
+
+  it("excludes a newly infeasible first boarding from comparative labels", () => {
+    const trip = buildItinerary([
+      { ...walk({ from: place("Home"), to: place("Stop A"), depart: "2026-03-03T09:50:00Z", arrive: "2026-03-03T09:58:00Z" }), runToCatch: true },
+      { ...ride({ from: place("Stop A"), to: place("Stop B"), depart: "2026-03-03T10:00:00Z", arrive: "2026-03-03T10:10:00Z", routeShortName: "30" }), tripId: "bus30" },
+    ]);
+    const pedestrian = buildItinerary([walk({ from: place("Home"), to: place("Stop B"), depart: "2026-03-03T09:50:00Z", arrive: "2026-03-03T10:20:00Z" })]);
+    const context = (delaySeconds: number) => ({ nowMs: NOW, runSpeedRatio: 2, getTripDelay: () => ({ delaySeconds, cancelled: false }) });
+    expect(routeDistinctions([trip, pedestrian], t, context(-180))).toEqual([[], []]);
+    expect(routeDistinctions([trip, pedestrian], t, context(120))[0]).toContain("Fastest");
+    expect(routeDistinctions([trip, pedestrian], t, { ...context(0), nowMs: ms("2026-03-03T10:00:00Z") })).toEqual([[], []]);
+  });
 });
 
 describe("itineraryAriaLabel — clause order", () => {

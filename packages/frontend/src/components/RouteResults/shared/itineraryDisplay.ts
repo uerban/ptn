@@ -177,6 +177,21 @@ function accessMs(
   return Math.round(total * 1000);
 }
 
+/** Check a fresh journey against the same pace and boarding clock as its card. */
+export function firstRideBoardable(itinerary: Itinerary, nowMs: number, runSpeedRatio: number | undefined,
+  liveDelay: (tripId: string) => { delaySeconds: number; cancelled?: boolean; deleted?: boolean } | null,
+  excludeCancelled = false): boolean {
+  const index = findFirstTransitIndex(itinerary.legs);
+  if (index < 0) return true;
+  const first = itinerary.legs[index];
+  const live = first.tripId ? liveDelay(first.tripId) : null;
+  if (excludeCancelled && (live?.cancelled || live?.deleted)) return false;
+  const departure = Date.parse(first.departureTime) + (live ? live.delaySeconds - (first.appliedDelaySeconds ?? 0) : 0) * 1000;
+  const ratio = usableRunRatio(runSpeedRatio);
+  const access = accessMs(itinerary.legs, index, ratio !== undefined, ratio);
+  return departure > nowMs && departure >= nowMs + access;
+}
+
 /**
  * Re-time the legs ahead of the first ride to run back to back, whole, at the
  * chosen pace, ending when the rider reaches the boarding stop

@@ -1,5 +1,4 @@
-import { transferWaitingLabel } from "./shared/transferWaiting.ts";
-import { memo, useCallback, useMemo } from "react";
+import { memo } from "react";
 import type { Itinerary, Leg } from "@pt/shared";
 import { useTranslation } from "../../i18n/index.ts";
 import { pluralize } from "../../i18n/plurals.ts";
@@ -13,18 +12,12 @@ import { LeaveHint } from "./shared/LeaveHint.tsx";
 import { AccessibleWaitRow } from "./shared/AccessibleWaitRow.tsx";
 import { BoardingLine } from "./shared/BoardingLine.tsx";
 import { TzIndicator } from "./shared/TzIndicator.tsx";
-import { formatTime, journeyDuration, toMinutes } from "./shared/format.ts";
+import { formatTime, toMinutes } from "./shared/format.ts";
 import {
-  peakDelayMinutes,
-  transferRisk,
   type Segment,
 } from "./shared/legHelpers.ts";
-import { deriveItineraryDisplay, shownTripSpan } from "./shared/itineraryDisplay.ts";
-import { useLeaveFloorMs } from "./shared/leaveFloor.ts";
-import { itineraryAriaLabel } from "./shared/itineraryAriaLabel.ts";
+import { useResultDisplay } from "./shared/useResultDisplay.ts";
 import { useRouteDistinctions } from "./shared/routeDistinctions.ts";
-import { useFirstRideLive } from "../../hooks/useLiveRt.ts";
-import { useNextDepartureInMin } from "../../hooks/useNextDepartureAfter.ts";
 import { RtWarningBanner } from "./shared/RtWarningBanner.tsx";
 import { RouteAlertsForResult, useListAlerts } from "../ServiceAlerts/RouteAlerts.tsx";
 import { NoticeBadge } from "../ServiceNotices/NoticeBadge.tsx";
@@ -60,7 +53,7 @@ export function RouteResultsAccessible({
   const mobility = useSettingsStore((s) => s.mobilityProfile);
   const alerts = useListAlerts(itineraries);
 
-  const distinctions = useRouteDistinctions(itineraries, t, referenceNowMs);
+  const distinctions = useRouteDistinctions(itineraries, t, referenceNowMs, runSpeedRatio);
 
   return (
     <div className="flex flex-col gap-3 px-3 pb-3">
@@ -162,56 +155,18 @@ const AccessibleCard = memo(function AccessibleCard({
   runSpeedRatio,
   feedTz,
 }: AccessibleCardProps) {
-  const { t, locale, formattingLocale } = useTranslation();
   const mobility = useSettingsStore((s) => s.mobilityProfile);
-  // useCallback isn't load-bearing here — handleClick is attached to a native
-  // <button>, which doesn't compare onClick by reference. Kept for defensive
-  // identity-stability if this handler is ever passed to a memoized child.
-  const handleClick = useCallback(() => onSelect(it), [onSelect, it]);
-  // Live RT for the first ride (the list keeps its route polled).
-  const live = useFirstRideLive(it);
-  const earliestLeaveMs = useLeaveFloorMs();
-  const display = useMemo(
-    () =>
-      deriveItineraryDisplay(it, {
-        referenceNowMs,
-        bufferSeconds,
-        runSpeedRatio,
-        firstDepartureShiftSeconds: live.shiftSeconds,
-        firstRideCancelled: live.cancelled,
-        firstRideRemoved: live.removed,
-        earliestLeaveMs,
-      }),
-    [it, referenceNowMs, bufferSeconds, runSpeedRatio, live.shiftSeconds, live.cancelled, live.removed, earliestLeaveMs],
-  );
-  // The header counts from the leave time — see shownTripSpan.
-  const span = shownTripSpan(it, display);
-  const nextDepartureInMin = useNextDepartureInMin(it, display, referenceNowMs);
-  const duration = journeyDuration(span.durationSeconds, t("time.min", "min"), formattingLocale);
-  const risk = useMemo(() => transferRisk(display.segments), [display.segments]);
-  const transferWait = transferWaitingLabel(it, display, t);
-  const liveDelay = peakDelayMinutes(it);
+  const { t, formattingLocale, display, span, nextDepartureInMin, ariaLabel, risk,
+    duration, transferWait, liveDelay, hideBufferChrome } = useResultDisplay(it, referenceNowMs, bufferSeconds, runSpeedRatio, distinctions, feedTz);
   const stepFree = mobility === "wheelchair";
 
-  const hideBufferChrome = display.parseFailed || display.alreadyDeparted;
 
-  // One author-supplied name for the whole card — see itineraryAriaLabel for
-  // why name-from-content is the wrong shape here.
-  const ariaLabel = itineraryAriaLabel(it, display, {
-    t,
-    locale,
-    formattingLocale,
-    referenceNowMs,
-    feedTz,
-    distinctions,
-    nextDepartureInMin,
-  });
 
   return (
     <button
       data-testid="itinerary-card"
       aria-label={ariaLabel}
-      onClick={handleClick}
+      onClick={() => onSelect(it)}
       className={`w-full text-left rounded-2xl bg-surface-raised p-4 flex flex-col gap-3
         border ${distinctions.length ? "border-accent" : "border-divider"}
         hover:border-accent transition-colors`}

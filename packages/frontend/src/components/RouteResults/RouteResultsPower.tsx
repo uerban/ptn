@@ -1,5 +1,4 @@
-import { transferWaitingLabel } from "./shared/transferWaiting.ts";
-import { memo, useCallback, useMemo } from "react";
+import { memo } from "react";
 import type { Itinerary, Leg } from "@pt/shared";
 import { useTranslation } from "../../i18n/index.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
@@ -14,23 +13,14 @@ import { ItineraryBar } from "./shared/ItineraryBar.tsx";
 import { TransferRiskBadge } from "./shared/TransferRiskBadge.tsx";
 import { TzIndicator } from "./shared/TzIndicator.tsx";
 import { BoardingLine } from "./shared/BoardingLine.tsx";
-import { formatTime, journeyDuration, toMinutes } from "./shared/format.ts";
-import {
-  deriveItineraryDisplay,
-  shownTripSpan,
-} from "./shared/itineraryDisplay.ts";
-import { useLeaveFloorMs } from "./shared/leaveFloor.ts";
-import { itineraryAriaLabel } from "./shared/itineraryAriaLabel.ts";
+import { formatTime, journeyDuration } from "./shared/format.ts";
+import { useResultDisplay } from "./shared/useResultDisplay.ts";
 import { useRouteDistinctions } from "./shared/routeDistinctions.ts";
 import { LeaveHint } from "./shared/LeaveHint.tsx";
 import {
   peakDelayMinutes,
-  rideSeconds,
-  transferRisk,
   type Segment,
 } from "./shared/legHelpers.ts";
-import { useFirstRideLive } from "../../hooks/useLiveRt.ts";
-import { useNextDepartureInMin } from "../../hooks/useNextDepartureAfter.ts";
 import { RtWarningBanner } from "./shared/RtWarningBanner.tsx";
 import { RouteAlertMarker, RouteAlertsSummary, useListAlerts } from "../ServiceAlerts/RouteAlerts.tsx";
 import { NoticeBadge } from "../ServiceNotices/NoticeBadge.tsx";
@@ -74,7 +64,7 @@ export function RouteResultsPower({
   const topDelay = delays[0];
   const alerts = useListAlerts(itineraries);
 
-  const distinctions = useRouteDistinctions(itineraries, t, referenceNowMs);
+  const distinctions = useRouteDistinctions(itineraries, t, referenceNowMs, runSpeedRatio);
 
   return (
     <div className="font-mono">
@@ -165,7 +155,6 @@ const PowerCard = memo(function PowerCard({
   runSpeedRatio,
   feedTz,
 }: PowerCardProps) {
-  const { t, locale, formattingLocale } = useTranslation();
   const cityId = useCityStore((s) => s.activeCity.id);
   const modeOverrides =
     useSettingsStore((s) => s.modeColorOverrides[cityId]) ?? EMPTY_OVERRIDES;
@@ -174,26 +163,8 @@ const PowerCard = memo(function PowerCard({
   const highContrastEnabled = useSettingsStore((s) => s.highContrastEnabled);
   const colorConfig = useColorConfigStore((s) => s.config);
 
-  // Live RT for the first ride (the list keeps its route polled).
-  const live = useFirstRideLive(it);
-  const earliestLeaveMs = useLeaveFloorMs();
-  const display = useMemo(
-    () =>
-      deriveItineraryDisplay(it, {
-        referenceNowMs,
-        bufferSeconds,
-        runSpeedRatio,
-        firstDepartureShiftSeconds: live.shiftSeconds,
-        firstRideCancelled: live.cancelled,
-        firstRideRemoved: live.removed,
-        earliestLeaveMs,
-      }),
-    [it, referenceNowMs, bufferSeconds, runSpeedRatio, live.shiftSeconds, live.cancelled, live.removed, earliestLeaveMs],
-  );
-
-  const handleClick = useCallback(() => {
-    onSelect(it);
-  }, [onSelect, it]);
+  const { t, formattingLocale, display, span, nextDepartureInMin, ariaLabel, risk,
+    duration, onBoard, transferWait, liveDelay, hideBufferChrome } = useResultDisplay(it, referenceNowMs, bufferSeconds, runSpeedRatio, distinctions, feedTz);
 
   const firstTransit = it.legs.find((l) => l.mode !== "WALK");
   const stripeColor = firstTransit
@@ -208,14 +179,6 @@ const PowerCard = memo(function PowerCard({
         colorConfig,
       )
     : "var(--color-divider)";
-  const risk = transferRisk(display.segments);
-  const transferWait = transferWaitingLabel(it, display, t);
-  const delay = peakDelayMinutes(it);
-  // The header counts from the leave time — see shownTripSpan.
-  const span = shownTripSpan(it, display);
-  const nextDepartureInMin = useNextDepartureInMin(it, display, referenceNowMs);
-  const duration = journeyDuration(span.durationSeconds, t("time.min", "min"), formattingLocale);
-  const onBoard = toMinutes(rideSeconds(it));
 
   const leadingMin = Math.round(display.leadingWaitSeconds / 60);
   const leaveTime = formatTime(
@@ -224,28 +187,14 @@ const PowerCard = memo(function PowerCard({
     feedTz,
   );
   const showLeadingToken =
-    !display.parseFailed &&
-    !display.alreadyDeparted &&
-    display.leadingWaitSeconds > 0;
-  const hideBufferChrome = display.parseFailed || display.alreadyDeparted;
+    !hideBufferChrome && display.leadingWaitSeconds > 0;
 
-  // One author-supplied name for the whole card — see itineraryAriaLabel for
-  // why name-from-content is the wrong shape here.
-  const ariaLabel = itineraryAriaLabel(it, display, {
-    t,
-    locale,
-    formattingLocale,
-    referenceNowMs,
-    feedTz,
-    distinctions,
-    nextDepartureInMin,
-  });
 
   return (
     <button
       data-testid="itinerary-card"
       aria-label={ariaLabel}
-      onClick={handleClick}
+      onClick={() => onSelect(it)}
       className={`w-full text-left grid items-start gap-2 px-3.5 py-3 text-xs border-b border-divider
         ${distinctions.length ? "bg-accent/5" : "hover:bg-surface-overlay"}`}
       style={{
@@ -322,12 +271,12 @@ const PowerCard = memo(function PowerCard({
             {it.transfers} {t("route.tr_short", "tr")}
           </span>
           {transferWait && <span>{transferWait}</span>}
-          {delay.minutes >= 2 && risk !== "miss" && (
+          {liveDelay.minutes >= 2 && risk !== "miss" && (
             <span className="text-warning font-bold">
-              ⚠ {delay.line ?? ""} +
+              ⚠ {liveDelay.line ?? ""} +
               {t("unit.minutes_compact", "{n}m").replace(
                 "{n}",
-                String(delay.minutes),
+                String(liveDelay.minutes),
               )}
             </span>
           )}

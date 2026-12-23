@@ -8,7 +8,7 @@ import { useTranslation } from "../../../i18n/index.ts";
 import { serverTime } from "../../../services/serverTime.ts";
 import { selectVerifiedDifferentJourneys, selectVerifiedLaterJourney } from "../../../services/verifiedLaterJourney.ts";
 import { formatTime } from "./format.ts";
-import { deriveItineraryDisplay, shownTripSpan } from "./itineraryDisplay.ts";
+import { deriveItineraryDisplay, shownTripSpan, firstRideBoardable } from "./itineraryDisplay.ts";
 
 interface Props {
   itineraries: Itinerary[];
@@ -66,11 +66,8 @@ export function LaterJourney({
     })) return false;
     // The planner anchors an access walk at the lookup time. It can still
     // be retimed until there is no longer enough time to reach the first ride.
-    const { catchStatus } = deriveItineraryDisplay(plan, {
-      referenceNowMs: Math.max(nowMs, constraints.earliestLeaveMs),
-      bufferSeconds, runSpeedRatio,
-    });
-    return catchStatus === "on-time" || catchStatus === "tight" || catchStatus === "hurry";
+    return firstRideBoardable(plan,
+      Math.max(nowMs, constraints.earliestLeaveMs), runSpeedRatio, state.getTripDelay);
   };
   const later = useRtStore((state) => showAlternative
     ? selectVerifiedLaterJourney(primary, [...itineraries, ...additional].filter((plan) => eligible(plan, state)), constraints)
