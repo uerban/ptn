@@ -109,7 +109,7 @@ export function interchangeableRide(
 
 /** Keep the first verified choice and one distinct route with a walking or transfer benefit. */
 export function selectVerifiedDifferentJourneys(
-  excludedRouteId: string, planned: readonly Itinerary[],
+  excludedRouteId: string | undefined, planned: readonly Itinerary[],
   { earliestLeaveMs, arriveByMs = Infinity }: LaterJourneyConstraints,
 ): Itinerary[] {
   const eligible = planned.filter((candidate) => !candidate.cancelled && !candidate.timingUnreliable &&

@@ -43,7 +43,7 @@ import { planOnDevice, resolveDepartureOnDevice, type WasmPlanContext } from "./
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
 import { type RtComposedItinerary } from "./rtOverlay.ts";
 import {captureReachableStops, type ReachCapture} from "./searchReachCapture.ts";
-import type { ReachableStop } from "./stopFinder.ts";
+import { nearestEvidencedStops, type ReachableStop } from "./stopFinder.ts";
 import type { StopPlanner } from "./routingSource.ts";
 
 interface StopLocation {
@@ -112,6 +112,7 @@ export interface SearchQuery {
   departureTime: Date;
   ranking: RankingCriteria;
   maxRounds?: number;
+  shorterWalk?: boolean;
   firstRide?: FirstRideConstraint;
   directAlternative?: { deadlineMs: number; shownRoutes: readonly string[] };
   /**
@@ -336,8 +337,12 @@ export class SearchOrchestrator {
     await this.awaitOsrm(query);
     assertCurrent?.();
 
-    const { entryStops, exitStops } = await this.findEndpointStops(query, trace);
+    let { entryStops, exitStops } = await this.findEndpointStops(query, trace);
     assertCurrent?.();
+    if (query.shorterWalk) {
+      entryStops = nearestEvidencedStops(entryStops);
+      exitStops = nearestEvidencedStops(exitStops);
+    }
     const { directAlternative } = query;
     const realtimeNow = Date.now();
     const direct = directAlternative && findDirectJourneyCandidate({

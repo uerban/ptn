@@ -18,13 +18,14 @@ interface Props {
   runSpeedRatio?: number;
   departAtMs?: number;
   arriveByMs?: number;
+  preferLessWalking?: boolean;
   feedTz?: string;
   findDifferentPlans?: (at: Date, signal: AbortSignal, excludeRouteId: string, arriveByMs?: number, shownRoutes?: readonly string[]) => Promise<Itinerary[]>;
   findLaterPlans?: (at: Date, signal: AbortSignal, firstRide: FirstRideConstraint & { direct: boolean }) => Promise<Itinerary[]>;
 }
 
 export function LaterJourney({
-  itineraries, onSelect, referenceNowMs, bufferSeconds, runSpeedRatio, departAtMs, arriveByMs, feedTz, findLaterPlans, findDifferentPlans,
+  itineraries, onSelect, referenceNowMs, bufferSeconds, runSpeedRatio, departAtMs, arriveByMs, feedTz, findLaterPlans, findDifferentPlans, preferLessWalking,
 }: Props) {
   const { t, formattingLocale } = useTranslation();
   const primary = itineraries[0];
@@ -82,8 +83,9 @@ export function LaterJourney({
   useRtStore((state) => canRequest && requested && completed ? state.updates : null);
   const realtime = useRtStore.getState();
   const different = showAlternative && canRequest && requested && completed && firstRide?.routeId
-    ? selectVerifiedDifferentJourneys(firstRide.routeId, probe.differentPlans.filter((plan) => eligible(plan, realtime) &&
-      !shownFirstRoutes.includes(plan.legs.find(leg => leg.mode !== "WALK")?.routeId ?? "")), constraints)
+    ? selectVerifiedDifferentJourneys(preferLessWalking ? undefined : firstRide.routeId, probe.differentPlans.filter((plan) => eligible(plan, realtime) &&
+      (preferLessWalking ? !plan.walkingDistanceEstimated && itineraries.every(shown => !shown.walkingDistanceEstimated && plan.walkingDistanceMeters < shown.walkingDistanceMeters)
+        : !shownFirstRoutes.includes(plan.legs.find(leg => leg.mode !== "WALK")?.routeId ?? ""))), constraints)
     : [];
   // Keep the first routes of the bounded probe results until its owner
   // changes. Releasing a route as soon as its ride is hidden would discard
@@ -157,7 +159,9 @@ export function LaterJourney({
         {requested && completed ? <p role="status" className="text-sm text-fg-secondary">
           {batterySaver
             ? t("search.no_same_line_alternative", "Battery saver found no verified departure on this line.")
-            : t("search.no_journey_alternative", "No verified alternative found")}
+            : preferLessWalking
+              ? t("search.no_shorter_walking_alternative", "No verified alternative with less walking found")
+              : t("search.no_journey_alternative", "No verified alternative found")}
         </p> : requestButton}
       </div>
     );

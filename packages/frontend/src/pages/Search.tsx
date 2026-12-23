@@ -739,13 +739,15 @@ export function SearchPage() {
       { lat: toEndpoint.lat, lon: toEndpoint.lon }, feedTz, serviceDateYmdFor(at, feedTz), endpointLabels);
   }, [fromEndpoint, toEndpoint, feedTz, endpointLabels, cityId, ranking, excludedModes, excludedRouteGroupsByCity]);
 
+  const preferLessWalking = import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && ranking === "least_walking" && !abstractStopArea &&
+    itineraries.every(plan => !plan.walkingDistanceEstimated && Number.isFinite(plan.walkingDistanceMeters) && plan.walkingDistanceMeters > 0);
   const findDifferentPlans = useCallback(async (at: Date, signal: AbortSignal, excludeRouteId: string, arriveByMs?: number, shownRoutes?: readonly string[]): Promise<Itinerary[]> => {
     if (!fromEndpoint || !toEndpoint) return [];
-    const results = await useRoutingStore.getState().search(fromEndpoint, toEndpoint, at, { probe: signal, excludeRouteId, arriveByMs, shownRoutes });
+    const results = await useRoutingStore.getState().search(fromEndpoint, toEndpoint, at, { probe: signal, excludeRouteId, arriveByMs, shownRoutes, shorterWalk: preferLessWalking && arriveByMs === undefined });
     if (!results || signal.aborted) return [];
     return convertRaptorResults(results, at, { lat: fromEndpoint.lat, lon: fromEndpoint.lon },
       { lat: toEndpoint.lat, lon: toEndpoint.lon }, feedTz, serviceDateYmdFor(at, feedTz), endpointLabels);
-  }, [fromEndpoint, toEndpoint, feedTz, endpointLabels, cityId, ranking, excludedModes, excludedRouteGroupsByCity]);
+  }, [fromEndpoint, toEndpoint, feedTz, endpointLabels, cityId, ranking, excludedModes, excludedRouteGroupsByCity, preferLessWalking]);
 
   const findInterchangeablePlans = useCallback(async (primary: Itinerary, signal: AbortSignal) => {
     if (!raptorIndex) return [];
@@ -1474,6 +1476,7 @@ export function SearchPage() {
         onNext={handleNext}
         findLaterPlans={routingMode === "on-device" ? findLaterPlans : undefined}
         findDifferentPlans={routingMode === "on-device" ? findDifferentPlans : undefined}
+        preferLessWalking={preferLessWalking}
         findInterchangeablePlans={routingMode === "on-device" ? findInterchangeablePlans : undefined}
         departAt={paginationTime}
         origin={fromEndpoint}

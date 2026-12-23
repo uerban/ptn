@@ -32,12 +32,12 @@ afterEach(() => {
   useSettingsStore.setState({ showJourneyAlternatives: settings.showJourneyAlternatives, searchPowerMode: settings.searchPowerMode });
 });
 
-function renderResults(itineraries: Itinerary[]) {
+function renderResults(itineraries: Itinerary[], preferLessWalking = false, alternatives = [different]) {
   const findLaterPlans = vi.fn(async () => []);
-  const findDifferentPlans = vi.fn(async () => [different]);
+  const findDifferentPlans = vi.fn(async () => alternatives);
   const onSelect = vi.fn();
   render(<LaterJourney itineraries={itineraries} onSelect={onSelect} referenceNowMs={now} bufferSeconds={120}
-    findLaterPlans={findLaterPlans} findDifferentPlans={findDifferentPlans} />);
+    findLaterPlans={findLaterPlans} findDifferentPlans={findDifferentPlans} preferLessWalking={preferLessWalking} />);
   return { findLaterPlans, findDifferentPlans, onSelect };
 }
 
@@ -79,4 +79,27 @@ it("does not offer transit lookup for a walk-only result or when alternatives ar
   expect(screen.queryByRole("button", { name: "Show alternatives" })).toBeNull();
   expect(disabled.findLaterPlans).not.toHaveBeenCalled();
   expect(disabled.findDifferentPlans).not.toHaveBeenCalled();
+});
+
+
+it("selects a shorter verified journey even if it shares a displayed route", async () => {
+  const primary = { ...transit, walkingDistanceMeters: 131 };
+  const sameRoute = itinerary({ ...different.legs[0], routeId: ride.routeId, routeShortName: ride.routeShortName });
+  const { findLaterPlans, findDifferentPlans, onSelect } = renderResults([primary, walk], true, [sameRoute]);
+  expect(findDifferentPlans).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Show alternatives" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Take 3.*0 m walk/i }));
+  expect(findLaterPlans).toHaveBeenCalledTimes(1);
+  expect(findDifferentPlans).toHaveBeenCalledTimes(1);
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(sameRoute);
+});
+
+it("does not present an estimated or no-better walking distance as a shorter alternative", async () => {
+  const primary = { ...transit, walkingDistanceMeters: 131 };
+  const estimated = { ...different, walkingDistanceEstimated: true };
+  const equal = { ...different, walkingDistanceMeters: 131 };
+  renderResults([primary, walk], true, [estimated, equal]);
+  fireEvent.click(screen.getByRole("button", { name: "Show alternatives" }));
+  expect(await screen.findByText("No verified alternative with less walking found")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Take 5/i })).toBeNull();
 });

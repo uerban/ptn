@@ -102,7 +102,7 @@ interface RoutingState {
    * `opts.remote` opts this single search into the gated pt-serve remote
    * planner (the per-event "Search on the server" consent; ).
    */
-  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; signal?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; firstRide?: FirstRideConstraint & { direct: boolean } }) => Promise<RtComposedItinerary[] | void>;
+  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; signal?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; shorterWalk?: boolean; firstRide?: FirstRideConstraint & { direct: boolean } }) => Promise<RtComposedItinerary[] | void>;
   probeLiveTransfer: (request: LiveTransferProbe) => Promise<{ journey: RtComposedItinerary; queryTime: Date } | null>;
   setRanking: (ranking: RankingCriteria) => void;
   setBackendAssist: (enabled: boolean) => void;
@@ -165,7 +165,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
     return journey ? { journey, queryTime: at } : null;
   },
 
-  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; signal?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; firstRide?: FirstRideConstraint & { direct: boolean } }) {
+  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; isActive?: () => boolean; probe?: AbortSignal; signal?: AbortSignal; excludeRouteId?: string; arriveByMs?: number; shownRoutes?: readonly string[]; shorterWalk?: boolean; firstRide?: FirstRideConstraint & { direct: boolean } }) {
     const probe = opts?.probe;
     const token = probe ? latestSearchToken : ++latestSearchToken;
     const signal = opts?.signal ?? probe;
@@ -223,7 +223,8 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       const searchCityId = city.id;
       const excludedRouteIds = excludedRouteIdsForCity(raptorIndex, city, useSettingsStore.getState());
       const excludedProbeRoute = probe ? opts?.excludeRouteId : undefined;
-      if (excludedProbeRoute && !excludedRouteIds.includes(excludedProbeRoute)) excludedRouteIds.push(excludedProbeRoute);
+      const shorterWalk = !!probe && !!opts?.shorterWalk && opts.arriveByMs === undefined;
+      if (excludedProbeRoute && !shorterWalk && !excludedRouteIds.includes(excludedProbeRoute)) excludedRouteIds.push(excludedProbeRoute);
       const firstRide = probe ? opts?.firstRide : undefined;
       if (firstRide && excludedRouteIds.includes(firstRide.routeId)) return;
       if (firstRide?.direct) {
@@ -308,6 +309,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         destination: endpointCoord(destination),
         departureTime,
         ranking,
+        ...(shorterWalk ? {shorterWalk} : {}),
         ...(excludedProbeRoute && opts?.arriveByMs !== undefined ? {
           directAlternative: { deadlineMs: opts.arriveByMs, shownRoutes: opts.shownRoutes ?? [] },
         } : {}),

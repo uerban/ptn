@@ -18,6 +18,12 @@ export interface ReachableStop {
   runToCatch?: boolean;
 }
 
+/** The explicit shorter-walking probe keeps all closest evidenced platforms. */
+export function nearestEvidencedStops(stops: ReachableStop[]): ReachableStop[] {
+  const distance = stops.reduce((min, stop) => stop.distanceEstimated ? min : Math.min(min, stop.distanceMeters), Infinity);
+  return stops.filter(stop => !stop.distanceEstimated && stop.distanceMeters === distance);
+}
+
 /**
  * Lookup over the pre-computed pedestrian transfer table. Callers query
  * stop-to-stop walk times; the implementation returns the table's value

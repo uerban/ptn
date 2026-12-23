@@ -116,3 +116,18 @@ describe("linked search observations", () => {
     for (const r of captures) {expect(r.planner!.query.entryStops[0].walkSecs).toBe(0);expect(await replaySearchPipeline(r)).toEqual(r.output);}
   });
 });
+
+it("replays a shorter-walking request from full recorded reach and its narrowed planner input", async () => {
+  let record!: PipelineCapture;
+  const options = { ...config(r => {record = r;}), osrm: {
+    isReady: () => true,
+    table: vi.fn().mockResolvedValueOnce({distances: [[0, 100]]}).mockResolvedValueOnce({distances: [[100], [0]]}),
+    init: vi.fn(),
+  } as never };
+  const output = await new SearchOrchestrator(options).search({...query, ranking: "least_walking", shorterWalk: true});
+  expect(record.planner?.query.entryStops).toEqual([{stopId: "A", walkSecs: 0}]);
+  expect(record.planner?.query.exitStops).toEqual([{stopId: "B", walkSecs: 0}]);
+  expect(await replaySearchPipeline(record)).toEqual(output);
+  const changed = clone(record); changed.query.shorterWalk = false;
+  await expect(replaySearchPipeline(changed)).rejects.toThrow("Search stage mismatch: entry walks");
+});

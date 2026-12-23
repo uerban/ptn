@@ -7,6 +7,7 @@ import {replayReachableStops, type ReachCapture} from "./searchReachCapture.ts";
 import {replaySearchComposition, type CompositionCapture} from "./searchComposition.ts";
 import {unixToServiceDate, unixToGtfsSecs} from "@pt/shared/time";
 import {wire, same, freeze} from "./searchEvidenceWire.ts";
+import {nearestEvidencedStops} from "./stopFinder.ts";
 
 type Query = Omit<SearchQuery, "departureTime"> & {departureTimeMs: number};
 type Planner = {source: "on-device" | "injected"; query: RaptorQuery; serviceDate: string; output: RaptorItinerary[]};
@@ -75,7 +76,11 @@ export async function replaySearchPipeline(record: PipelineCapture): Promise<Com
     || !Number.isFinite(record.query.departureTimeMs)) throw new Error("Unsupported search pipeline capture");
   const check = (a: unknown, b: unknown, stage: string) => {if (!same(a, b)) throw new Error(`Search stage mismatch: ${stage}`);};
   const {query, reach, composition, planner} = record;
-  const [entry, exit] = await Promise.all([replayReachableStops(reach.entry), replayReachableStops(reach.exit)]);
+  let [entry, exit] = await Promise.all([replayReachableStops(reach.entry), replayReachableStops(reach.exit)]);
+  if (query.shorterWalk) {
+    entry = nearestEvidencedStops(entry);
+    exit = nearestEvidencedStops(exit);
+  }
   const input = composition.input;
   if (record.timeFrame !== undefined) {
     const frame = record.timeFrame;

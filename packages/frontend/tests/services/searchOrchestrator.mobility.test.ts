@@ -167,3 +167,40 @@ describe("SearchOrchestrator — mobilityProfile forwarding", () => {
     );
   });
 });
+
+describe("explicit shorter-walking probe", () => {
+  const query = { origin: { lat: 54.68, lon: 25.28 }, destination: { lat: 54.70, lon: 25.28 },
+    departureTime: new Date("2026-11-13T10:00:00Z"), ranking: "least_walking" as const };
+  const config: SearchConfig = { raptorIndex: index, allStops, getDelay: () => null,
+    osrm: { isReady: () => false, table: vi.fn(), init: vi.fn() } as never };
+  beforeEach(() => {
+    vi.mocked(findReachableStops).mockReset();
+    vi.mocked(planOnDevice).mockReset().mockResolvedValue([]);
+  });
+
+  it("keeps all nearest evidenced ties by physical distance only for the explicit probe", async () => {
+    const entry = [
+      { stopId: "near", walkSecs: 80, distanceMeters: 100 },
+      { stopId: "tie", walkSecs: 80, distanceMeters: 100 },
+      { stopId: "running", walkSecs: 45, distanceMeters: 125, runToCatch: true },
+      { stopId: "estimated", walkSecs: 20, distanceMeters: 25, distanceEstimated: true },
+    ];
+    const exit = [{ stopId: "exit", walkSecs: 40, distanceMeters: 50 }, { stopId: "far", walkSecs: 80, distanceMeters: 100 }];
+    vi.mocked(findReachableStops).mockResolvedValueOnce(entry).mockResolvedValueOnce(exit)
+      .mockResolvedValueOnce(entry).mockResolvedValueOnce(exit);
+    await new SearchOrchestrator(config).search(query);
+    expect(vi.mocked(planOnDevice).mock.calls[0][0].entryStops).toHaveLength(4);
+    expect(vi.mocked(planOnDevice).mock.calls[0][0].exitStops).toHaveLength(2);
+    await new SearchOrchestrator(config).search({ ...query, shorterWalk: true });
+    expect(vi.mocked(planOnDevice).mock.calls[1][0].entryStops).toEqual([{ stopId: "near", walkSecs: 80 }, { stopId: "tie", walkSecs: 80 }]);
+    expect(vi.mocked(planOnDevice).mock.calls[1][0].exitStops).toEqual([{ stopId: "exit", walkSecs: 40 }]);
+    expect(planOnDevice).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not plan a shorter-walking alternative without evidenced physical reach", async () => {
+    vi.mocked(findReachableStops).mockResolvedValueOnce([{ stopId: "estimated", walkSecs: 20, distanceMeters: 25, distanceEstimated: true }])
+      .mockResolvedValueOnce([{ stopId: "exit", walkSecs: 40, distanceMeters: 50 }]);
+    expect(await new SearchOrchestrator(config).search({ ...query, shorterWalk: true })).toEqual([]);
+    expect(planOnDevice).not.toHaveBeenCalled();
+  });
+});
