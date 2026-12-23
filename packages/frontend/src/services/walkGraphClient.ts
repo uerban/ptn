@@ -528,6 +528,27 @@ export class WalkGraphClient {
     return result.route;
   }
 
+  /** Small directed reach batch, with no route geometries retained or sent. */
+  async distanceFor(cityId: string, endpoint: LatLon, points: LatLon[], reverse: boolean, profile: WalkProfile): Promise<number[] | null> {
+    if (await this.loadCity(cityId) !== "ready") return null;
+    const port = this.connect();
+    const generation = this.generation;
+    try {
+      const reply = await port.request({op: "distance", cityId, endpoint, points, reverse, profile});
+      if (this.port !== port || this.generation !== generation || reply.op !== "distance") return null;
+      this.loadedCity = reply.loadedCity;
+      if (reply.error) {
+        this.reportRouteFailure(new Error(reply.error), cityId);
+        this.recycle();
+        return null;
+      }
+      return reply.loadedCity === cityId ? reply.distances : null;
+    } catch (err) {
+      if (!(err instanceof PortResetError)) this.reportRouteFailure(err instanceof Error ? err : new Error(String(err)), cityId);
+      return null;
+    }
+  }
+
   /** Drop the graph and forget missing cities. With a worker, terminates it:
    *  the only way to return its wasm heap. The next call starts a new one. */
   destroy(): void {

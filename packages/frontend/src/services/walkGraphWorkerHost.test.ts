@@ -100,6 +100,14 @@ describe("walkGraphWorkerHost", () => {
     expect(await s.route("tricity")).toMatchObject({ route: null, loadedCity: "vilnius" });
   });
 
+  it("returns only distances for bounded directed batches", async () => {
+    const s = setup();
+    await s.load("vilnius");
+    const request = {id: 42, op: "distance" as const, cityId: "vilnius", endpoint: {lat: 0, lon: 0}, points: [{lat: 1, lon: 1}, {lat: 2, lon: 2}], reverse: true, profile: "default" as const};
+    expect(await s.host.handle(request)).toMatchObject({distances: [0, 0], loadedCity: "vilnius"});
+    expect(await s.host.handle({...request, cityId: "tricity"})).toMatchObject({distances: null, loadedCity: "vilnius"});
+  });
+
   it("dispose frees the graph and supersedes a load in flight", async () => {
     const s = setup(async (url, init) => {
       const city = cityOf(String(url));

@@ -18,6 +18,7 @@ import { searchResultSubtext } from "../services/searchResultSubtext.ts";
 import { pluralize } from "../i18n/plurals.ts";
 import { useSettingsStore } from "../stores/settingsStore.ts";
 import { useRoutingStore } from "../stores/routingStore.ts";
+import { clearGraphEndpointReach, openGraphEndpointReach } from "../services/graphEndpointReach.ts";
 import { useRtStore } from "../stores/rtStore.ts";
 import { NEXT_DEPARTURE_FRESHNESS_WINDOW_MS } from "../services/nextDeparture.ts";
 import { StaleWasmInitError } from "../services/raptorWasm.ts";
@@ -277,6 +278,10 @@ export function SearchPage() {
       : null;
   });
 
+  useEffect(() => {
+    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && (!fromEndpoint || !toEndpoint)) clearGraphEndpointReach();
+  }, [fromEndpoint, toEndpoint]);
+
   const abstractStopArea = fromEndpoint?.kind === "stopGroup" || toEndpoint?.kind === "stopGroup";
 
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
@@ -350,6 +355,10 @@ export function SearchPage() {
 
   // Ensure GTFS data is initialized when Search is accessed directly (cold load)
   const cityId = useCityStore((s) => s.activeCity.id);
+  useEffect(() => {
+    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1") return openGraphEndpointReach();
+  }, [cityId]);
+
   // A manual choice owns its field until the stop-prefill URL intent changes.
   // Keep one key per field so refreshes cannot replay old links over user edits.
   const stopPrefillKey = JSON.stringify([cityId, searchParams.get("fromStopId"), searchParams.get("toStopId")]);

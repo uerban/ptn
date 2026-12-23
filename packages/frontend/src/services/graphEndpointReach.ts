@@ -1,19 +1,33 @@
-import type { MobilityProfile } from "@pt/shared";
+import type { LatLon, MobilityProfile } from "@pt/shared";
 import { riderWalkSpeedMps, runSpeedMps } from "@pt/shared/routing";
-import { WalkGraphUnavailableError } from "./walkGraphAvailability.ts";
 import { walkGraphClient, walkProfileFor } from "./walkGraphClient.ts";
 import { distanceMeters } from "./stopFinder.ts";
 import type { OsrmWasmClient } from "./osrmWasm.ts";
 
+const pointKey = (point: LatLon) => `${point.lat},${point.lon}`;
+const MAX_MEMO_POINTS = 1024;
+let memoEnabled = false;
+let activeMemo: {key: string; rows: Map<string, Map<string, number>>} | undefined;
+
+/** Only the currently open Search pair, in memory. */
+export function clearGraphEndpointReach(): void { activeMemo = undefined; }
+export function openGraphEndpointReach(): () => void {
+  memoEnabled = true;
+  return () => { memoEnabled = false; clearGraphEndpointReach(); };
+}
+
 /** A one-to-many or many-to-one directed walking graph table. Only points
- * within a straight-line budget can warrant a graph query. Sequential requests
+ * within a straight-line budget can warrant a graph query. Small sequential batches
  * stop scheduling immediately on cancellation and retain no route geometries. */
 export function graphEndpointReach(cityId: string, profile: MobilityProfile, maxWalkSecs: number,
-  walkSpeedMps: number, runToCatch: boolean, signal?: AbortSignal, assertCurrent?: () => void,
+  walkSpeedMps: number, runToCatch: boolean, signal?: AbortSignal, assertCurrent?: () => void, pair?: readonly [LatLon, LatLon],
 ): Pick<OsrmWasmClient, "isReady" | "init" | "table"> {
   const pace = riderWalkSpeedMps(profile, walkSpeedMps);
   const maxDistance = maxWalkSecs * (runToCatch && profile !== "wheelchair" ? runSpeedMps(pace) : pace);
   const check = () => { signal?.throwIfAborted(); assertCurrent?.(); };
+  const scopeKey = () => memoEnabled && pair && JSON.stringify([cityId, profile, walkGraphClient.getGeneration(), ...pair.map(pointKey).sort()]);
+  check();
+  if (pair && activeMemo?.key !== scopeKey()) clearGraphEndpointReach();
   return {
     isReady: () => walkGraphClient.isReady(cityId),
     init: async () => { await walkGraphClient.ensureCity(cityId); },
@@ -21,28 +35,46 @@ export function graphEndpointReach(cityId: string, profile: MobilityProfile, max
       const release = walkGraphClient.retainForSearch();
       const generation = walkGraphClient.getGeneration();
       try {
-        const distances: number[][] = [];
-        for (const from of sources) {
-          const row: number[] = [];
-          distances.push(row);
-          for (const to of destinations) {
-            check();
-            // A small projection tolerance avoids excluding a boundary point
-            // before the graph computes the actual budgeted path.
-            const straight = distanceMeters(from.lat, from.lon, to.lat, to.lon);
-            if (straight > maxDistance * 1.02 + 2) { row.push(-1); continue; }
-            if (straight === 0) { row.push(0); continue; }
-            const route = await walkGraphClient.routeFor(cityId, from, to, walkProfileFor(profile));
-            check();
-            if (generation !== walkGraphClient.getGeneration()) return null;
-            row.push(route?.distanceMeters ?? -1);
+        const reverse = destinations.length === 1;
+        const endpoint = reverse ? destinations[0] : sources[0];
+        const points = reverse ? sources : destinations;
+        check();
+        const scope = scopeKey();
+        if (scope && activeMemo?.key !== scope) activeMemo = {key: scope, rows: new Map()};
+        const memo = scope ? activeMemo : undefined;
+        const key = `${reverse}:${pointKey(endpoint)}`;
+        const row = memo?.rows.get(key);
+        const values = points.map(() => -1);
+        const candidates: number[] = [];
+        for (let i = 0; i < points.length; i++) {
+          check();
+          const point = points[i];
+          const straight = distanceMeters(endpoint.lat, endpoint.lon, point.lat, point.lon);
+          if (straight === 0) values[i] = 0;
+          else if (straight <= maxDistance * 1.02 + 2) {
+            const cached = row?.get(pointKey(point));
+            if (cached === undefined) candidates.push(i);
+            else values[i] = cached;
           }
         }
-        return {distances};
-      } catch (error) {
-        check();
-        if (error instanceof WalkGraphUnavailableError) return null;
-        throw error;
+        // Bound each synchronous worker turn and allow cancellation between turns.
+        for (let i = 0; i < candidates.length; i += 8) {
+          check();
+          const batch = candidates.slice(i, i + 8);
+          const distances = await walkGraphClient.distanceFor(cityId, endpoint, batch.map(index => points[index]), reverse, walkProfileFor(profile));
+          check();
+          if (distances?.length !== batch.length || generation !== walkGraphClient.getGeneration()) return null;
+          batch.forEach((index, j) => { values[index] = distances[j]; });
+        }
+        if (candidates.length && memo && activeMemo === memo && generation === walkGraphClient.getGeneration()) {
+          const next = new Map(memo.rows.get(key));
+          for (const index of candidates) {
+            if (next.size >= MAX_MEMO_POINTS) break;
+            next.set(pointKey(points[index]), values[index]);
+          }
+          if (memo.rows.size < 4 || memo.rows.has(key)) memo.rows.set(key, next);
+        }
+        return {distances: reverse ? values.map(value => [value]) : [values]};
       } finally { release(); }
     },
   };

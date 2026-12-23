@@ -36,7 +36,7 @@ import { minTransferSecsFor, riderWalkSpeedMps } from "@pt/shared/routing";
 import { unixToGtfsSecs, unixToServiceDate } from "@pt/shared/time";
 import type { RaptorIndex } from "./raptorIndex.ts";
 import { makeOsmTransferLookup } from "./raptorIndex.ts";
-import { graphEndpointReach } from "./graphEndpointReach.ts";
+import { clearGraphEndpointReach, graphEndpointReach } from "./graphEndpointReach.ts";
 import type { OsrmWasmClient } from "./osrmWasm.ts";
 import { resolveActiveServices } from "./serviceDay.ts";
 import { planOnDevice, resolveDepartureOnDevice, type WasmPlanContext } from "./wasmPlanner.ts";
@@ -166,10 +166,6 @@ export class SearchOrchestrator {
       maxResults: ROUTING_MAX_RESULTS,
       ...config,
     };
-    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && config.cityId) {
-      const {mobilityProfile, maxWalkSecs, walkSpeedMps, runToCatch, signal, assertCurrent} = this.config;
-      this.config.osrm = graphEndpointReach(config.cityId, mobilityProfile ?? "default", maxWalkSecs, walkSpeedMps, !!runToCatch, signal, assertCurrent);
-    }
   }
 
   /**
@@ -220,7 +216,14 @@ export class SearchOrchestrator {
    * lookup if init takes too long or fails.
    */
   private async awaitOsrm(query: EndpointStopsQuery): Promise<void> {
-    if (query.originStopIds && !query.originStopId && query.destStopIds && !query.destStopId) return;
+    if (query.originStopIds && !query.originStopId && query.destStopIds && !query.destStopId) {
+      if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1") clearGraphEndpointReach();
+      return;
+    }
+    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && this.config.cityId) {
+      const {cityId, mobilityProfile, maxWalkSecs, walkSpeedMps, runToCatch, signal, assertCurrent} = this.config;
+      this.config.osrm = graphEndpointReach(cityId, mobilityProfile ?? "default", maxWalkSecs, walkSpeedMps, !!runToCatch, signal, assertCurrent, [query.origin, query.destination]);
+    }
     const { osrm } = this.config;
     if (!osrm.isReady() && this.config.cityId) {
       try {
