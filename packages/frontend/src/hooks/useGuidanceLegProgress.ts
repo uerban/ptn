@@ -376,14 +376,22 @@ export function useGuidanceLegProgress(
           : [leg.from.location, leg.to.location];
         transit = computeTransitProgress(leg, progressAlongLine(position, line), liveDelay);
       }
-      useGuidanceStore.getState().setTransitProgress(transit);
-
-      // Check transfer proximity: within 2 stops of next leg
-      if (transit.stopsRemaining <= 2) {
-        useGuidanceStore.getState().setTransferProximity(true);
-      } else {
-        useGuidanceStore.getState().setTransferProximity(false);
+      const next = itinerary.legs[currentLegIndex + 1];
+      // A certified same-platform continuation changes the scheduled trip
+      // while the rider stays aboard. Keep rider mode and switch the trip
+      // atomically when fresh progress reaches that shared boundary.
+      if (phase === "riderMode" && next?.inSeat && next.tripId && leg.to.stopId &&
+          next.from.stopId === leg.to.stopId && transit.stopsRemaining === 1 && shouldAdvanceLeg(leg, position)) {
+        // A chord cannot distinguish an early visit to the same stop on a
+        // loop. Without the served sequence, also require the adjusted arrival window.
+        const arrival = Date.parse(leg.arrivalTime) + (liveDelay - (leg.appliedDelaySeconds ?? 0)) * 1000;
+        if (rideStops || serverTime.now() >= arrival - BOARDING_GRACE_MS) {
+          useGuidanceStore.getState().advanceLeg();
+          return;
+        }
       }
+      useGuidanceStore.getState().setTransitProgress(transit);
+      useGuidanceStore.getState().setTransferProximity(transit.stopsRemaining <= 2 && !next?.inSeat);
     }
   }, [position, speed, phase, itinerary, currentLegIndex, riderTripId, rideStops, walkRoute]);
 }

@@ -1,6 +1,7 @@
 import type { Leg, UpcomingStop, ConnectionAtStop } from "@pt/shared";
 import { useTranslation } from "../../i18n/index.ts";
 import { Icon } from "../Icon.tsx";
+import { useGuidanceStore } from "../../stores/guidanceStore.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
 import { getBadgeMinWidth } from "../../utils/appearance.ts";
 
@@ -20,6 +21,7 @@ export function RiderDashboard({
   const { t } = useTranslation();
   const variant = useSettingsStore((s) => s.routeSearchVariant);
   const destinationStopId = leg.to.stopId;
+  const continuesInSeat = useGuidanceStore(s => !!s.itinerary?.legs[s.currentLegIndex + 1]?.inSeat);
 
   return (
     <div
@@ -63,8 +65,9 @@ export function RiderDashboard({
           <div className="absolute left-[7px] top-3 bottom-3 w-0.5 bg-divider" />
 
           <div className="space-y-0">
-            {upcomingStops.map((stop) => {
-              const isDestination = stop.id === destinationStopId;
+            {upcomingStops.map((stop, index) => {
+              const isEnd = stop.id === destinationStopId && index === upcomingStops.length - 1;
+              const isDestination = isEnd && !continuesInSeat;
               const connections = connectingDepartures.find(
                 (c) => c.stopName === stop.name
               );
@@ -96,6 +99,7 @@ export function RiderDashboard({
                     style={{ fontSize: "var(--variant-primary-text-size)" }}
                   >
                     {stop.name}
+                    {isEnd && continuesInSeat && <div className="text-sm text-fg-secondary">{t("guidance.stay_on_board", "Stay on board")}</div>}
                   </div>
 
                   {/* Connecting departures at this stop */}

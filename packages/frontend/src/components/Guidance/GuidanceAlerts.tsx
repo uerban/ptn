@@ -51,7 +51,7 @@ export function GuidanceAlerts() {
     transitProgress?.stopsRemaining ?? null,
     alightingStop,
     phase,
-    getOffAlarmEnabled,
+    getOffAlarmEnabled && !itinerary?.legs[currentLegIndex + 1]?.inSeat,
     currentLegIndex,
   );
 

@@ -98,7 +98,7 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   },
 
   advanceLeg: () => {
-    const { itinerary, currentLegIndex } = get();
+    const { itinerary, currentLegIndex, phase, riderTripId } = get();
     if (!itinerary) return;
 
     const nextIndex = currentLegIndex + 1;
@@ -110,7 +110,10 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
       return;
     }
 
+    const next = itinerary.legs[nextIndex];
+    const continuesRide = phase === "riderMode" && riderTripId === itinerary.legs[currentLegIndex]?.tripId && next.inSeat && next.tripId;
     set({
+      ...(continuesRide ? {riderTripId: next.tripId} : {}),
       currentLegIndex: nextIndex,
       legStatuses: computeLegStatuses(itinerary.legs.length, nextIndex),
       walkingProgress: null,
