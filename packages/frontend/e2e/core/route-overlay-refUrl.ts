@@ -23,5 +23,5 @@ export const REF_URL =
 export const REF_STOP_QUERY =
   "fromStopId=vilnius-seskinespoliklinika&toStopId=vilnius-europosaikste";
 
-/** Deterministic clock pinned to Vilnius mid-day so daytime trips are reachable. */
-export const REF_FIXED_TIME = new Date("2026-04-22T12:00:00+03:00");
+/** Deterministic clock one minute before the fixture’s noon departure. */
+export const REF_FIXED_TIME = new Date("2026-04-22T11:59:00+03:00");
