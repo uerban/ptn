@@ -259,28 +259,6 @@ export default defineConfig({
           // small shared chunk loaded by its actual consumers (the read path +
           // the next-departure projections), not the routing adapter.
           "scheduleTileCodec": ["@pt/shared/transit"],
-          // Same story as `scheduleTileCodec`, one module over: the
-          // `@pt/shared` barrel `export *`s `../proto/route-update.js`,
-          // which builds its protobuf schema (`new protobuf.Root()` +
-          // `Type`/`Field`) at module scope. Those constructor calls are
-          // side effects Rollup cannot drop, so the RT wire codec —
-          // protobufjs/light plus its `long` dep, ~29 kB gzipped — stayed
-          // LIVE in whichever chunk first reached the barrel, which is the
-          // greedy `wasmPlanner` below. Its only caller is
-          // `services/api.ts` (`decodeRouteUpdate` on the `/rt` fetch); no
-          // routing code touches it. That parked ~64% of the `raptorWasm
-          // adapter + planner` budget on the RT decoder and left the
-          // gate hostage to protobufjs patch bumps — 8.5.0 → 8.6.6 alone
-          // added ~1 kB gzipped and blew it (#502).
-          //
-          // Pinning it here (FIRST, before the greedy raptor chunks) is an
-          // attribution fix, not a payload cut: the same modules still load
-          // eagerly (the entry chunk statically reaches both), one file
-          // heavier by ~0.5 kB of chunk overhead. What changes is that the
-          // routing budget below now measures routing code, so the adapter
-          // can be gated tightly (18 kB) without a vendor codec's release
-          // cadence deciding whether CI is green.
-          "rtProtoCodec": ["@pt/shared/proto"],
           "vendor-react": ["react", "react-dom", "react-router-dom"],
           "vendor-map": ["maplibre-gl"],
           "vendor-db": ["dexie", "dexie-react-hooks"],
