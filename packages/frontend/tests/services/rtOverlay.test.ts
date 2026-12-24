@@ -102,6 +102,21 @@ describe("applyRtOverlay — consistency under RT delay", () => {
     expect(other).toHaveLength(1);
   });
 
+  it("keeps live times when the vehicle continues as the next trip without a change", () => {
+    const onBoard = twoLegItinerary();
+    onBoard.transfers = 0;
+    onBoard.legs[1] = { ...onBoard.legs[1], inSeat: true, departSecs: onBoard.legs[0].arriveSecs + 60 };
+    const late = () => ({ delaySeconds: 120, cancelled: false });
+
+    const [result] = applyRtOverlay([onBoard], late, 120);
+    expect(result.timingUnreliable).toBeUndefined();
+    expect(result.legs[0].departSecs).toBe(5 * 3600 + 10 * 60);
+
+    const change = twoLegItinerary();
+    change.legs[1] = { ...onBoard.legs[1], inSeat: undefined };
+    expect(applyRtOverlay([change], late, 120)[0].timingUnreliable).toBe(true);
+  });
+
   it("marks a delay-broken chain timingUnreliable, NOT cancelled, and reverts to scheduled times", () => {
     const itins = [twoLegItinerary()];
     // tripA 2h late — tripA's post-shift arrive (07:34) is well past tripB's
