@@ -101,6 +101,7 @@
   "settings.version_copy_failed": "Copy failed",
   "settings.force_update": "Reload & clear cache",
   "settings.force_update_running": "Reloading…",
+  "search.address_badge": "Address",
   "search.from": "From",
   "search.to": "Where to?",
   "search.my_location": "My location",

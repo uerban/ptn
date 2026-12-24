@@ -95,6 +95,7 @@
   "settings.version_copy_failed": "Kopiointi epäonnistui",
   "settings.force_update": "Lataa uudelleen ja tyhjennä välimuisti",
   "settings.force_update_running": "Ladataan uudelleen…",
+  "search.address_badge": "Osoite",
   "search.from": "Lähde:",
   "search.to": "Minne?",
   "search.my_location": "Oma sijainti",

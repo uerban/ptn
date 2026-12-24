@@ -96,6 +96,7 @@
   "settings.version_copy_failed": "Kopiowanie nie powiodło się",
   "settings.force_update": "Odśwież i wyczyść pamięć podręczną",
   "settings.force_update_running": "Przeładowuję…",
+  "search.address_badge": "Adres",
   "search.from": "Z",
   "search.to": "Dokąd?",
   "search.my_location": "Moja lokalizacja",
