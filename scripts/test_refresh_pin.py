@@ -87,7 +87,7 @@ class PinnedRefresh(unittest.TestCase):
             "stateDirectory": "state",
             "gtfsURL": "https://source.example/gtfs.zip",
             "artifactSource": {"kind": "local", "directory": "/osm"},
-            "trustedKeys": ["a" * 64],
+            "trustedKeys": ["a" * 64], "searchCheck": False,
         }
         self.feed = feed(self.root / "prepared.zip")
 

@@ -213,18 +213,24 @@ check them against your distribution and paths before relying on them.
 
 ### Checking a new timetable before publishing it
 
-Set `"searchCheck": true` to compare the search engine with a second, independent
-planner on every new timetable. The refresh first builds the timetable in a
-scratch directory and runs 1,000 door-to-door searches on it. If any answer
-differs, the refresh exits nonzero, the serving generation stays, and
+Every refresh compares the search engine with a second, independent planner
+before it publishes a new timetable. It first builds the timetable in a scratch
+directory and runs 1,000 door-to-door searches on it. If any answer differs, the
+refresh exits nonzero, the serving generation stays, and
 `search-check-report.json` in the state directory lists the differences. A
 timetable that already passed is not searched again.
 
 This needs Node.js 22 or newer and `unzip` on `PATH`; the container image has
-neither. Each new timetable is built twice, and the searches take a few minutes
-on a small host. Only leave-now searches on a single feed are checked. Use
-`{"searches": 300}` to run fewer searches, and `"engine"` to name another
-`pkg-web` directory. See [the search oracle](../../tools/search-oracle/README.md).
+both. Only leave-now searches on a single feed without an ID prefix are checked.
+Where the check cannot run, or the host has less than 4 GB of memory, the refresh
+logs why and publishes. For Vilnius the default check uses about 1 GB and takes
+one to two minutes on a desktop. Each new timetable is also built twice.
+
+Set `"searchCheck": true` to stop the refresh when the check cannot run. That
+mode runs up to four searches at once and needs about 3 GB for Vilnius. Set it to
+`false` to turn the check off. `{"searches": 300}` runs fewer searches and
+`"engine"` names another `pkg-web` directory. See
+[the search oracle](../../tools/search-oracle/README.md).
 
 ### Holding feeds still
 

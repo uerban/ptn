@@ -3,26 +3,44 @@
 The oracle (tools/search-oracle) is a second planner that reads the GTFS files
 themselves. A search whose answer differs from the engine's stops the refresh,
 so the serving generation stays in place.
+
+Without a `searchCheck` setting the check runs wherever it can, and says why
+when it cannot. With the setting, a check that cannot run stops the refresh.
 """
 
 from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
+# The default check shares the host with the server, so it stays small: one
+# search at a time, about 1 GB, and only where that leaves room.
+DEFAULT_HEAP_MB = 768
+DEFAULT_NEEDS_BYTES = 4_000_000_000
 
 
 def options(config, feeds):
-    """The validated `searchCheck` setting, or None when it is off."""
+    """What to check with, or None when the check is off or cannot run here."""
     setting = config.get("searchCheck")
-    if setting is None or setting is False:
+    if setting is False:
         return None
-    if setting is True:
-        setting = {}
+    if setting is None:
+        try:
+            if os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") < DEFAULT_NEEDS_BYTES:
+                raise ValueError("the host has less than 4 GB of memory")
+            return {**_validated({}, feeds), "required": False}
+        except ValueError as reason:
+            print(f"PTN search check skipped: {reason}", flush=True)
+            return None
+    return {**_validated({} if setting is True else setting, feeds), "required": True}
+
+
+def _validated(setting, feeds):
     if not isinstance(setting, dict) or set(setting) - {"searches", "engine"}:
         raise ValueError("searchCheck must be true or an object with searches and engine")
     searches = setting.get("searches", 1000)
@@ -33,6 +51,9 @@ def options(config, feeds):
     engine = Path(setting.get("engine", ROOT / "crates/pt-wasm/pkg-web")).resolve()
     if not (engine / "pt_wasm_bg.wasm").is_file():
         raise ValueError(f"searchCheck needs the browser engine at {engine}")
+    for tool in ("node", "unzip"):
+        if shutil.which(tool) is None:
+            raise ValueError(f"searchCheck needs {tool} on PATH")
     return {"searches": searches, "engine": engine}
 
 
@@ -43,7 +64,13 @@ def run(checked, feed, timezone, state, republish, run_command=subprocess.run):
     already passed with the same engine and number of searches is not searched
     again, because the refresh loop rebuilds an unchanged feed every hour.
     """
+    def unable(reason):
+        if checked["required"]:
+            raise ValueError(f"{reason}; the timetable was not published")
+        print(f"PTN search check skipped: {reason}", flush=True)
+
     root = state / "search-check"
+    report = state / "search-check-report.json"
     passed = state / "search-check.json"
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir()
@@ -63,21 +90,28 @@ def run(checked, feed, timezone, state, republish, run_command=subprocess.run):
             return
         transfers = directory / "transfers.bin"
         if not transfers.is_file():
-            raise ValueError("searchCheck needs a generation with a walking table")
+            unable("searchCheck needs a generation with a walking table")
+            return
+        report.unlink(missing_ok=True)
         today = datetime.now(ZoneInfo(timezone)).strftime("%Y%m%d")
+        jobs = max(1, min(4, (os.cpu_count() or 1) - 1)) if checked["required"] else 1
+        limit = [] if checked["required"] else [f"--max-old-space-size={DEFAULT_HEAP_MB}"]
         result = run_command([
-            "node", str(ROOT / "tools/search-oracle/run.mjs"),
+            "node", *limit, str(ROOT / "tools/search-oracle/run.mjs"),
             "--gtfs", str(feed), "--bundle", str(directory / "bundle.ptb"),
             "--transfers", str(transfers), "--timezone", timezone, "--first-day", today,
             "--engine", str(checked["engine"]),
             "--forward", str(checked["searches"]), "--arrive-by", "0",
-            "--out", str(state / "search-check-report.json"),
+            "--jobs", str(jobs),
+            "--out", str(report),
         ])
         if result.returncode:
-            raise ValueError(
-                "search check failed; the timetable was not published, "
-                f"see {state / 'search-check-report.json'}"
-            )
+            # The report exists only when every search ran. Without it the feed
+            # or the host could not be checked, which says nothing about answers.
+            if report.is_file():
+                raise ValueError(f"search check failed; the timetable was not published, see {report}")
+            unable("the search check could not run, see its error above")
+            return
         passed.write_text(json.dumps(key))
         print(f"PTN search check: {checked['searches']} searches agree", flush=True)
     finally:

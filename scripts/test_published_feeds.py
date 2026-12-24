@@ -120,7 +120,7 @@ class HostRecordsOnlySuccessfulPublication(unittest.TestCase):
         self.config = self.root / "config.json"
         self.config.write_text(json.dumps({
             "stateDirectory": "state", "gtfsURL": "https://source.example/gtfs.zip",
-            "artifactSource": {"kind": "local", "directory": "/osm"}, "trustedKeys": ["a" * 64],
+            "artifactSource": {"kind": "local", "directory": "/osm"}, "trustedKeys": ["a" * 64], "searchCheck": False,
         }))
 
     def refresh(self, prepared, fail=False, broken_record=False):
