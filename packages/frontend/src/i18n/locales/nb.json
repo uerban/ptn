@@ -96,6 +96,7 @@
   "settings.version_copy_failed": "Kopiering mislyktes",
   "settings.force_update": "Oppdater og tøm cache",
   "settings.force_update_running": "Laster på nytt…",
+  "search.address_badge": "Adresse",
   "search.from": "Fra",
   "search.to": "Hvor skal du?",
   "search.my_location": "Min posisjon",

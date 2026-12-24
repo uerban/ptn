@@ -95,6 +95,7 @@
   "settings.version_copy_failed": "Kopeerimine ebaõnnestus",
   "settings.force_update": "Laadi uuesti ja tühjenda vahemälu",
   "settings.force_update_running": "Laadimine...",
+  "search.address_badge": "Aadress",
   "search.from": "Alates",
   "search.to": "Kuhu sõita?",
   "search.my_location": "Minu asukoht",
