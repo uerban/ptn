@@ -286,6 +286,24 @@ describe("searchSuggestions", () => {
     }
   });
 
+  it.each([
+    {query: "giedraiciu st.", label: "Giedraičių g. 41", exact: false, first: "stop"},
+    {query: "giedraiciu", label: "Giedraičių g. 41", exact: false, first: "geocoded"},
+    {query: "giedraiciu st.", label: "Giedraičių st.", exact: true, first: "geocoded"},
+  ])("ranks $first first for $query with address $label across emissions", async ({query, label, exact, first}) => {
+    await db.gtfsStops.put(gtfsStop("stop-g", "Giedraičių st.", 54.7, 25.3));
+    await db.addressSearchArtifacts.put(addressRecord());
+    addressHits.current = [{label, lat: 54.68, lon: 25.28, rowId: 50, matchedKey: query, exact}];
+    const kinds: string[] = [];
+    await searchSuggestionsStream(query, "vilnius", null, new AbortController().signal, "local", {
+      onResults: rows => {kinds.push(rows[0]?.kind ?? "empty");},
+      driver: async landed => {await landed([]);},
+      isListboxFocused: () => true,
+    });
+    expect(kinds.length).toBeGreaterThan(1);
+    expect(kinds.every(kind => kind === first)).toBe(true);
+  });
+
   it("returns local address-bundle results offline", async () => {
     await db.addressSearchArtifacts.put(addressRecord());
 

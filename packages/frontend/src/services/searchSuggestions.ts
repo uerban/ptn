@@ -456,6 +456,14 @@ export async function searchSuggestionsStream(
     merged.sort((a, b) => b.score - a.score
       || (tieKey(a) < tieKey(b) ? -1 : tieKey(a) > tieKey(b) ? 1 : 0)
       || (suggestionIdentity(a) < suggestionIdentity(b) ? -1 : suggestionIdentity(a) > suggestionIdentity(b) ? 1 : 0));
+    // Vilnius uses “st.” in catalog labels to identify transit stops.
+    const first = merged[0];
+    if (cityId === "vilnius" && /\sst\.$/u.test(nq) &&
+      first?.kind === "geocoded" && first.poiIdentity.startsWith("addr:") &&
+      !merged.some((s) => s.kind === "geocoded" && normalizeQuery(s.label) === nq)) {
+      const exactStop = merged.findIndex((s) => s.kind !== "geocoded" && normalizeQuery(s.name) === nq);
+      if (exactStop > 0) merged.unshift(...merged.splice(exactStop, 1));
+    }
     if (pinnedTopIdentity !== null && merged.length > 0) {
       const pinnedIdx = merged.findIndex((s) => suggestionIdentity(s) === pinnedTopIdentity);
       // Keep the pin at index 0 unless a STRICTLY higher-scoring DIFFERENT POI
