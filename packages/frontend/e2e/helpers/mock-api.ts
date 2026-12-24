@@ -12,6 +12,7 @@ import { fileURLToPath } from "url";
 // here fails every core spec at module load. Matches `catalogPtb.ts`.
 import { PATTERN_MODE } from "../../../shared/src/raptor/patternMode.ts";
 import { buildCatalogPtb } from "../fixtures/catalogPtb.ts";
+import { transferTable } from "../fixtures/scenario-city.mjs";
 import { seedCompletedSetup } from "./setup-complete.ts";
 import {
   FIXTURE_BUNDLE_HASH,
@@ -115,11 +116,16 @@ function generationIdFor(bytes: Buffer): string {
 
 const PTB_MATCHED_GENERATION_ID = generationIdFor(PTB_BYTES);
 
+// The invented city of `fixtures/scenario-city.mjs`, with its walking table.
+// Its feed runs from 2026-12-01 for 400 days; pin the clock inside that window.
+const SCENARIO_CITY_BYTES: Buffer = readFileSync(join(fixturesDir, "scenario-city.ptb"));
+const SCENARIO_CITY_TRANSFERS = transferTable();
+
 export const PTB_MATCHED_STOP_QUERY = "fromStopId=S1&toStopId=S3";
 export const PTB_MATCHED_FIXED_TIME = new Date("2026-05-05T06:50:00+03:00");
 
 interface MockApiOptions {
-  routingFixture?: "vilnius" | "ptb-matched";
+  routingFixture?: "vilnius" | "ptb-matched" | "scenario-city";
   /**
    * Anchor for the Vilnius catalog's 90-day service window. Pass the SAME
    * instant a spec pins the page clock to (`page.clock.setFixedTime`), or the
@@ -374,7 +380,9 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
   const catalogBytes =
     options.routingFixture === "ptb-matched"
       ? PTB_BYTES
-      : catalogPtbFor(options.catalogNow ?? new Date(), options.catalogShapes ?? "advertised");
+      : options.routingFixture === "scenario-city"
+        ? SCENARIO_CITY_BYTES
+        : catalogPtbFor(options.catalogNow ?? new Date(), options.catalogShapes ?? "advertised");
   const catalogBundleSha256 =
     options.routingFixture === "ptb-matched"
       ? PTB_MATCHED_GENERATION_ID
@@ -438,6 +446,18 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
     await page.route("**/api/*/notices/fetch", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: noticesBytes }));
   }
+  const transfersHeaders: Record<string, string> = options.routingFixture === "scenario-city"
+    ? {
+        "X-PT-Raptor-Bundle-Provenance": "transfers-v1",
+        "X-PT-Transfers-Artifact-Url": "/api/vilnius/transfers/fetch",
+        "X-PT-Transfers-Artifact-Hash": generationIdFor(SCENARIO_CITY_TRANSFERS),
+        "X-PT-Transfers-Artifact-Size": String(SCENARIO_CITY_TRANSFERS.byteLength),
+      }
+    : {};
+  if (options.routingFixture === "scenario-city") {
+    await page.route("**/api/vilnius/transfers/fetch", (route) =>
+      route.fulfill({ body: SCENARIO_CITY_TRANSFERS, contentType: "application/octet-stream" }));
+  }
   await page.route("**/api/**/raptor-bundle", (route) =>
     route.fulfill({
       status: 200,
@@ -447,6 +467,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
         vary: "Accept-Encoding",
         "cache-control": "public, max-age=0, must-revalidate",
         ...noticesHeaders,
+        ...transfersHeaders,
       },
       body: catalogBytes,
     })
