@@ -57,6 +57,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           node --test scripts/hosting-navigation.test.mjs scripts/ci-gates.test.mjs scripts/app-version.test.mjs scripts/build-info.test.mjs
+          node --test tools/search-oracle/oracle.test.mjs
           python3 -m unittest discover -s scripts -p 'test_*.py'
           cargo build --release --locked --workspace
           cargo test --workspace --locked
@@ -101,6 +102,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @pt/shared build
           pnpm --filter @pt/frontend exec playwright install --with-deps chromium
+      - name: Check both engines against the search oracle
+        run: node --test tools/search-oracle/oracle.test.mjs
       - name: Run the core browser suite
         working-directory: packages/frontend
         env:
