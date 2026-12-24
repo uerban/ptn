@@ -251,7 +251,7 @@ export default defineConfig({
   build: {
     // Keep the release build with Arrive By within the core JS budget.
     minify: "terser",
-    terserOptions: { compress: { passes: 4 } },
+    terserOptions: { compress: { passes: 4, ecma: 2020 } },
     rollupOptions: {
       output: {
         manualChunks: {

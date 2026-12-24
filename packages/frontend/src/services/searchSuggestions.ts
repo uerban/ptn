@@ -426,7 +426,7 @@ export async function searchSuggestionsStream(
   // Preserve native address preferences within equal scores through the final
   // merge and later tile emissions. These keys are query-local, not identities.
   const addressTieKeys = new Map<string, string>();
-  const tieKey = (s: SearchSuggestion) => addressTieKeys.get(suggestionIdentity(s)) ?? suggestionIdentity(s);
+
   // Pre-slice settled local-POI count, stashed by finalize() before its
   // MAX_RESULTS truncation. The augmentation sparsity GATE reads THIS (not a count
   // over the sliced bestN) so a stop-heavy city whose local-POI are pushed below
@@ -453,9 +453,14 @@ export async function searchSuggestionsStream(
       }
     }
     let merged = [...byId.values()];
-    merged.sort((a, b) => b.score - a.score
-      || (tieKey(a) < tieKey(b) ? -1 : tieKey(a) > tieKey(b) ? 1 : 0)
-      || (suggestionIdentity(a) < suggestionIdentity(b) ? -1 : suggestionIdentity(a) > suggestionIdentity(b) ? 1 : 0));
+    merged.sort((a, b) => {
+      const scoreOrder = b.score - a.score;
+      if (scoreOrder) return scoreOrder;
+      const aId = suggestionIdentity(a);
+      const bId = suggestionIdentity(b);
+      return compareKeys(addressTieKeys.get(aId) ?? aId, addressTieKeys.get(bId) ?? bId)
+        || compareKeys(aId, bId);
+    });
     // Vilnius uses “st.” in catalog labels to identify transit stops.
     const first = merged[0];
     if (cityId === "vilnius" && /\sst\.$/u.test(nq) &&
@@ -694,6 +699,10 @@ export async function searchSuggestions(
  * Step 0) — the SAME key deduplicateRecords uses, so a tile→ bundle replacement of the same POI
  * keeps the pin (bundle wins, stays pinned). Stops/groups use their own id.
  */
+function compareKeys(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
 function suggestionIdentity(s: SearchSuggestion): string {
   if (s.kind === "geocoded") return `poi:${s.poiIdentity}`;
   if (s.kind === "stop") return `stop:${s.stopId}`;

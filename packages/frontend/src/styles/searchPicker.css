@@ -1,3 +1,5 @@
+@reference "../index.css";
+
 /* Preserve the input nodes and their selection while choosing a single field. */
 .search-picker[data-single-field][data-active-field="from"] [data-search-field="to"],
 .search-picker[data-single-field][data-active-field="to"] [data-search-field="from"] {
@@ -12,4 +14,16 @@
    grows with the rest of the page. */
 @media (max-width: 640px) {
   .search-picker [role="searchbox"] { font-size: max(16px, 1rem); }
+}
+
+.search-picker-input {
+  @apply w-full px-[min(0.75rem,12px)] py-2.5 text-sm rounded-lg border border-divider bg-input-bg text-fg focus:outline-none focus:ring-2 focus:ring-accent;
+}
+
+.search-picker-option {
+  @apply w-full min-h-11 text-left px-4 border-b border-divider hover:bg-surface-overlay focus:bg-surface-overlay focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent flex items-center gap-3;
+}
+
+.search-picker-swap {
+  @apply w-[min(2.75rem,64px)] min-h-11 shrink-0 flex flex-col gap-1 items-center justify-center rounded-lg border border-divider bg-input-bg text-fg-secondary hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent;
 }

@@ -109,8 +109,7 @@ const FILTERABLE_MODES: TransportMode[] = [
 
 function endpointDisplay(ep: BaseEndpoint): string {
   if (ep.kind === "stop") return ep.name;
-  if (ep.kind === "geocoded") return ep.label;
-  if (ep.kind === "stopGroup") return ep.label;
+  if (ep.kind !== "mappoint") return ep.label;
   return `${ep.lat.toFixed(4)}, ${ep.lon.toFixed(4)}`;
 }
 
@@ -164,38 +163,15 @@ function suggestionKey(suggestion: SearchSuggestion): string {
 }
 
 function suggestionEndpoint(suggestion: SearchSuggestion): { ep: BaseEndpoint; name: string } {
-  let ep: BaseEndpoint;
-  let name: string;
-
-  if (suggestion.kind === "stop") {
-    ep = {
-      kind: "stop",
-      stopId: suggestion.stopId,
-      name: suggestion.name,
-      lat: suggestion.lat,
-      lon: suggestion.lon,
-    };
-    name = suggestion.name;
-  } else if (suggestion.kind === "stopGroup") {
-    ep = {
-      kind: "stopGroup",
-      stopIds: suggestion.stopIds,
-      lat: suggestion.lat,
-      lon: suggestion.lon,
-      label: suggestion.name,
-    };
-    name = suggestion.name;
-  } else {
-    ep = {
-      kind: "geocoded",
-      lat: suggestion.lat,
-      lon: suggestion.lon,
-      label: suggestion.label,
-      provider: "bundled",
-      confidence: suggestion.confidence,
-    };
-    name = suggestion.label;
+  const { lat, lon, kind } = suggestion;
+  if (kind === "geocoded") {
+    const { label, confidence } = suggestion;
+    return { ep: { kind, lat, lon, label, provider: "bundled", confidence }, name: label };
   }
+  const { name } = suggestion;
+  const ep: BaseEndpoint = kind === "stop"
+    ? { kind, lat, lon, name, stopId: suggestion.stopId }
+    : { kind, lat, lon, label: name, stopIds: suggestion.stopIds };
   return { ep, name };
 }
 
@@ -1140,22 +1116,23 @@ export function SearchPage() {
     manualEndpointKeysRef.current[field] = stopPrefillKey;
   }
 
+  function setSearchEndpoint(field: "from" | "to", name: string | null, endpoint: BaseEndpoint | null) {
+    if (field === "from") {
+      setFromText(name);
+      setFromEndpoint(endpoint);
+    } else {
+      setToText(name ?? "");
+      setToEndpoint(endpoint);
+    }
+  }
+
   function handleSearch(query: string, field: "from" | "to") {
     protectEndpointChoice(field);
     const typedEndpoint = parseCoordinateEndpoint(query);
 
-    if (field === "from") {
-      // Once the user edits From, an empty query means “choose a place”, not
-      // permission to silently restore GPS. The picker has an explicit GPS action.
-      fromTouchedRef.current = true;
-      setFromText(query);
-      // Free-text edits clear the previously selected endpoint immediately.
-      // A raw lat/lon pair is the one exception: it resolves straight to a mappoint.
-      setFromEndpoint(typedEndpoint);
-    } else {
-      setToText(query);
-      setToEndpoint(typedEndpoint);
-    }
+    // Editing From keeps GPS from silently replacing a manually chosen endpoint.
+    if (field === "from") fromTouchedRef.current = true;
+    setSearchEndpoint(field, query, typedEndpoint);
     // A raw lat/lon pair resolves straight to a committed endpoint — record it.
     if (typedEndpoint) captureRecent(typedEndpoint, field);
     setItineraries([]);
@@ -1171,15 +1148,10 @@ export function SearchPage() {
   }
 
   function selectMapPoint(endpoint: BaseEndpoint) {
-    protectEndpointChoice(mapPickerField === "from" ? "from" : "to");
-    if (mapPickerField === "from") {
-      fromTouchedRef.current = true;
-      setFromText(handoffEndpointLabel(endpoint, t));
-      setFromEndpoint(endpoint);
-    } else {
-      setToText(handoffEndpointLabel(endpoint, t));
-      setToEndpoint(endpoint);
-    }
+    const field = mapPickerField === "from" ? "from" : "to";
+    protectEndpointChoice(field);
+    if (field === "from") fromTouchedRef.current = true;
+    setSearchEndpoint(field, handoffEndpointLabel(endpoint, t), endpoint);
     setMapPickerField(null);
     // A dropped pin is not a typed/selected search result; keep it out of recents.
     closePicker();
@@ -1258,17 +1230,11 @@ export function SearchPage() {
       setActiveField(null);
       return;
     }
-    protectEndpointChoice(activeField === "from" ? "from" : "to");
-    const name = save.alias || endpointDisplay(save.origin);
-    if (activeField === "from") {
-      setFromText(name);
-      setFromEndpoint(save.origin);
-      fromTouchedRef.current = true;
-    } else {
-      setToText(name);
-      setToEndpoint(save.origin);
-    }
-    captureRecent(save.origin, activeField === "from" ? "from" : "to");
+    const field = activeField === "from" ? "from" : "to";
+    protectEndpointChoice(field);
+    setSearchEndpoint(field, save.alias || endpointDisplay(save.origin), save.origin);
+    if (field === "from") fromTouchedRef.current = true;
+    captureRecent(save.origin, field);
     setActiveField(null);
   }
 
@@ -1280,11 +1246,11 @@ export function SearchPage() {
   }
 
   function removeRecent(key: string, suggestion: SearchSuggestion) {
-    const target: RecentTarget = suggestion.kind === "stopGroup"
-      ? { stopIds: suggestion.stopIds, label: suggestion.name, lat: suggestion.lat, lon: suggestion.lon }
-      : suggestion.kind === "stop"
-      ? { stopId: suggestion.stopId, label: suggestion.name, lat: suggestion.lat, lon: suggestion.lon }
-      : { label: suggestion.label, lat: suggestion.lat, lon: suggestion.lon };
+    const { kind, lat, lon } = suggestion;
+    const label = kind === "geocoded" ? suggestion.label : suggestion.name;
+    const target: RecentTarget = { label, lat, lon };
+    if (kind === "stopGroup") target.stopIds = suggestion.stopIds;
+    if (kind === "stop") target.stopId = suggestion.stopId;
     setHiddenRecents((prev) => new Set(prev).add(key));
     setRecentNotice({
       key,
@@ -1301,30 +1267,22 @@ export function SearchPage() {
     });
   }
 
+  function selectPlatform(field: "from" | "to", endpoint: BaseEndpoint) {
+    protectEndpointChoice(field);
+    setSearchEndpoint(field, endpointDisplay(endpoint), endpoint);
+    captureRecent(endpoint, field);
+  }
+
   function selectSuggestion(suggestion: SearchSuggestion) {
-    protectEndpointChoice(activeField === "from" ? "from" : "to");
+    const field = activeField === "from" ? "from" : "to";
+    protectEndpointChoice(field);
     searchAbortRef.current?.abort();
     dismissKeyboard();
     const { ep, name } = suggestionEndpoint(suggestion);
-
-    if (activeField === "from") {
-      setFromText(name);
-      setFromEndpoint(ep);
-    } else {
-      setToText(name);
-      setToEndpoint(ep);
-    }
-    captureRecent(ep, activeField === "from" ? "from" : "to");
+    setSearchEndpoint(field, name, ep);
+    captureRecent(ep, field);
     setSuggestions([]);
     setActiveField(null);
-  }
-
-  // The list is ranked, not time-ordered, so the first and last rows are not
-  // the earliest and latest departures: take the real extremes.
-  function departureBounds(): { earliest: number; latest: number } | null {
-    if (itineraries.length === 0) return null;
-    const times = itineraries.map((i) => new Date(i.departureTime).getTime()).filter(Number.isFinite);
-    return times.length === 0 ? null : { earliest: Math.min(...times), latest: Math.max(...times) };
   }
 
   // Earlier and Later are symmetric: they move the planning time by one step.
@@ -1342,19 +1300,14 @@ export function SearchPage() {
   }
 
   function handleNext() {
-    const bounds = departureBounds();
-    if (!bounds) return;
-    setPaginationTime(new Date(bounds.latest + 60_000));
+    const latest = Math.max(...itineraries.map(i => Date.parse(i.departureTime)).filter(Number.isFinite));
+    if (Number.isFinite(latest)) setPaginationTime(new Date(latest + 60_000));
   }
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      const container = stopResultsRef.current;
-      if (container) {
-        const first = container.querySelector<HTMLElement>("button");
-        first?.focus();
-      }
+      stopResultsRef.current?.querySelector<HTMLElement>("button")?.focus();
     } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       // Retained rows can belong to the previous query during the debounce.
@@ -1368,6 +1321,29 @@ export function SearchPage() {
     }
   };
 
+  function renderSearchField(field: "from" | "to") {
+    const isOrigin = field === "from";
+    const label = isOrigin ? t("search.from", "From") : t("search.to", "Where to?");
+    return (
+      <input
+        ref={isOrigin ? fromInputRef : toInputRef}
+        data-search-field={field}
+        aria-label={label}
+        enterKeyHint="search"
+        type="text"
+        role="searchbox"
+        value={isOrigin ? fromText ?? "" : toText}
+        onChange={event => handleSearch(event.target.value, field)}
+        onFocus={() => setActiveField(field)}
+        onKeyDown={handleSearchKeyDown}
+        placeholder={isOrigin && fromUsesGps
+          ? t("search.change_origin_placeholder", "Search another starting point")
+          : label}
+        className="search-picker-input"
+      />
+    );
+  }
+
   const handleStopResultsKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
@@ -1376,11 +1352,8 @@ export function SearchPage() {
     const buttons = Array.from(container.querySelectorAll<HTMLElement>("button"));
     if (buttons.length === 0) return;
     const idx = buttons.indexOf(document.activeElement as HTMLElement);
-    if (e.key === "ArrowDown") {
-      buttons[idx < buttons.length - 1 ? idx + 1 : 0]?.focus();
-    } else {
-      buttons[idx > 0 ? idx - 1 : buttons.length - 1]?.focus();
-    }
+    const next = e.key === "ArrowDown" ? (idx + 1) % buttons.length : idx > 0 ? idx - 1 : buttons.length - 1;
+    buttons[next]?.focus();
   }, []);
 
   useEffect(() => {
@@ -1572,42 +1545,9 @@ export function SearchPage() {
                     {t("search.change_location", "Change")}
                   </span>
                 </button>
-              ) : (
-                <input
-                  ref={fromInputRef}
-                  data-search-field="from"
-                  aria-label={t("search.from", "From")}
-                  enterKeyHint="search"
-                  type="text"
-                  role="searchbox"
-                  value={fromText ?? ""}
-                  onChange={(e) => handleSearch(e.target.value, "from")}
-                  onFocus={() => setActiveField("from")}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder={fromUsesGps ? t("search.change_origin_placeholder", "Search another starting point") : t("search.from", "From")}
-                  className="w-full px-[min(0.75rem,12px)] py-2.5 text-sm rounded-lg border border-divider
-                    bg-input-bg text-fg
-                    focus:outline-none focus:ring-2 focus:ring-accent"
-                />
-              )}
+              ) : renderSearchField("from")}
 
-              {/* To field */}
-              <input
-                ref={toInputRef}
-                data-search-field="to"
-                aria-label={t("search.to", "Where to?")}
-                enterKeyHint="search"
-                type="text"
-                role="searchbox"
-                value={toText}
-                onChange={(e) => handleSearch(e.target.value, "to")}
-                onFocus={() => setActiveField("to")}
-                onKeyDown={handleSearchKeyDown}
-                placeholder={t("search.to", "Where to?")}
-                className="w-full px-[min(0.75rem,12px)] py-2.5 text-sm rounded-lg border border-divider
-                  bg-input-bg text-fg
-                  focus:outline-none focus:ring-2 focus:ring-accent"
-              />
+              {renderSearchField("to")}
             </div>
 
             <button
@@ -1615,9 +1555,7 @@ export function SearchPage() {
               onClick={() => singleFieldPicker ? openField(activeField === "from" ? "to" : "from") : handleSwap()}
               aria-label={singleFieldPicker ? switchFieldLabel : t("search.swap", "Swap origin and destination")}
               title={singleFieldPicker ? switchFieldLabel : t("search.swap", "Swap origin and destination")}
-              className="w-[min(2.75rem,64px)] min-h-11 shrink-0 flex flex-col gap-1 items-center justify-center rounded-lg border border-divider
-                bg-input-bg text-fg-secondary hover:border-accent hover:text-accent
-                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="search-picker-swap"
             >
               {singleFieldPicker ? <>
                 <span className="max-w-full text-[min(0.75rem,16px)] font-semibold [overflow-wrap:anywhere]">{activeField === "from" ? t("search.to_field", "To") : t("search.from", "From")}</span>
@@ -1752,9 +1690,7 @@ export function SearchPage() {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") selectSuggestion(suggestion);
                       }}
-                      className={`w-full min-h-11 text-left px-4 ${compactRows ? "py-2" : "py-3"} border-b border-divider
-                        hover:bg-surface-overlay focus:bg-surface-overlay focus:outline-none
-                        focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent flex items-center gap-3`}
+                      className={`search-picker-option ${compactRows ? "py-2" : "py-3"}`}
                     >
                       <span className="text-fg-muted text-lg shrink-0" aria-hidden="true">{icon}</span>
                       <span className="min-w-0 flex-1">
@@ -1836,18 +1772,8 @@ export function SearchPage() {
           />
         ) : <>{abstractStopArea && <section className="px-4 py-2 text-sm text-fg-muted">
           <p role="status">{t("search.stop_area_access", "Stop area: walking to or from a platform is not included. Choose your location or a specific stop to include that walk.")}</p>
-          {fromEndpoint?.kind === "stopGroup" && <StopAreaPlatform area={fromEndpoint} field="from" onSelect={endpoint => {
-            protectEndpointChoice("from");
-            setFromEndpoint(endpoint);
-            setFromText(endpointDisplay(endpoint));
-            captureRecent(endpoint, "from");
-          }} />}
-          {toEndpoint?.kind === "stopGroup" && <StopAreaPlatform area={toEndpoint} field="to" onSelect={endpoint => {
-            protectEndpointChoice("to");
-            setToEndpoint(endpoint);
-            setToText(endpointDisplay(endpoint));
-            captureRecent(endpoint, "to");
-          }} />}
+          {fromEndpoint?.kind === "stopGroup" && <StopAreaPlatform area={fromEndpoint} field="from" onSelect={endpoint => selectPlatform("from", endpoint)} />}
+          {toEndpoint?.kind === "stopGroup" && <StopAreaPlatform area={toEndpoint} field="to" onSelect={endpoint => selectPlatform("to", endpoint)} />}
         </section>}{ArriveByResults ? (
           // Opt-in build only: an applied arrive-by deadline replaces the list.
           <ArriveByResults origin={fromEndpoint} destination={toEndpoint} onSelect={handleItinerarySelect}
