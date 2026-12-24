@@ -461,11 +461,12 @@ export async function searchSuggestionsStream(
       return compareKeys(addressTieKeys.get(aId) ?? aId, addressTieKeys.get(bId) ?? bId)
         || compareKeys(aId, bId);
     });
-    // Vilnius uses “st.” in catalog labels to identify transit stops.
+    // Vilnius uses “st.” to identify stops. OSM bus-stop rows with the same
+    // name represent the same intent as the transit catalog match.
     const first = merged[0];
     if (cityId === "vilnius" && /\sst\.$/u.test(nq) &&
       first?.kind === "geocoded" && first.poiIdentity.startsWith("addr:") &&
-      !merged.some((s) => s.kind === "geocoded" && normalizeQuery(s.label) === nq)) {
+      !merged.some((s) => s.kind === "geocoded" && s.category !== "named_bus_stop" && normalizeQuery(s.label) === nq)) {
       const exactStop = merged.findIndex((s) => s.kind !== "geocoded" && normalizeQuery(s.name) === nq);
       if (exactStop > 0) merged.unshift(...merged.splice(exactStop, 1));
     }

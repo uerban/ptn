@@ -304,6 +304,29 @@ describe("searchSuggestions", () => {
     expect(kinds.every(kind => kind === first)).toBe(true);
   });
 
+  it.each(["cached", "late"])("keeps the qualified stop first with a %s OSM bus-stop match", async timing => {
+    await db.gtfsStops.put(gtfsStop("stop-g", "Giedraičių st.", 54.7, 25.3));
+    await db.addressSearchArtifacts.put(addressRecord());
+    addressHits.current = [{label: "Giedraičių g. 41", lat: 54.68, lon: 25.28, rowId: 50, matchedKey: "giedraiciu st.", exact: false}];
+    const osmStop = poiRecord("osm-stop", "Giedraičių st.", {
+      cityId: "vilnius", source: "osm", category: "named_bus_stop", tier: "loose", rankBoost: 0.2,
+    });
+    if (timing === "cached") await db.poiIndex.put(osmStop);
+
+    const frames: import("./searchSuggestions.ts").SearchSuggestion[][] = [];
+    await searchSuggestionsStream("giedraiciu st.", "vilnius", null, new AbortController().signal, "local", {
+      onResults: rows => {frames.push(rows);},
+      driver: async landed => {await landed(timing === "late" ? [osmStop] : []);},
+      isListboxFocused: () => true,
+    });
+
+    expect(frames.length).toBeGreaterThan(1);
+    expect(frames.map(rows => rows[0]?.kind)).toEqual(frames.map(() => "stop"));
+    expect(frames.at(-1)).toEqual(expect.arrayContaining([
+      expect.objectContaining({kind: "geocoded", category: "named_bus_stop"}),
+    ]));
+  });
+
   it("returns local address-bundle results offline", async () => {
     await db.addressSearchArtifacts.put(addressRecord());
 
