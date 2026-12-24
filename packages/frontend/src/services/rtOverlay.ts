@@ -74,8 +74,16 @@ export function applyRtOverlay(
 
   return itineraries.filter(rides).flatMap((itin): RtComposedItinerary[] => {
     let anyCancelled = false;
+    // A walk starts when the ride before it arrives, so it moves with it.
+    let rideDelay = 0;
     const shiftedLegs: RaptorLeg[] = itin.legs.map((leg) => {
-      if (leg.type !== "transit" || !leg.tripId) return leg;
+      if (leg.type !== "transit") {
+        return rideDelay
+          ? { ...leg, departSecs: leg.departSecs + rideDelay, arriveSecs: leg.arriveSecs + rideDelay }
+          : leg;
+      }
+      rideDelay = 0;
+      if (!leg.tripId) return leg;
 
       const rt = getDelay(leg.tripId);
       if (!rt) return leg;
@@ -94,6 +102,7 @@ export function applyRtOverlay(
       }
 
       if (rt.cancelled) anyCancelled = true;
+      rideDelay = rt.delaySeconds;
 
       return {
         ...leg,
@@ -111,19 +120,23 @@ export function applyRtOverlay(
 
     // Detect chain breaks: if a shifted leg arrives so late that the next
     // transit leg's (shifted) board is no longer reachable with the
-    // minimum transfer buffer, the itinerary is no longer viable. Walk
-    // legs aren't present in RAPTOR output, so direct pairwise chaining
-    // across transit legs suffices.
+    // minimum transfer buffer, the itinerary is no longer viable. A walk
+    // between the two rides counts towards that buffer, as in the engine.
     let brokenByDelay = false;
-    for (let i = 0; i < shiftedLegs.length - 1; i++) {
-      const current = shiftedLegs[i];
-      const next = shiftedLegs[i + 1];
-      if (current.type !== "transit" || next.type !== "transit") continue;
-      const floor = next.inSeat ? 0 : minTransferSecs;
-      if (next.departSecs < current.arriveSecs + floor) {
+    let previousRide: RaptorLeg | undefined;
+    let walkSecs = 0;
+    for (const leg of shiftedLegs) {
+      if (leg.type !== "transit") {
+        walkSecs += leg.arriveSecs - leg.departSecs;
+        continue;
+      }
+      const floor = leg.inSeat ? 0 : Math.max(minTransferSecs, walkSecs);
+      if (previousRide && leg.departSecs < previousRide.arriveSecs + floor) {
         brokenByDelay = true;
         break;
       }
+      previousRide = leg;
+      walkSecs = 0;
     }
 
     // When broken, fall back to scheduled legs for display integrity —
