@@ -211,6 +211,21 @@ configuration error shows up directly. Caddy has its own unit in most
 distributions; point it at the generated Caddyfile. The units are templates:
 check them against your distribution and paths before relying on them.
 
+### Checking a new timetable before publishing it
+
+Set `"searchCheck": true` to compare the search engine with a second, independent
+planner on every new timetable. The refresh first builds the timetable in a
+scratch directory and runs 1,000 door-to-door searches on it. If any answer
+differs, the refresh exits nonzero, the serving generation stays, and
+`search-check-report.json` in the state directory lists the differences. A
+timetable that already passed is not searched again.
+
+This needs Node.js 22 or newer and `unzip` on `PATH`; the container image has
+neither. Each new timetable is built twice, and the searches take a few minutes
+on a small host. Only leave-now searches on a single feed are checked. Use
+`{"searches": 300}` to run fewer searches, and `"engine"` to name another
+`pkg-web` directory. See [the search oracle](../../tools/search-oracle/README.md).
+
 ### Holding feeds still
 
 Feeds refresh on their own. To keep the published data unchanged for a while,

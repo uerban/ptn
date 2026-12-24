@@ -22,6 +22,10 @@ TRANSIT_DOCS = (
     "transit-pack-installation.md", "transit-pack-inventory.md",
     "transit-pack-publication.md", "transit-pack-validation.md",
 )
+SEARCH_CHECK = {
+    "tools/search-oracle": ("README.md", "engines.mjs", "gtfs.mjs", "live.mjs", "oracle.mjs", "run.mjs", "scenarios.mjs"),
+    "crates/pt-wasm/pkg-web": ("pt_wasm.js", "pt_wasm_bg.wasm"),
+}
 PLATFORMS = {
     "linux-x86_64": ("x86_64-unknown-linux-musl", 2, 62),
     "linux-armv6-rpi1": ("arm-unknown-linux-musleabihf", 1, 40),
@@ -134,6 +138,10 @@ def main():
     for path in ("packages/backend/src/poi/buildArtifacts.mjs", "packages/backend/scripts/extract-addr-fixture.mjs"):
         if not (builder / path).is_file():
             parser.error("build the optional OSM tooling with node scripts/package-osm-builder.mjs")
+    for source, names in SEARCH_CHECK.items():
+        for filename in names:
+            if not (ROOT / source / filename).is_file():
+                parser.error(f"missing search check file: {source}/{filename}")
     if not list((web / "assets").glob("*.wasm")):
         parser.error("PWA output has no WASM engine")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -153,6 +161,11 @@ def main():
             shutil.copy2(args.bin_dir / binary, bundle / "bin" / binary)
         shutil.copytree(web, bundle / "web")
         shutil.copytree(ROOT / "examples/native", bundle / "examples/native", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        # `searchCheck` compares a new timetable's searches with a second planner.
+        for source, names in SEARCH_CHECK.items():
+            (bundle / source).mkdir(parents=True)
+            for filename in names:
+                shutil.copy2(ROOT / source / filename, bundle / source / filename)
         shutil.copy2(ROOT / "examples/VALIDATION.md", bundle / "examples/VALIDATION.md")
         (bundle / "docs").mkdir()
         shutil.copy2(ROOT / "docs/release-platforms.md", bundle / "docs/release-platforms.md")

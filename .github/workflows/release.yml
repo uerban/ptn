@@ -157,6 +157,8 @@ jobs:
           path: |
             source/packages/frontend/dist/
             source/release-builder/
+            source/crates/pt-wasm/pkg-web/pt_wasm.js
+            source/crates/pt-wasm/pkg-web/pt_wasm_bg.wasm
           if-no-files-found: error
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

@@ -127,6 +127,10 @@ class ArchiveContents(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
+            for source, names in package.SEARCH_CHECK.items():
+                (root / source).mkdir(parents=True)
+                for filename in names:
+                    (root / source / filename).write_text("search check")
             for filename in package.TRANSIT_DOCS:
                 (root / "docs" / filename).write_text("transit guide")
             with patch.object(package, "ROOT", root), patch.object(sys, "argv", ["package-release.py", "--platform", "linux-x86_64", "--bin-dir", str(binaries), "--out", str(root / "out")]), patch.object(package.subprocess, "check_output", side_effect=["a" * 40, b""]), patch.dict(package.os.environ, {"PT_VERSION": "0.2.44"}), patch("builtins.print"):
@@ -136,7 +140,8 @@ class ArchiveContents(unittest.TestCase):
                 metadata = json.load(archive.extractfile("ptn-linux-x86_64/release.json"))
                 self.assertEqual((metadata["version"], metadata["revision"]), ("0.2.44", "a" * 40))
                 self.assertEqual((metadata["apiContract"], metadata["readerFormat"]), (3, 7))
-                for relative in ["scripts/verify-transit-installation.py", "examples/native/gtfs.py", "examples/native/prebuilt.py", "examples/native/prebuilt.md", "examples/native/config.prebuilt.example.json", "docs/gtfs-sources.md", *["bin/" + name for name in package.BINARIES], *["docs/" + name for name in package.TRANSIT_DOCS]]:
+                for relative in ["scripts/verify-transit-installation.py", "examples/native/gtfs.py", "examples/native/prebuilt.py", "examples/native/prebuilt.md", "examples/native/config.prebuilt.example.json", "docs/gtfs-sources.md", *["bin/" + name for name in package.BINARIES], *["docs/" + name for name in package.TRANSIT_DOCS],
+                                 *[f"{source}/{name}" for source, names in package.SEARCH_CHECK.items() for name in names]]:
                     content = archive.extractfile("ptn-linux-x86_64/" + relative).read()
                     self.assertIn(hashlib.sha256(content).hexdigest() + "  " + relative, checksums)
 
