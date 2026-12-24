@@ -12,10 +12,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { STOPS, TIMEZONE, transferTable, writeGtfs } from "../../packages/frontend/e2e/fixtures/scenario-city.mjs";
-import { arriveByEngine, DEFAULT_ARRIVE_BY, forwardEngine } from "./engines.mjs";
+import { arriveByEngine, DEFAULT_ARRIVE_BY, forwardEngine, liveOverlay } from "./engines.mjs";
 import { loadGtfs, loadTransfers, parseCsv, serviceOrigin } from "./gtfs.mjs";
 import { arrival, Oracle } from "./oracle.mjs";
-import { compareArriveBy, compareForward } from "./run.mjs";
+import { FRESH_MS, liveJourney, randomUpdates } from "./live.mjs";
+import { compareArriveBy, compareForward, compareLive } from "./run.mjs";
 
 const bundle = readFileSync(new URL("../../packages/frontend/e2e/fixtures/scenario-city.ptb", import.meta.url));
 const at = (hours, minutes = 0) => (hours * 60 + minutes) * 60;
@@ -113,6 +114,55 @@ describe("the comparison notices a wrong engine", () => {
       toStopId: "university", departSecs: at(8, 45), arriveSecs: at(8, 54) }] }];
     assert.match(compareForward(oracle, () => wrong, query).problems.join(), /no boarding at station/);
     assert.equal(arrival(query, wrong[0]), at(8, 54));
+  });
+});
+
+/** The frontend's build tool loads the app's overlay. */
+const installed = existsSync(new URL("../../packages/frontend/node_modules/vite", import.meta.url));
+describe("live times", { skip: !installed && "install the frontend dependencies" }, () => {
+  let overlay;
+  before(async () => { overlay = await liveOverlay(); });
+
+  test("matches for every pair of stops", (t) => {
+    const stops = Object.keys(STOPS);
+    const seen = { offered: 0, withdrawn: 0, missed: 0, cancelled: 0 };
+    let n = 0;
+    for (const date of DATES) for (const from of stops) for (const to of stops) {
+      if (from === to) continue;
+      for (let secs = 0; secs < 86_400; secs += 8_674) {
+        const query = trip(from, to, date, secs, RIDERS[n % RIDERS.length]);
+        const counting = (...args) => {
+          const live = overlay(...args);
+          seen[!live ? "withdrawn" : live.timingUnreliable ? "missed" : live.cancelled ? "cancelled" : "offered"]++;
+          return live;
+        };
+        const { problems } = compareLive(plan, counting, query, (js, now) => randomUpdates(js, n, now));
+        assert.deepEqual(problems, [], JSON.stringify({ query, n }));
+        n++;
+      }
+    }
+    t.diagnostic(`${n} searches, ${JSON.stringify(seen)}`);
+    for (const [kind, count] of Object.entries(seen)) assert.ok(count > 20, `too few ${kind} journeys`);
+  });
+
+  test("an outdated delay is ignored, an outdated withdrawal is not", () => {
+    const query = trip("bridge", "gate", "20261222", at(8));
+    const [journey] = plan(query);
+    const update = { delaySeconds: 60, cancelled: false, receivedAt: 0 };
+    const live = (u, now) => liveJourney(query, journey, new Map([[journey.legs[0].tripId, u]]), now)?.arrival;
+    assert.deepEqual([live(update, FRESH_MS - 1), live(update, FRESH_MS), live({ ...update, deleted: true }, FRESH_MS)],
+      [at(8, 11), at(8, 10), undefined]);
+  });
+
+  test("notices a walk that does not move with the late ride before it", () => {
+    const query = trip("bridge", "gate", "20261222", at(8));
+    const late = (js) => new Map([[js[0].legs[0].tripId, { delaySeconds: 60, cancelled: false }]]);
+    const wrong = (q, journey, ...rest) => {
+      const live = overlay(q, journey, ...rest);
+      return { ...live, legs: live.legs.map((l, i) => (l.type === "walk" ? journey.legs[i] : l)) };
+    };
+    assert.deepEqual(compareLive(plan, overlay, query, late).problems, []);
+    assert.match(compareLive(plan, wrong, query, late).problems.join(), /shows .* expected/);
   });
 });
 

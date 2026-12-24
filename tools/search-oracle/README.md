@@ -15,6 +15,7 @@ check by eye.
 | --- | --- |
 | Leave now | Every best (arrival, transfers) pair, no more and no fewer |
 | Arrive by | Latest departure, shortest journey, fewest transfers and its latest departure, least walking, and closest arrival when the engine has it |
+| Live times | What the app shows for a leave-now journey once its trips run late, early, are cancelled or are withdrawn |
 
 Every leg of every journey is also replayed against the published rows: the trip
 runs that service day, boarding and alighting are allowed, each change leaves
@@ -23,8 +24,23 @@ continue as the next trip when the rider is told to stay seated.
 
 Arrive by runs through the app's own `ArriveByWorkerOwner` with the stages the
 app requests. Not covered: address and stop search, walking directions on the
-street graph, realtime changes, and `frequencies.txt` or `transfers.txt` feeds,
+street graph, and `frequencies.txt` or `transfers.txt` feeds,
 which the loader refuses.
+
+For live times the tool invents updates for the trips of each journey and
+applies these rules (`live.mjs`):
+
+- A ride moves by its delay. A walk starts when the ride before it arrives.
+- A change needs the minimum transfer time, or the walk if longer. Staying
+  seated needs none. A missed change is flagged and shows the timetable.
+- A journey is not offered when its first vehicle leaves before the rider can
+  reach the stop, or when one of its trips was withdrawn.
+- A cancelled trip is flagged.
+- An update 120 seconds old or older is ignored, except a withdrawal.
+
+This checks the journeys the timetable search found. It does not look for a
+journey that exists only because of a delay; the app does not search for those.
+The feed's own decoding and matching of trips are not covered.
 
 ## Run it
 
@@ -34,8 +50,9 @@ The committed scenario city takes a few seconds:
 node --test tools/search-oracle/oracle.test.mjs
 ```
 
-It needs `crates/pt-wasm/pkg-web`. The arrive-by cases also need
-`crates/pt-wasm/pkg-web-arrive-by` and are skipped without it. The same tests
+It needs `crates/pt-wasm/pkg-web`. The live-time cases need
+installed frontend dependencies, the arrive-by cases also
+`crates/pt-wasm/pkg-web-arrive-by`; each is skipped without them. The same tests
 break the engine's answers on purpose and require the comparison to notice.
 
 For a real city, give the feed, the bundle built from exactly that feed, and the
@@ -44,7 +61,7 @@ walking table served with it:
 ```sh
 node tools/search-oracle/run.mjs --gtfs feed.zip --bundle bundle.ptb \
   --transfers transfers.bin --timezone Europe/Vilnius --first-day 20261116 \
-  --day christmas=20261225 --forward 2000 --arrive-by 200 --out report.json
+  --day christmas=20261225 --forward 2000 --arrive-by 200 --realtime 2000 --out report.json
 ```
 
 Searches run door to door between random street positions, cycling through five

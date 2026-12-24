@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { doorWalks } from "./live.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const DEFAULT_ENGINE = join(ROOT, "crates/pt-wasm/pkg-web");
@@ -38,12 +39,34 @@ const STAGES = [
   { goal: "closest-arrival", latestStage: "full-window", walkingTransferBounds: false },
 ];
 
-export async function arriveByEngine(bundle, transfers, dir = DEFAULT_ARRIVE_BY) {
+/** Import one of the app's own services. Needs installed frontend dependencies. */
+async function appService(name) {
   const vite = createRequire(join(ROOT, "packages/frontend/package.json")).resolve("vite/package.json");
   const { build } = createRequire(vite)("esbuild");
   const { outputFiles } = await build({ bundle: true, write: false, platform: "node", format: "esm",
-    entryPoints: [join(ROOT, "packages/frontend/src/services/temporalArriveByOwner.ts")] });
-  const { ArriveByWorkerOwner } = await fromSource(outputFiles[0].text);
+    entryPoints: [join(ROOT, `packages/frontend/src/services/${name}.ts`)] });
+  return fromSource(outputFiles[0].text);
+}
+
+/** The app's realtime overlay for one journey, or null when it is not offered. */
+export async function liveOverlay() {
+  const { applyRtOverlay } = await appService("rtOverlay");
+  return (query, journey, updates, now) => {
+    const { access, exit } = doorWalks(query, journey);
+    const arrivalSecs = journey.legs.at(-1).arriveSecs + exit;
+    const clock = Date.now;
+    Date.now = () => now;
+    try {
+      return applyRtOverlay([{ ...journey, departureSecs: query.departureSecs, sourceWalkSecs: access, destWalkSecs: exit,
+        arrivalSecs, totalSecs: arrivalSecs - query.departureSecs }], (tripId) => updates.get(tripId) ?? null, query.minTransferSecs)[0] ?? null;
+    } finally {
+      Date.now = clock;
+    }
+  };
+}
+
+export async function arriveByEngine(bundle, transfers, dir = DEFAULT_ARRIVE_BY) {
+  const { ArriveByWorkerOwner } = await appService("temporalArriveByOwner");
   const mod = await fromSource(`${readFileSync(join(dir, "pt_arrive_by.js"))}\n// ${dir}`);
   await mod.default({ module_or_path: readFileSync(join(dir, "pt_arrive_by_bg.wasm")) });
   const owner = new ArriveByWorkerOwner((...args) => new mod.TemporalDeadlineProbe(...args), bundle, PATTERN_MODE, "oracle");
