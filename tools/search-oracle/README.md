@@ -93,8 +93,10 @@ node tools/search-oracle/feed.mjs --gtfs feed.zip --bundle bundle.ptb \
   --trip-updates trip_updates.pb --api http://127.0.0.1:9000/api/vilnius
 ```
 
-Trips that the feed predicts only by clock time are counted, not compared, and
-trips missing from the timetable are listed. Service alerts are not covered.
+Some feeds give a clock time instead of a delay. The check turns it into a delay
+with the published timetable, as the host has to; a time more than an hour from
+the trip's own is counted as unresolved and must be ignored. Trips missing from
+the timetable are listed. Service alerts are not covered.
 
 ## The scenario city
 

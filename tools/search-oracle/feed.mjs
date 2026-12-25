@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { forwardEngine, liveOverlay, liveStore } from "./engines.mjs";
-import { loadGtfs } from "./gtfs.mjs";
+import { addDays, loadGtfs, serviceOrigin } from "./gtfs.mjs";
 import { compareLive } from "./run.mjs";
 import { meters, random, RIDERS } from "./scenarios.mjs";
 
@@ -51,16 +51,17 @@ const int = (value) => (value === undefined ? undefined : Number(BigInt.asIntN(6
 const text = (value) => (value === undefined ? "" : new TextDecoder().decode(value));
 
 /**
- * The trips of a GTFS-Realtime feed: `{ timestamp, updates, timesOnly }`.
+ * The trips of a GTFS-Realtime feed: `{ timestamp, updates, times }`.
  * https://gtfs.org/documentation/realtime/reference/
  *
  * A trip's delay is that of its last served stop that has one, else the trip's
- * own. Trips predicted only by clock time are listed in `timesOnly` and not judged.
+ * own. A trip whose last prediction is a clock time without a delay is also in
+ * `times`, for `resolveTimes`.
  */
 export function readTripUpdates(bytes) {
   const feed = message(bytes);
   const updates = new Map();
-  const timesOnly = new Set();
+  const times = new Map();
   for (const entity of feed.get(2) ?? []) {
     const body = last(message(entity), 3);
     if (!body) continue;
@@ -72,18 +73,43 @@ export function readTripUpdates(bytes) {
       const stop = message(raw);
       const relationship = int(last(stop, 5)) ?? 0;
       const [arrival, departure] = [2, 3].map((n) => message(last(stop, n) ?? new Uint8Array()));
-      return { skipped: relationship === 1, served: relationship !== 1 && relationship !== 2,
+      return { stop: text(last(stop, 4)), skipped: relationship === 1, served: relationship !== 1 && relationship !== 2,
         delay: int(last(departure, 1)) ?? int(last(arrival, 1)), time: int(last(departure, 2)) ?? int(last(arrival, 2)) };
     });
-    const predicted = stops.filter((s) => s.served && (s.delay !== undefined || s.time !== undefined));
-    if (predicted.length && predicted.at(-1).delay === undefined) timesOnly.add(id);
-    else timesOnly.delete(id);
+    const predicted = stops.filter((s) => s.served && (s.delay !== undefined || (s.time !== undefined && s.stop)));
+    times.delete(id);
+    if (predicted.length && predicted.at(-1).delay === undefined) {
+      times.set(id, { stop: predicted.at(-1).stop, time: predicted.at(-1).time, date: text(last(trip, 3)) });
+    }
     const relationship = int(last(trip, 4)) ?? 0;
     const deleted = relationship === 7;
     updates.set(id, { delaySeconds: predicted.findLast((s) => s.delay !== undefined)?.delay ?? int(last(update, 5)) ?? 0,
       cancelled: !deleted && (relationship === 3 || (stops.length > 0 && stops.every((s) => s.skipped))), deleted });
   }
-  return { timestamp: int(last(message(last(feed, 1)), 3)), updates, timesOnly };
+  return { timestamp: int(last(message(last(feed, 1)), 3)), updates, times };
+}
+
+/** A clock time further than this from the timetable says nothing about the delay. */
+const FAR_SECS = 3600;
+
+/**
+ * Turn clock times into delays with the published timetable: the difference
+ * from the trip's nearest departure at that stop. Returns the trips left as
+ * they were, because the timetable has no departure near that time.
+ */
+export function resolveTimes(published, feed) {
+  const unresolved = [];
+  for (const [id, { stop, time, date }] of published.times) {
+    const trip = feed.trips.get(id);
+    if (!trip) continue;
+    const near = cityClock(time, feed.zone).date;
+    const dates = (date ? [date] : [-1, 0, 1].map((n) => addDays(near, n))).filter((d) => feed.active(trip.service, d));
+    const late = dates.flatMap((d) => trip.rows.filter((r) => r.stop === stop && Number.isFinite(r.dep)).map((r) => time - serviceOrigin(d, feed.zone) - r.dep))
+      .sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+    if (late === undefined || Math.abs(late) > FAR_SECS) unresolved.push(id);
+    else published.updates.get(id).delaySeconds = late;
+  }
+  return unresolved;
 }
 
 /** Where the operator's updates and the ones the app holds differ. */
@@ -93,7 +119,7 @@ export function compareUpdates(published, held, trips) {
   const say = (u) => (u ? `${u.delaySeconds} s${u.cancelled ? " cancelled" : ""}${u.deleted ? " withdrawn" : ""}` : "nothing");
   for (const [id, update] of published.updates) {
     if (!trips.has(id)) unknown.push(id);
-    else if (!published.timesOnly.has(id) && say(held.get(id)) !== say(update)) problems.push(`${id}: published ${say(update)}, app has ${say(held.get(id))}`);
+    else if (say(held.get(id)) !== say(update)) problems.push(`${id}: published ${say(update)}, app has ${say(held.get(id))}`);
   }
   for (const id of held.keys()) if (!published.updates.has(id)) problems.push(`${id}: not published, app has ${say(held.get(id))}`);
   return { problems, unknown };
@@ -116,6 +142,7 @@ async function main() {
   }
   const feed = loadGtfs(values.gtfs, values.timezone);
   const published = readTripUpdates(readFileSync(values["trip-updates"]));
+  const unresolved = resolveTimes(published, feed);
   const now = published.timestamp * 1000;
   const store = await liveStore(now);
   for (const route of feed.routes.keys()) {
@@ -153,9 +180,9 @@ async function main() {
     problems.push(...result.problems.map((p) => `search ${n}: ${p}`));
   }
   const report = { feedTime: new Date(now).toISOString(), published: published.updates.size, served: held.size,
-    unknownTrips: unknown.length, timesOnly: published.timesOnly.size, ...totals };
+    unknownTrips: unknown.length, clockTimes: published.times.size, unresolvedClockTimes: unresolved.length, ...totals };
   for (const problem of problems) console.error(problem);
-  if (values.out) writeFileSync(values.out, `${JSON.stringify({ ...report, unknown, problems }, null, 2)}\n`);
+  if (values.out) writeFileSync(values.out, `${JSON.stringify({ ...report, unknown, unresolved, problems }, null, 2)}\n`);
   console.log(JSON.stringify(report, null, 2));
   if (problems.length) process.exitCode = 1;
 }

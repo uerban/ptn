@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { STOPS, TIMEZONE, transferTable, writeGtfs } from "../../packages/frontend/e2e/fixtures/scenario-city.mjs";
 import { arriveByEngine, DEFAULT_ARRIVE_BY, forwardEngine, liveOverlay, liveStore } from "./engines.mjs";
-import { compareUpdates, readTripUpdates } from "./feed.mjs";
+import { compareUpdates, readTripUpdates, resolveTimes } from "./feed.mjs";
 import { loadGtfs, loadTransfers, parseCsv, serviceOrigin } from "./gtfs.mjs";
 import { arrival, Oracle } from "./oracle.mjs";
 import { FRESH_MS, liveJourney, randomUpdates } from "./live.mjs";
@@ -172,22 +172,40 @@ describe("a published live feed", () => {
   const num = (field, n) => [...varint(field * 8), ...varint(n)];
   const bytes = (field, body) => { const b = typeof body === "string" ? [...Buffer.from(body)] : body; return [...varint(field * 8 + 2), ...varint(b.length), ...b]; };
   /** One stop: what it does (1 skipped, 2 no data), and its departure's delay or time. */
-  const stop = ({ kind = 0, delay, time }) => bytes(2, [...bytes(3, [...(delay === undefined ? [] : num(1, delay)), ...(time === undefined ? [] : num(2, time))]), ...num(5, kind)]);
+  const stop = ({ kind = 0, delay, time, id }) => bytes(2, [...(id ? bytes(4, id) : []), ...bytes(3, [...(delay === undefined ? [] : num(1, delay)), ...(time === undefined ? [] : num(2, time))]), ...num(5, kind)]);
   const entity = (id, { kind = 0, stops = [], own }) => bytes(2, [...bytes(1, id), ...bytes(3, [
     ...bytes(1, [...bytes(1, id), ...num(4, kind)]), ...stops.flatMap(stop), ...(own === undefined ? [] : num(5, own))])]);
   const feed = Uint8Array.from([...bytes(1, [...bytes(1, "2.0"), ...num(3, 1_800_000_000)]),
     ...entity("late", { stops: [{ delay: 60 }, { delay: 2692 }, { kind: 2 }] }), ...entity("early", { stops: [{ delay: -90 }] }),
     ...entity("own", { own: 45, stops: [{ kind: 2 }] }), ...entity("cancelled", { kind: 3 }), ...entity("skipped", { stops: [{ kind: 1 }, { kind: 1 }] }),
-    ...entity("withdrawn", { kind: 7 }), ...entity("timed", { stops: [{ time: 1_800_000_060 }] })]);
+    ...entity("withdrawn", { kind: 7 }), ...entity("timed", { stops: [{ time: 1_800_000_060, id: "gate" }] })]);
 
   test("reads delays, cancellations and withdrawals", () => {
-    const { timestamp, updates, timesOnly } = readTripUpdates(feed);
+    const { timestamp, updates, times } = readTripUpdates(feed);
     assert.equal(timestamp, 1_800_000_000);
     assert.deepEqual([...updates].map(([id, u]) => [id, u.delaySeconds, u.cancelled, u.deleted]), [
       ["late", 2692, false, false], ["early", -90, false, false], ["own", 45, false, false], ["cancelled", 0, true, false],
       ["skipped", 0, true, false], ["withdrawn", 0, false, true], ["timed", 0, false, false]]);
-    assert.deepEqual([...timesOnly], ["timed"]);
+    assert.deepEqual([...times], [["timed", { stop: "gate", time: 1_800_000_060, date: "" }]]);
     assert.throws(() => readTripUpdates(feed.subarray(0, -1)), /truncated feed/);
+  });
+
+  test("turns clock times into delays from the published timetable", () => {
+    const late = (rows, { date = "", time, active = () => true }) => {
+      const published = { updates: new Map([["t", { delaySeconds: 7 }]]), times: new Map([["t", { stop: "gate", time, date }]]) };
+      const unresolved = resolveTimes(published, { zone: "Europe/Vilnius", active: (_, d) => active(d),
+        trips: new Map([["t", { service: "s", rows: rows.map(([stop, dep]) => ({ stop, dep })) }]]) });
+      return unresolved.length ? "unresolved" : published.updates.get("t").delaySeconds;
+    };
+    const noon = serviceOrigin("20261222", "Europe/Vilnius") + at(12);
+    assert.equal(late([["market", at(11)], ["gate", at(11, 58)]], { time: noon }), 120);
+    // A loop passes the stop twice: the nearer visit counts.
+    assert.equal(late([["gate", at(11)], ["gate", at(12, 1)]], { time: noon }), -60);
+    // Yesterday's service day, still running after midnight.
+    assert.equal(late([["gate", at(24, 10)]], { time: noon - at(11, 48), active: (d) => d === "20261221" }), 120);
+    assert.equal(late([["gate", at(10, 59)]], { time: noon }), "unresolved");
+    assert.equal(late([["gate", at(12)]], { time: noon, active: () => false }), "unresolved");
+    assert.equal(late([["gate", at(12)]], { time: noon, date: "20261221" }), "unresolved");
   });
 
   test("notices an update that is changed, lost or made up on the way", () => {
