@@ -25,7 +25,15 @@ packages:
 # properties) later raised that floor to >=7.6.5. The 8.x line is fixed via the
 # direct spec bump in packages/shared (>=8.0.2).
 overrides:
-  protobufjs@7: ">=7.6.5 <8"
+  # 2026-12: GHSA-85hq-9rm8-3w8q and the Any.fromObject recursion need 7.6.6.
+  protobufjs@7: ">=7.6.6 <8"
+  # semver (build tooling; also fastify): ReDoS in range parsing,
+  # GHSA-rfgr-cjwv-66j6.
+  semver@6: ">=6.3.2 <7"
+  semver@7: ">=7.8.6 <8"
+  # parse5 (tests only, via jsdom 26): denial of service through surrogate
+  # pairs. The 7.x line has no fix.
+  parse5@7: ">=8.1.1 <9"
   # protobufjs-cli is a build-time codegen tool pulled (transitively, unused at
   # runtime) by gtfs-realtime-bindings; its <1.2.1 versions carry advisories.
   # GHSA-f38q-mgvj-vph7 (the protobufjs advisory above, which also lands in the
@@ -94,7 +102,9 @@ overrides:
   # hash disclosure). @pt/frontend already resolves 6.4.3; this drags the second
   # copy vitest pulls (6.4.1) up to match instead of leaving two lines.
   # 2026-11: GHSA-587h-7wmj-h5pm and related Vite 6 fixes require 6.4.4.
-  vite@6: ">=6.4.4 <7"
+  # 2026-12: GHSA-p4f5-76q4-ffq7 (remote code execution through a dev server
+  # exposed to the network) requires 6.4.6.
+  vite@6: ">=6.4.6 <7"
   # postcss (via vite) sourceMappingURL handling: GHSA-6g55-p6wh-862q, its
   # incomplete-fix follow-up GHSA-fxqj-rqcc-2cmp, GHSA-r28c-9q8g-f849 (previous
   # -source-map auto-loading path traversal) and GHSA-qx2v-qp2m-jg93 (XSS via an
