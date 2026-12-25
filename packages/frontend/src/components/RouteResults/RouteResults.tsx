@@ -31,6 +31,8 @@ interface RouteResultsProps {
   onSelect: (itinerary: Itinerary) => void;
   loading?: boolean;
   error?: string | null;
+  /** Offered below `error` when trying the same search again can help. */
+  onRetry?: () => void;
   /**
    * Engine-class failure (the routing engine itself couldn't load/decode/plan).
    * Distinct from `error` because the recovery surface is different — engine
@@ -91,6 +93,7 @@ export function RouteResults({
   onSelect,
   loading,
   error,
+  onRetry,
   engineError,
   engineFailureKind,
   remoteSearch,
@@ -229,7 +232,16 @@ export function RouteResults({
     );
   }
   if (error) {
-    return <div className="p-4 text-center text-danger text-sm">{error}</div>;
+    return (
+      <div className="p-4 text-center text-sm">
+        <p role="alert" className="text-danger">{error}</p>
+        {onRetry && (
+          <button type="button" className="mt-2 min-h-11 px-4 text-accent" onClick={onRetry}>
+            {t("arriveBy.retry", "Try again")}
+          </button>
+        )}
+      </div>
+    );
   }
 
   if (loading) {

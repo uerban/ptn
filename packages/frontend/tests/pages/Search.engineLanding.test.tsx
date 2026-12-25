@@ -72,6 +72,47 @@ describe("Search when the engine lands", () => {
     );
   }
 
+  /** Captures the page's search time limit so a test can end it at will. */
+  function holdTimeLimit(): () => void {
+    let expire: (() => void) | undefined;
+    const timer = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 60_000) expire = fn;
+      return timer(fn, ms);
+    }) as typeof setTimeout);
+    return () => expire!();
+  }
+
+  it("gives up on a search that never answers and runs it again on request", async () => {
+    const expire = holdTimeLimit();
+    let engineStopped!: () => void;
+    const waitForIdle = () => new Promise<void>((resolve) => { engineStopped = resolve; });
+    let completeOld!: () => void;
+    const searchSpy = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { completeOld = resolve; }))
+      .mockImplementation(async () => {
+        useRoutingStore.setState({ results: oneResult, loading: false, error: null, engineError: null });
+      });
+    useRoutingStore.setState({ search: searchSpy, results: [], loading: false, error: null, engineError: null });
+    useGtfsDataStore.setState({ ptRouter: { waitForIdle, free() {}, isAlive: () => true } as never });
+    renderSearch();
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+
+    act(expire);
+    expect(searchSpy.mock.calls[0][3].signal.aborted).toBe(true);
+    expect(screen.getByText("Route search timed out.")).toBeInTheDocument();
+
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    expect(screen.queryByText("Route search timed out.")).not.toBeInTheDocument();
+    // The engine is still stopping the first search.
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    await act(async () => engineStopped());
+    await waitFor(() => expect(screen.getByTestId("itinerary-card")).toBeInTheDocument());
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+
+    await act(async () => completeOld());
+    expect(screen.getByTestId("itinerary-card")).toBeInTheDocument();
+  });
+
   it("keeps the search waiting for the build: one search, its result shown", async () => {
     let finish!: () => void;
     const searchSpy = vi.fn().mockImplementation(

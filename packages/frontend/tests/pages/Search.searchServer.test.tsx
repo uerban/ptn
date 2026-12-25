@@ -121,6 +121,31 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
     );
   });
 
+  it("tries the server again when the search asked of it timed out", async () => {
+    let expire: (() => void) | undefined;
+    const timer = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 60_000) expire = fn;
+      return timer(fn, ms);
+    }) as typeof setTimeout);
+    render(
+      <MemoryRouter initialEntries={["/search?fromStopId=stop-a&toStopId=stop-b"]}>
+        <SearchPage />
+      </MemoryRouter>,
+    );
+    const serverButton = await screen.findByTestId("engine-failure-search-server");
+    searchSpy.mockClear();
+    searchSpy.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(serverButton);
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+
+    act(() => expire!());
+    expect(searchSpy.mock.calls[0][3].signal.aborted).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+    expect(searchSpy.mock.calls[1][3]).toEqual({ remote: true, signal: expect.any(AbortSignal) });
+  });
+
   // Stale-guard regression: the remote /plan RTT can outlive
   // a query-identity change. The guard in handleSearchOnServer mirrors the main
   // auto-search effect's re-fire triggers (from/to/paginationTime AND ranking/

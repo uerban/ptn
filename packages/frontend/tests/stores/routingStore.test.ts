@@ -52,6 +52,28 @@ afterEach(async () => {
 });
 
 describe("useRoutingStore.search", () => {
+  it("releases the walking graph when a search is given up on before it settles", async () => {
+    const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");
+    const { useRoutingStore } = await import("../../src/stores/routingStore.ts");
+    const { SearchOrchestrator } = await import("../../src/services/searchOrchestrator.ts");
+    const { walkGraphClient } = await import("../../src/services/walkGraphClient.ts");
+    await useGtfsDataStore.getState().init("vilnius");
+    let complete!: () => void;
+    const search = vi.spyOn(SearchOrchestrator.prototype, "search").mockImplementation(() => new Promise(resolve => { complete = () => resolve([]); }));
+    const endpoint: BaseEndpoint = { kind: "stop", stopId: "s1", name: "Stop A", lat: 54.68, lon: 25.28 };
+    const controller = new AbortController();
+    try {
+      const pending = useRoutingStore.getState().search(endpoint, endpoint, new Date(), {signal: controller.signal});
+      await vi.waitFor(() => expect(search).toHaveBeenCalledOnce());
+      expect(walkGraphClient.hasActiveSearch()).toBe(true);
+      controller.abort();
+      expect(walkGraphClient.hasActiveSearch()).toBe(false);
+      complete();
+      await expect(pending).rejects.toThrow();
+      expect(walkGraphClient.hasActiveSearch()).toBe(false);
+    } finally { search.mockRestore(); }
+  });
+
   it("rejects a foreign resident index before the city lifecycle effect runs", async () => {
     const {useGtfsDataStore} = await import("../../src/stores/gtfsDataStore.ts");
     const {useCityStore} = await import("../../src/stores/cityStore.ts");

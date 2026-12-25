@@ -118,6 +118,8 @@ export interface PtRouterHandle {
   setTransfers(bytes: Uint8Array): Promise<void>;
   free(): void;
   isAlive(): boolean;
+  /** Settles once every call so far has answered or been given up on. */
+  waitForIdle?(): Promise<void>;
   /** The arrive-by owner, in its own worker (H74). Only an arrive-by
    * build has it; never in-process. */
   readonly arriveBy?: ArriveByChannel;
@@ -495,6 +497,7 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
     isAlive(): boolean {
       return !freed && !crashed;
     },
+    waitForIdle: () => queueTail ?? Promise.resolve(),
     ...(arriveBy ? { arriveBy: arriveBy.channel } : {}),
   };
 }

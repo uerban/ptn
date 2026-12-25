@@ -151,3 +151,25 @@ test("does not search the operator behind applied Arrive By results @mock-api", 
   await page.getByRole("button", { name: "Leave", exact: true }).click();
   await expect.poll(() => requests).toEqual(["S1", "S3"]);
 });
+
+test("a server that never answers can be tried again @mock-api", async ({ page }) => {
+  await openProviderFixture(page, "operator");
+  // The page's one-minute limit, shortened.
+  await page.addInitScript(() => {
+    const native = window.setTimeout.bind(window);
+    window.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
+      native(fn, ms === 60_000 ? 1_500 : ms, ...args)) as typeof window.setTimeout;
+  });
+  let requests = 0;
+  await page.route(/\/api\/vilnius\/plan(\?|$)/, async (route) => {
+    requests++;
+    if (requests > 1) await route.fulfill({ status: 503, json: { error: "fixture unavailable" } });
+  });
+  await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+  await expect(page.getByText("Route search timed out.")).toBeVisible();
+  expect(requests).toBe(1);
+
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("itinerary-card").first()).toBeVisible();
+  expect(requests).toBe(2);
+});
