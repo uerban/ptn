@@ -174,7 +174,7 @@ describe("Search remote-primary flow", () => {
     fireEvent.click(transitousPrimary);
 
     await waitFor(() => expect(searchSpy).toHaveBeenCalled());
-    expect(searchSpy.mock.calls[0][3]).toBeUndefined();
+    expect(searchSpy.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal) });
     await waitFor(() =>
       expect(screen.queryByTestId("transitous-primary")).not.toBeInTheDocument(),
     );
@@ -406,7 +406,7 @@ describe("Search remote-primary flow", () => {
 
     await waitFor(() => expect(searchSpy).toHaveBeenCalled());
     // The on-device-first path ran: the first call has NO { remote: true }.
-    expect(searchSpy.mock.calls[0][3]).toBeUndefined();
+    expect(searchSpy.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal) });
     // The indicator is inert while remote routing is denied.
     expect(screen.queryByTestId("routing-mode-indicator")).not.toBeInTheDocument();
   });
@@ -533,7 +533,7 @@ describe("Search remote-primary flow", () => {
       useSettingsStore.setState({ routingMode: "on-device" });
     });
     await waitFor(() =>
-      expect(searchSpy.mock.calls.some((c) => c[3] === undefined)).toBe(true),
+      expect(searchSpy.mock.calls.some((c) => !c[3]?.remote)).toBe(true),
     );
     const callsAfterOnDevice = searchSpy.mock.calls.length;
 

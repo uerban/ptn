@@ -51,7 +51,7 @@ class FakeWorker {
   onmessageerror: (() => void) | null = null;
   terminated = false;
   readonly url: string;
-  readonly received: PtRouterRequest[] = [];
+  readonly received: (PtRouterRequest | { id: number; op: "cancel" })[] = [];
   private readonly handle = createPtRouterHost(FakeWorker.loadWasm);
 
   constructor(url: URL | string) {
@@ -59,10 +59,14 @@ class FakeWorker {
     FakeWorker.instances.push(this);
   }
 
-  postMessage(message: PtRouterRequest, transfer: Transferable[] = []): void {
+  postMessage(message: PtRouterRequest | { id: number; op: "cancel" }, transfer: Transferable[] = []): void {
     if (this.terminated) return;
     const received = structuredClone(message, { transfer });
     this.received.push(received);
+    if (received.op === "cancel") {
+      this.handle.cancel(received.id);
+      return;
+    }
     void this.handle(received).then((reply) => {
       if (!this.terminated) this.onmessage?.({ data: structuredClone(reply) } as MessageEvent<PtRouterReply>);
     });
@@ -199,6 +203,109 @@ describe("buildPtRouter on the worker path", () => {
     await expect(planWithWasm(router, QUERY, "20260523")).rejects.toBeInstanceOf(PtWasmQueryError);
     await expect(router.resolveTime(1)).rejects.toBeInstanceOf(PtWasmTimeError);
     await expect(router.setTransfers(new Uint8Array([1]))).rejects.toBeInstanceOf(PtWasmTransfersError);
+  });
+
+  it("skips a retired queued plan and still drains the other accepted plans", async () => {
+    ptRouterPlanMock.mockReturnValue([]);
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const worker = latestWorker();
+    const first = planWithWasm(router, QUERY, "20260523");
+
+    let retired = false;
+    const queued = planWithWasm(router, QUERY, "20260523", () => {
+      if (retired) throw new Error("search retired");
+    });
+    const queuedResult = expect(queued).rejects.toThrow("search retired");
+    const last = planWithWasm(router, QUERY, "20260523");
+    retired = true;
+    router.free();
+
+    expect(worker.received.filter((request) => request.op === "plan")).toHaveLength(1);
+    expect(worker.terminated).toBe(false);
+    await expect(first).resolves.toEqual([]);
+    await queuedResult;
+    await expect(last).resolves.toEqual([]);
+    expect(worker.received.filter((request) => request.op === "plan")).toHaveLength(2);
+    expect(ptRouterPlanMock).toHaveBeenCalledTimes(2);
+    expect(worker.terminated).toBe(true);
+  });
+
+  it("retires a silent worker when cancellation is not acknowledged", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const worker = latestWorker();
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "plan" || request.op === "cancel") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const owner = new AbortController();
+    const original = planWithWasm(router, QUERY, "20260523", undefined, owner.signal);
+    const replacement = planWithWasm(router, QUERY, "20260523");
+    const settlement = vi.fn();
+    void original.then(settlement, settlement);
+    void replacement.then(settlement, settlement);
+    vi.useFakeTimers();
+    try {
+      owner.abort();
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.received.map(({ op }) => op)).toEqual(["init", "plan", "cancel"]);
+      expect(settlement).not.toHaveBeenCalled();
+      expect(router.isAlive()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settlement).toHaveBeenCalledTimes(2);
+      expect(router.isAlive()).toBe(false);
+      expect(worker.terminated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels the posted plan by ID and skips an aborted queued plan", async () => {
+    ptRouterPlanMock.mockReturnValue([]);
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const active = new AbortController();
+    const queued = new AbortController();
+    const first = planWithWasm(router, QUERY, "20260523", undefined, active.signal);
+    const second = planWithWasm(router, QUERY, "20260523", undefined, queued.signal);
+    const last = planWithWasm(router, QUERY, "20260523");
+    const firstResult = expect(first).rejects.toThrow("Aborted");
+    const secondResult = expect(second).rejects.toThrow();
+    active.abort();
+    queued.abort();
+    await firstResult;
+    await secondResult;
+    await expect(last).resolves.toEqual([]);
+    expect(latestWorker().received.map(({ id, op }) => ({ id, op }))).toEqual([
+      { id: 0, op: "init" }, { id: 1, op: "plan" },
+      { id: 1, op: "cancel" }, { id: 2, op: "plan" },
+    ]);
+    expect(ptRouterPlanMock).toHaveBeenCalledTimes(1);
+    expect(router.isAlive()).toBe(true);
+    router.free();
+  });
+
+  it("skips a retired service-time lookup without advancing it ahead of an active plan", async () => {
+    ptRouterPlanMock.mockReturnValue([]);
+    const router = await buildPtRouter(new Uint8Array([1]));
+    const first = planWithWasm(router, QUERY, "20260523");
+
+    let retired = false;
+    const queued = router.resolveTime(1, () => {
+      if (retired) throw new Error("search retired");
+    });
+    const queuedResult = expect(queued).rejects.toThrow("search retired");
+    const last = planWithWasm(router, QUERY, "20260523");
+    retired = true;
+
+    await expect(first).resolves.toEqual([]);
+    await queuedResult;
+    await expect(last).resolves.toEqual([]);
+    expect(latestWorker().received.map((request) => request.op)).toEqual(["init", "plan", "plan"]);
+    expect(ptRouterResolveTimeMock).not.toHaveBeenCalled();
+    router.free();
   });
 
   it("free() with nothing in flight terminates the worker at once", async () => {

@@ -261,6 +261,97 @@ fn frontier(its: &[Itinerary]) -> Vec<(i64, u32)> {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn interruptible_scan_yields_and_rechecks_cancellation_between_rounds() {
+    use alloc::boxed::Box;
+    use core::cell::Cell;
+    use core::future::{poll_fn, Future};
+    use core::task::{Context, Poll, Waker};
+
+    let mut net = Net::new(3, 2);
+    net.trip(0, &[(0, 120), (1, 200)]);
+    net.trip(1, &[(1, 350), (2, 500)]);
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let index = Index::build(&reader, PatternMode::CoveringMerge).unwrap();
+    let query = query(0, 2, 90, 2);
+    let baseline = plan_v2(&reader, &index, None, &query, None).unwrap();
+    assert_eq!(frontier(&baseline), vec![(500, 1)]);
+
+    for cancel in [true, false] {
+        let cancelled = Cell::new(false);
+        let mut context = Context::from_waker(Waker::noop());
+        let mut scan = core::pin::pin!(super::plan_v2_interruptible(
+            &reader,
+            &index,
+            None,
+            &query,
+            || {
+                let mut yielded = false;
+                let cancelled = &cancelled;
+                Box::pin(poll_fn(move |context| {
+                    if yielded {
+                        Poll::Ready(Ok(cancelled.get()))
+                    } else {
+                        yielded = true;
+                        context.waker().wake_by_ref();
+                        Poll::Pending
+                    }
+                }))
+            }
+        ));
+
+        assert_eq!(scan.as_mut().poll(&mut context), Poll::Pending);
+        assert_eq!(scan.as_mut().poll(&mut context), Poll::Pending);
+        cancelled.set(cancel);
+        let expected = if cancel {
+            Err(EngineError::Aborted)
+        } else {
+            Ok(baseline.clone())
+        };
+        assert_eq!(scan.as_mut().poll(&mut context), Poll::Ready(expected));
+    }
+}
+
+#[test]
+fn interruptible_scan_can_cancel_during_one_round() {
+    use alloc::boxed::Box;
+    use core::future::{ready, Future};
+    use core::task::{Context, Poll, Waker};
+
+    let mut net = Net::new(258, 257);
+    for stop in 0..257 {
+        net.trip(stop, &[(stop, 120), (257, 200)]);
+    }
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let index = Index::build(&reader, PatternMode::CoveringMerge).unwrap();
+    let mut q = query(0, 257, 90, 1);
+    q.entry_stops = (0..257)
+        .map(|stop| StopWalk { stop, walk_secs: 0 })
+        .collect();
+    let expected = plan_v2(&reader, &index, None, &q, None).unwrap();
+    assert!(!expected.is_empty());
+    for cancel in [false, true] {
+        let mut checks = 0;
+        let mut scan = core::pin::pin!(super::plan_v2_interruptible(
+            &reader,
+            &index,
+            None,
+            &q,
+            || {
+                checks += 1;
+                Box::pin(ready(Ok(cancel && checks == 2)))
+            },
+        ));
+        let result = if cancel {
+            Err(EngineError::Aborted)
+        } else {
+            Ok(expected.clone())
+        };
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(scan.as_mut().poll(&mut context), Poll::Ready(result));
+    }
+}
+
+#[test]
 fn reader_and_time_resolution_round_trip() {
     let mut n = Net::new(2, 1);
     n.trip(0, &[(0, 36000), (1, 36600)]);

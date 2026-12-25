@@ -70,6 +70,33 @@ describe("useRoutingStore.search", () => {
     } finally {useCityStore.setState({activeCity: original}); search.mockRestore();}
   });
 
+  it("drops the outcome of a replaced or cancelled search", async () => {
+    const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");
+    const { useRoutingStore } = await import("../../src/stores/routingStore.ts");
+    const { SearchOrchestrator } = await import("../../src/services/searchOrchestrator.ts");
+    const { StaleWasmInitError } = await import("../../src/services/raptorWasm.ts");
+    await useGtfsDataStore.getState().init("vilnius");
+    const from: BaseEndpoint = { kind: "stop", stopId: "s1", name: "Stop A", lat: 54.68, lon: 25.28 };
+    const to: BaseEndpoint = { kind: "stop", stopId: "s2", name: "Stop B", lat: 54.69, lon: 25.28 };
+    const settle: { resolve: (value: never[]) => void; reject: (error: Error) => void }[] = [];
+    const search = vi.spyOn(SearchOrchestrator.prototype, "search").mockImplementation(() =>
+      new Promise((resolve, reject) => { settle.push({ resolve, reject }); }));
+    try {
+      const store = useRoutingStore.getState();
+      const replaced = store.search(from, to, new Date());
+      const cancelled = new AbortController();
+      const current = store.search(from, to, new Date(), { signal: cancelled.signal });
+      await vi.waitFor(() => expect(settle).toHaveLength(2));
+      settle[0].reject(new Error("late failure"));
+      await expect(replaced).rejects.toBeInstanceOf(StaleWasmInitError);
+      expect(useRoutingStore.getState()).toMatchObject({ loading: true, error: null });
+      cancelled.abort();
+      settle[1].reject(new Error("Aborted"));
+      await expect(current).rejects.toBeInstanceOf(StaleWasmInitError);
+      expect(useRoutingStore.getState()).toMatchObject({ loading: false, error: null, engineError: null });
+    } finally { search.mockRestore(); }
+  });
+
   it("accepts BaseEndpoint for origin/destination", async () => {
     const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");
     await useGtfsDataStore.getState().init("vilnius");
