@@ -362,6 +362,7 @@
   "routing.indicator_remote_primary": "Routing on server",
   "routing.fallback_offline": "Offline — showing on-device routes",
   "routing.fallback_server": "Server unavailable — showing on-device routes",
+  "routing.fallback_unusable": "Server routes cannot be used — showing on-device routes",
   "routing.server_no_route": "The server found no route for this trip.",
   "routing.indicator_change": "Change",
   "transitous.terms": "Terms",

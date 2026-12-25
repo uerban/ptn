@@ -350,6 +350,7 @@
   "routing.indicator_remote_primary": "Маршрутызацыя на серверы",
   "routing.fallback_offline": "Афлайн — паказваюцца маршруты з прылады",
   "routing.fallback_server": "Сервер недаступны — паказваюцца маршруты з прылады",
+  "routing.fallback_unusable": "Маршруты сервера нельга выкарыстаць — паказваюцца маршруты з прылады",
   "routing.server_no_route": "Сервер не знайшоў маршруту для гэтай паездкі.",
   "routing.indicator_change": "Змяніць",
   "transitous.terms": "Умовы",

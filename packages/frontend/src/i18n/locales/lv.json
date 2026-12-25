@@ -340,6 +340,7 @@
   "routing.indicator_remote_primary": "Maršruta plānošana serverī",
   "routing.fallback_offline": "Bezsaistē — maršrutu parādīšana ierīcē",
   "routing.fallback_server": "Serveris nav pieejams — tiek parādīti maršruti ierīcē",
+  "routing.fallback_unusable": "Servera maršrutus nevar izmantot — tiek parādīti maršruti ierīcē",
   "routing.server_no_route": "Serveris neatrada maršrutu šim braucienam.",
   "routing.indicator_change": "Mainīt",
   "transitous.terms": "Termini",

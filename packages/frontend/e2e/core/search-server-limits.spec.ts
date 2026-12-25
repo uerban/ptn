@@ -173,3 +173,34 @@ test("a server that never answers can be tried again @mock-api", async ({ page }
   await expect(page.getByTestId("itinerary-card").first()).toBeVisible();
   expect(requests).toBe(2);
 });
+
+test("plans on the device when no server route can be ridden @mock-api", async ({ page }) => {
+  await openProviderFixture(page, "operator");
+  let calls = 0;
+  // Leaves at 03:00, before the search time.
+  await page.route(/\/api\/[^/]+\/plan$/, route => {
+    calls++;
+    return route.fulfill({ json: [{
+      boardSecs: 10800, alightSecs: 11400, transfers: 0,
+      legs: [{
+        type: "transit", from_stop_id: "S1", to_stop_id: "S3", depart_secs: 10800,
+        arrive_secs: 11400, mode: "BUS", route_id: "R1", trip_id: "T1",
+        board_stop_idx: 0, alight_stop_idx: 2, intermediate_stops: 1,
+      }],
+    }] });
+  });
+
+  await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+  await expect(page.getByTestId("itinerary-card").first()).toContainText(/0?7:00/);
+  await expect(page.getByTestId("routing-fallback-notice")).toHaveText("Server routes cannot be used — showing on-device routes");
+  expect(calls).toBe(1);
+});
+
+test("keeps a genuinely empty operator response terminal @mock-api", async ({ page }) => {
+  await openProviderFixture(page, "operator");
+  await page.route(/\/api\/[^/]+\/plan$/, route => route.fulfill({ json: [] }));
+  await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+  await expect(page.getByTestId("server-no-route")).toBeVisible();
+  await expect(page.getByTestId("itinerary-card")).toHaveCount(0);
+  await expect(page.getByTestId("routing-fallback-notice")).toHaveCount(0);
+});
