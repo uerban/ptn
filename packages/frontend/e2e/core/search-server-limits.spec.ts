@@ -78,3 +78,75 @@ for (const provider of ["operator", "transitous"] as const) {
     expect(requests).toBe(0);
   });
 }
+
+for (const provider of ["operator", "transitous"] as const) {
+  test(`applying Arrive By aborts an in-flight ${provider} request @mock-api`, async ({ page }) => {
+    test.skip(process.env.PTN_ARRIVE_BY_EXPERIMENT !== "1", "Requires the Arrive By build");
+    await openProviderFixture(page, provider);
+    const planUrl = provider === "operator" ? /\/api\/[^/]+\/plan$/ : /\/api\/plan\?.*\badapter=motis\b/;
+    await page.addInitScript(pattern => {
+      const planUrl = new RegExp(pattern);
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (typeof input === "string" && planUrl.test(input)) {
+          init?.signal?.addEventListener("abort", () => {
+            document.documentElement.dataset.providerPlanAborted = "true";
+          }, { once: true });
+        }
+        return fetch(input, init);
+      };
+    }, planUrl.source);
+    let finish!: () => void;
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    await page.route(planUrl, async route => {
+      await held;
+      await route.fulfill({ json: [] }).catch(() => {});
+    });
+    try {
+      const requested = page.waitForRequest(planUrl);
+      await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+      await requested;
+      await page.getByTestId("when-summary").click();
+      await page.getByRole("button", { name: "Arrive by", exact: true }).click();
+      await page.getByTestId("arrive-by-date").fill("2026-05-05");
+      await page.getByTestId("arrive-by-time").fill("11:11");
+      await page.getByTestId("arrive-by-apply").click();
+      await expect(page.getByTestId("arrive-by-results")).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
+      await expect(page.locator("html")).toHaveAttribute("data-provider-plan-aborted", "true");
+    } finally {
+      finish();
+    }
+  });
+}
+
+test("does not search the operator behind applied Arrive By results @mock-api", async ({ page }) => {
+  test.skip(process.env.PTN_ARRIVE_BY_EXPERIMENT !== "1", "Requires the Arrive By build");
+  await openProviderFixture(page, "operator");
+  const requests: string[] = [];
+  await page.route(/\/api\/[^/]+\/plan$/, route => {
+    requests.push(route.request().postDataJSON().entryStops[0].stopId);
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
+  await expect(page.getByTestId("server-no-route")).toBeVisible();
+  expect(requests).toEqual(["S1"]);
+
+  await page.getByTestId("when-summary").click();
+  await page.getByRole("button", { name: "Arrive by", exact: true }).click();
+  await page.getByTestId("arrive-by-date").fill("2026-05-05");
+  await page.getByTestId("arrive-by-time").fill("11:11");
+  await page.getByTestId("arrive-by-apply").click();
+  const results = page.getByTestId("arrive-by-results");
+  await expect(results).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
+
+  const attempts = () => page.evaluate(() => performance.getEntriesByName("ptn:arrive-by:effect").length);
+  const beforeSwap = await attempts();
+  await page.getByRole("button", { name: "Swap origin and destination" }).click();
+  await expect.poll(attempts).toBeGreaterThan(beforeSwap);
+  await expect(results).toHaveAttribute("data-status", "complete", { timeout: 15_000 });
+  expect(requests).toEqual(["S1"]);
+
+  await page.getByTestId("when-summary").click();
+  await page.getByRole("button", { name: "Leave", exact: true }).click();
+  await expect.poll(() => requests).toEqual(["S1", "S3"]);
+});

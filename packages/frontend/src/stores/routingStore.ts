@@ -186,7 +186,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
           plan: api.plan.bind(api),
         },
         stopPlanner: opts?.remote
-          ? makeRemoteStopPlanner(api.plan.bind(api))
+          ? makeRemoteStopPlanner((request) => api.plan(request, signal))
           : undefined,
       };
 
