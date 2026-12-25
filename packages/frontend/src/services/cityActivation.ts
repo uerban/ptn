@@ -21,6 +21,8 @@ export interface PreparedCity {
 
 export async function prepareCityActivation(cityId: string, options: {
   signal?: AbortSignal; requireNetwork?: boolean; preferDownload?: boolean;
+  /** Called with verified timetable bytes just before they are decoded. */
+  onTimetable?: (bundleSha256: string, bytes: Uint8Array) => void;
 } = {}): Promise<PreparedCity> {
   cityId = canonicalCityId(cityId);
   const assertCurrent = () => {
@@ -49,6 +51,7 @@ export async function prepareCityActivation(cityId: string, options: {
       }
       if (artifact) {
         const local = artifact;
+        options.onTimetable?.(local.generation.bundleSha256, local.ptb.bytes);
         wire = await measureCityStage(cityId, "catalog-decode", () => decodePtbCatalogInWorker(local.ptb.bytes,
           {cityId, generation: local.generation,
             ...(local.ptb.transfersArtifact ? {transfersArtifact: local.ptb.transfersArtifact} : {})}, options.signal));
@@ -81,6 +84,7 @@ export async function prepareCityActivation(cityId: string, options: {
         artifact = previous;
         unchanged = true;
       } else {
+        options.onTimetable?.(generation.bundleSha256, ptb.bytes);
         wire = await measureCityStage(cityId, "catalog-decode", () => decodePtbCatalogInWorker(ptb.bytes,
           {cityId, generation, ...(ptb.transfersArtifact ? {transfersArtifact: ptb.transfersArtifact} : {})}, options.signal));
         assertCurrent();

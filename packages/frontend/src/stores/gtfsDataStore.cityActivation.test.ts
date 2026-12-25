@@ -5,13 +5,15 @@ import {CityDataContext, captureCityData, useCityDataStore} from "../services/ci
 import {useCityStore} from "./cityStore.ts";
 import {useGtfsDataStore} from "./gtfsDataStore.ts";
 
-const mocks = vi.hoisted(() => ({prepare: vi.fn(), build: vi.fn(), sync: vi.fn(), clear: vi.fn(), engine: vi.fn()}));
+const mocks = vi.hoisted(() => ({prepare: vi.fn(), build: vi.fn(), sync: vi.fn(), clear: vi.fn(), engine: vi.fn(),
+  early: vi.fn(), dropEarly: vi.fn()}));
 vi.mock("../services/cityActivation.ts", () => ({prepareCityActivation: mocks.prepare}));
 vi.mock("../services/raptorIndex.ts", () => ({buildRaptorIndex: mocks.build}));
 vi.mock("../services/gtfsSync.ts", () => ({syncGtfsData: mocks.sync, needsSync: vi.fn(), clearGtfsData: mocks.clear}));
 vi.mock("../db/migrationRunner.ts", () => ({ensureDbReady: async () => ({recovered: false})}));
 vi.mock("../services/osrmWasm.ts", () => ({osrmClient: {init: async () => {}}}));
-vi.mock("../services/wasmLifecycle.ts", () => ({initOrSwapPtRouter: (...args: unknown[]) => mocks.engine(...args)}));
+vi.mock("../services/wasmLifecycle.ts", () => ({initOrSwapPtRouter: (...args: unknown[]) => mocks.engine(...args),
+  startPtRouterEarly: mocks.early}));
 
 const originalCity = useCityStore.getState().activeCity;
 function prepared(generationId = "a") {
@@ -33,6 +35,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.build.mockResolvedValue({cityTzIana: "UTC"});
   mocks.engine.mockImplementation(() => new Promise(() => {}));
+  mocks.early.mockReturnValue(mocks.dropEarly);
 });
 afterEach(async () => { await useGtfsDataStore.getState().reset(); useCityStore.setState({activeCity: originalCity}); });
 
@@ -208,4 +211,26 @@ it("still warns when the eager engine build fails", async () => {
   } finally {
     warn.mockRestore();
   }
+});
+
+it("starts the engine from the verified bytes and drops it when the timetable cannot be decoded", async () => {
+  const bytes = new Uint8Array([1]);
+  mocks.prepare.mockImplementationOnce(async (_city, options) => {
+    options.onTimetable("a", bytes);
+    expect(mocks.dropEarly).not.toHaveBeenCalled();
+    throw new Error("unreadable");
+  });
+  await useGtfsDataStore.getState().init(originalCity.id);
+  expect(mocks.early).toHaveBeenCalledWith(originalCity.id, "a", bytes);
+  expect(mocks.dropEarly).toHaveBeenCalledOnce();
+});
+
+it("does not build a second engine beside a live one", async () => {
+  useGtfsDataStore.getState().setPtRouter({free: vi.fn()} as never);
+  mocks.prepare.mockImplementationOnce(async (_city, options) => {
+    options.onTimetable("a", new Uint8Array([1]));
+    return prepared();
+  });
+  await useGtfsDataStore.getState().init(originalCity.id);
+  expect(mocks.early).not.toHaveBeenCalled();
 });

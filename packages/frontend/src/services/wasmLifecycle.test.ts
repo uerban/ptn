@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { PtRouterHandle } from "./raptorWasm.ts";
 import { CITIES } from "../config/cities.ts";
 
@@ -49,7 +49,7 @@ vi.mock("./transfersArtifact.ts", () => ({
 }));
 
 import {
-  initOrSwapPtRouter, registerVisibilityChangeAlivenessGuard,
+  initOrSwapPtRouter, registerVisibilityChangeAlivenessGuard, startPtRouterEarly,
   TRANSFERS_FALLBACK_EVENT,
 } from "./wasmLifecycle.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
@@ -83,6 +83,46 @@ beforeEach(async () => {
 // `FetchPtbBytesResult.transfersArtifact`, read from the `/api/<city>/raptor-bundle` provenance
 // headers). Used by both initOrSwapPtRouter and reinstantiateFromCache attach tests.
 const TRANSFERS_ARTIFACT = { url: "/api/vilnius/transfers/fetch", hash: "abc", sizeBytes: 42 };
+
+describe("startPtRouterEarly", () => {
+  const router = () => ({plan: () => [], free: vi.fn(), isAlive: () => true});
+  beforeEach(() => { vi.stubGlobal("Worker", class {}); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("hands its build to the init for the same timetable", async () => {
+    const context = boundContext("a");
+    const early = router();
+    buildPtRouterMock.mockResolvedValueOnce(early);
+    const drop = startPtRouterEarly(context.token.cityId, "a", new Uint8Array([7]));
+    activateCityData(context);
+    await initOrSwapPtRouter(context.token.cityId);
+    drop();
+    expect(buildPtRouterMock).toHaveBeenCalledOnce();
+    expect(useGtfsDataStore.getState().ptRouter).toBe(early);
+    expect(early.free).not.toHaveBeenCalled();
+  });
+
+  it("does not hand over a build of another timetable, and frees it", async () => {
+    const context = boundContext("b");
+    const early = router();
+    const right = router();
+    buildPtRouterMock.mockResolvedValueOnce(early).mockResolvedValueOnce(right);
+    const drop = startPtRouterEarly(context.token.cityId, "a", new Uint8Array([7]));
+    activateCityData(context);
+    await initOrSwapPtRouter(context.token.cityId);
+    drop();
+    expect(useGtfsDataStore.getState().ptRouter).toBe(right);
+    await vi.waitFor(() => expect(early.free).toHaveBeenCalledOnce());
+  });
+
+  it("reports a failed early build to the init that takes it", async () => {
+    const context = boundContext("a");
+    buildPtRouterMock.mockRejectedValueOnce(new Error("bad timetable"));
+    startPtRouterEarly(context.token.cityId, "a", new Uint8Array([7]));
+    activateCityData(context);
+    await expect(initOrSwapPtRouter(context.token.cityId)).rejects.toThrow("bad timetable");
+  });
+});
 
 describe("initOrSwapPtRouter", () => {
   it("discards a separately fetched engine if a catalog became active during construction", async () => {
