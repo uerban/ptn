@@ -106,6 +106,20 @@ describe("last native-validated walk graph", () => {
     } finally {clock.mockRestore();}
   });
 
+  it("reuses the verified cached bytes for the same discovered release", async () => {
+    const repo = await repository(GOOD, 1);
+    await rememberGoodGraph(repo.resource, GOOD.buffer);
+    repo.fetcher.mockClear();
+
+    const artifacts = managedWalkGraphArtifacts(repo.fetcher);
+    const candidate = await artifacts.load("oslo", new AbortController().signal);
+
+    expect(candidate?.resource).toEqual(repo.resource);
+    expect(new Uint8Array(candidate!.compressed)).toEqual(GOOD);
+    expect(repo.fetcher).toHaveBeenCalledWith("/osm/current/oslo.json", expect.anything());
+    expect(repo.fetcher.mock.calls.map(([url]) => url)).not.toContain(repo.resource.url);
+  });
+
   it("serves the verified local copy offline and ignores damaged cached bytes", async () => {
     const repo = await repository(GOOD, 1);
     await rememberGoodGraph(repo.resource, GOOD.buffer);

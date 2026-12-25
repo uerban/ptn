@@ -22,11 +22,9 @@ impl Projection {
 
     pub fn for_graph(g: &WalkGraph) -> Self {
         // Over every point, junctions and chain interiors alike.
-        let (min, max) = g
-            .jlat_e7
-            .iter()
-            .chain(&g.plat_e7)
-            .fold((i32::MAX, i32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        let (min, max) = (0..g.point_count())
+            .map(|i| g.point_e7(i).0)
+            .fold((i32::MAX, i32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
         if min > max {
             return Self::new(0.0);
         }

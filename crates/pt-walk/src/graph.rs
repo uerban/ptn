@@ -17,8 +17,8 @@
 //! - `jlat_e7`, `jlon_e7`: junction coordinates.
 //! - `joff[j]..joff[j + 1]`: half-chains at junction `j` in `jadj`, each
 //!   `chain << 1 | dir` (dir 0 = leaves through point 0, 1 = through the end).
-//! - `chain_a[c]`: start junction in the low 30 bits, `WayClass` in the top 2.
-//!   `chain_b[c]`: end junction. `chain_name[c]`: name id.
+//! - `chain_a[c]`: start junction shifted left by two, with the way class
+//!   in the low bits. `chain_b[c]`: end junction. `chain_name[c]`: name id.
 //! - `chain_pts[c]..chain_pts[c + 1]`: interior points of `c` in `plat_e7`,
 //!   `plon_e7`, in chain order.
 //! - `flip`: one bit per segment. Snapping measures a segment from its *snap
@@ -29,11 +29,10 @@
 //! Names are one string blob plus `name_count + 1` byte offsets.
 
 use crate::format::{pack_attr, Meta, WayClass, MAX_NODES};
+use crate::packed::{Narrow, Packed};
 
-/// Low bits of `chain_a` that hold the junction.
-pub(crate) const NODE_BITS: u32 = 30;
-pub(crate) const NODE_MASK: u32 = (1 << NODE_BITS) - 1;
-/// Name ids are stored as `u16`: decode refuses more names than this.
+const NODE_BITS: u32 = 30;
+/// Keep the existing decoded name-count limit for PTWG v2 compatibility.
 pub const MAX_INDEX_NAMES: u32 = 1 << 16;
 
 const _: () = assert!(
@@ -43,16 +42,16 @@ const _: () = assert!(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalkGraph {
-    pub(crate) jlat_e7: Vec<i32>,
-    pub(crate) jlon_e7: Vec<i32>,
-    pub(crate) joff: Vec<u32>,
-    pub(crate) jadj: Vec<u32>,
-    pub(crate) chain_a: Vec<u32>,
-    pub(crate) chain_b: Vec<u32>,
-    pub(crate) chain_name: Vec<u16>,
-    pub(crate) chain_pts: Vec<u32>,
-    pub(crate) plat_e7: Vec<i32>,
-    pub(crate) plon_e7: Vec<i32>,
+    pub(crate) jlat_e7: Packed,
+    pub(crate) jlon_e7: Packed,
+    pub(crate) joff: Packed,
+    pub(crate) jadj: Packed,
+    pub(crate) chain_a: Narrow,
+    pub(crate) chain_b: Narrow,
+    pub(crate) chain_name: Packed,
+    pub(crate) chain_pts: Narrow,
+    pub(crate) plat_e7: Packed,
+    pub(crate) plon_e7: Packed,
     pub(crate) flip: Vec<u64>,
     pub(crate) name_blob: String,
     pub(crate) name_off: Vec<u32>,
@@ -60,11 +59,11 @@ pub struct WalkGraph {
 }
 
 pub(crate) fn pack_end(junction: u32, class: WayClass) -> u32 {
-    junction | (class as u32) << NODE_BITS
+    (junction << 2) | class as u32
 }
 
 fn class_of(packed: u32) -> WayClass {
-    match packed >> NODE_BITS {
+    match packed & 3 {
         0 => WayClass::Street,
         1 => WayClass::Path,
         2 => WayClass::Crossing,
@@ -121,7 +120,10 @@ impl WalkGraph {
 
     /// `(lat_e7, lon_e7)` of junction `j`.
     pub fn junction_e7(&self, j: u32) -> (i32, i32) {
-        (self.jlat_e7[j as usize], self.jlon_e7[j as usize])
+        (
+            self.jlat_e7.get(j as usize) as i32,
+            self.jlon_e7.get(j as usize) as i32,
+        )
     }
 
     /// Point `i` of `0..point_count()`: junctions first, then interior points
@@ -129,9 +131,12 @@ impl WalkGraph {
     pub fn point_e7(&self, i: usize) -> (i32, i32) {
         let nj = self.junction_count();
         if i < nj {
-            (self.jlat_e7[i], self.jlon_e7[i])
+            (self.jlat_e7.get(i) as i32, self.jlon_e7.get(i) as i32)
         } else {
-            (self.plat_e7[i - nj], self.plon_e7[i - nj])
+            (
+                self.plat_e7.get(i - nj) as i32,
+                self.plon_e7.get(i - nj) as i32,
+            )
         }
     }
 
@@ -146,27 +151,30 @@ impl WalkGraph {
 
     /// Half-chains at junction `j`, in decode order.
     pub fn half_chains(&self, j: u32) -> impl Iterator<Item = HalfChain> + '_ {
-        let r = self.joff[j as usize] as usize..self.joff[j as usize + 1] as usize;
-        self.jadj[r].iter().map(|&e| HalfChain {
-            chain: e >> 1,
-            reversed: e & 1 == 1,
+        let r = self.joff.get(j as usize) as usize..self.joff.get(j as usize + 1) as usize;
+        r.map(|i| {
+            let e = self.jadj.get(i);
+            HalfChain {
+                chain: e >> 1,
+                reversed: e & 1 == 1,
+            }
         })
     }
 
     /// `(start, end)` junctions of chain `c`.
     pub fn chain_ends(&self, c: u32) -> (u32, u32) {
         (
-            self.chain_a[c as usize] & NODE_MASK,
-            self.chain_b[c as usize],
+            self.chain_a.get(c as usize) >> 2,
+            self.chain_b.get(c as usize),
         )
     }
 
     pub fn chain_class(&self, c: u32) -> WayClass {
-        class_of(self.chain_a[c as usize])
+        class_of(self.chain_a.get(c as usize))
     }
 
     pub fn chain_name_id(&self, c: u32) -> u32 {
-        u32::from(self.chain_name[c as usize])
+        self.chain_name.get(c as usize)
     }
 
     /// `format::pack_attr` of the chain's name and class.
@@ -176,7 +184,7 @@ impl WalkGraph {
 
     /// Segments of chain `c` (interior points + 1).
     pub fn chain_segments(&self, c: u32) -> u32 {
-        self.chain_pts[c as usize + 1] - self.chain_pts[c as usize] + 1
+        self.chain_pts.get(c as usize + 1) - self.chain_pts.get(c as usize) + 1
     }
 
     /// Point `i` (`0..=chain_segments(c)`) of chain `c`, in chain order.
@@ -187,14 +195,14 @@ impl WalkGraph {
         } else if i == self.chain_segments(c) {
             self.junction_e7(b)
         } else {
-            let p = (self.chain_pts[c as usize] + i - 1) as usize;
-            (self.plat_e7[p], self.plon_e7[p])
+            let p = (self.chain_pts.get(c as usize) + i - 1) as usize;
+            (self.plat_e7.get(p) as i32, self.plon_e7.get(p) as i32)
         }
     }
 
     /// Global id of segment 0 of chain `c`.
     pub fn segment_base(&self, c: u32) -> u32 {
-        self.chain_pts[c as usize] + c
+        self.chain_pts.get(c as usize) + c
     }
 
     /// `(chain, index in chain)` of global segment `s`.
@@ -219,18 +227,17 @@ impl WalkGraph {
 
     /// Bytes owned on the heap (allocated capacity, not length).
     pub fn heap_bytes(&self) -> usize {
-        (self.jlat_e7.capacity()
-            + self.jlon_e7.capacity()
-            + self.joff.capacity()
-            + self.jadj.capacity()
-            + self.chain_a.capacity()
-            + self.chain_b.capacity()
-            + self.chain_pts.capacity()
-            + self.plat_e7.capacity()
-            + self.plon_e7.capacity()
-            + self.name_off.capacity())
-            * 4
-            + self.chain_name.capacity() * 2
+        self.jlat_e7.heap_bytes()
+            + self.jlon_e7.heap_bytes()
+            + self.joff.heap_bytes()
+            + self.jadj.heap_bytes()
+            + self.chain_a.heap_bytes()
+            + self.chain_b.heap_bytes()
+            + self.chain_name.heap_bytes()
+            + self.chain_pts.heap_bytes()
+            + self.plat_e7.heap_bytes()
+            + self.plon_e7.heap_bytes()
+            + self.name_off.capacity() * 4
             + self.flip.capacity() * 8
             + self.name_blob.capacity()
             + self.meta.city_id.capacity()
@@ -326,17 +333,20 @@ mod tests {
             WayClass::Crossing,
             WayClass::Steps,
         ] {
-            let a = pack_end(NODE_MASK, class);
-            assert_eq!((a & NODE_MASK, class_of(a)), (NODE_MASK, class));
+            let max_node = (1 << NODE_BITS) - 1;
+            let a = pack_end(max_node, class);
+            assert_eq!((a >> 2, class_of(a)), (max_node, class));
         }
     }
 
     #[test]
     fn heap_bytes_counts_every_buffer() {
         let g = sample();
-        // 5 junctions × 8 + 6 joff × 4 + 8 jadj × 4 + 4 chains × (4 + 4 + 2)
-        // + 5 chain_pts × 4 + 1 interior × 8 + 1 flip word × 8 + 21 name
-        // bytes + 4 name offsets × 4 + empty meta.
-        assert_eq!(g.heap_bytes(), 40 + 24 + 32 + 40 + 20 + 8 + 8 + 21 + 16);
+        // Seven one-block arrays with nine payload words and two
+        // padding words each, three narrow arrays, flip, names and offsets.
+        assert_eq!(
+            g.heap_bytes(),
+            7 * 12 + (9 + 14) * 4 + (4 + 4 + 8) + 8 + 21 + 16
+        );
     }
 }

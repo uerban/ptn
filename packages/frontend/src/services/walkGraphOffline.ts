@@ -1,10 +1,7 @@
 /** Last native-validated graph per city. Failed downloads/decodes never replace
  * this record. Revision checks and bytes commit together across browser tabs. */
-import {registerEvictor} from "./storagePolicy.ts";
-import {clearWalkGraphStore, getStoredWalkGraph, putStoredWalkGraph, type WalkGraphArtifactRecord} from "./walkGraphStore.ts";
+import {getStoredWalkGraph, putStoredWalkGraph, type WalkGraphArtifactRecord} from "./walkGraphStore.ts";
 import {artifactSha256, discoverWalkGraph, fetchWalkGraphBytes, type WalkGraphResource} from "./walkGraphResource.ts";
-
-registerEvictor("walkGraphArtifacts", clearWalkGraphStore);
 
 export async function readLastGoodGraph(cityId: string): Promise<WalkGraphArtifactRecord | null> {
   const record = await getStoredWalkGraph(cityId);
@@ -56,8 +53,19 @@ export function managedWalkGraphArtifacts(fetcher: typeof fetch): WalkGraphArtif
           (previous.resource.revision === discovery.resource.revision &&
            previous.resource.release !== discovery.resource.release)
         )) return previous;
-        const compressed = await fetchWalkGraphBytes(discovery.resource, fetcher, signal);
-        return {compressed, resource: discovery.resource};
+        const resource = discovery.resource;
+        // The last good copy was hash-checked above. Reuse it for the same
+        // immutable release after discovery confirms its identity and bounds.
+        if (previous?.resource &&
+            previous.resource.release === resource.release &&
+            previous.resource.revision === resource.revision &&
+            previous.resource.sha256 === resource.sha256 &&
+            previous.resource.bytes === resource.bytes &&
+            previous.resource.decodedBytes === resource.decodedBytes) {
+          return {compressed: previous.compressed, resource};
+        }
+        const compressed = await fetchWalkGraphBytes(resource, fetcher, signal);
+        return {compressed, resource};
       } catch (error) {
         if (signal.aborted) throw error;
         const cached = await fallback(cityId);

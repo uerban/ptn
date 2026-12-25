@@ -74,6 +74,7 @@
 //!   header must store the projection latitude.
 
 use crate::graph::{pack_end, WalkGraph, MAX_INDEX_NAMES};
+use crate::packed::{restore_offsets, Layout, Narrow, Packed};
 use crate::varint::{read_uvarint, unzigzag, write_uvarint, zigzag, VarintError};
 
 pub const MAGIC: [u8; 4] = *b"PTWG";
@@ -574,8 +575,7 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
     if name_count == 0 {
         return Err(FormatError::BadName(0));
     }
-    // The format allows MAX_NAMES; the decoded graph stores name ids as u16,
-    // the tighter of the two limits.
+    // Preserve the decoded graph’s existing, tighter name-count limit.
     if name_count > MAX_INDEX_NAMES {
         return Err(FormatError::TooLarge("names"));
     }
@@ -604,15 +604,25 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
     let mut p = 0usize;
     for i in 0..junctions {
         let (la, lo) = read_coord(junc_sec, &mut p, &mut at, i)?;
-        jlat_e7.push(la);
-        jlon_e7.push(lo);
+        jlat_e7.push(la as u32);
+        jlon_e7.push(lo as u32);
     }
     if p != junc_sec.len() {
         return Err(FormatError::BadLayout("junctions section length"));
     }
 
-    // Pass 1: validate every chain record and count each junction's degree
-    // into `joff[j + 1]`. Degrees cannot overflow: 2 × chains <= 2^29.
+    let (lat, lon) = (Packed::from_slice(&jlat_e7), Packed::from_slice(&jlon_e7));
+    drop(jlat_e7);
+    drop(jlon_e7);
+    let (jlat_e7, jlon_e7) = (lat, lon);
+    let nc = chain_count as usize;
+    let mut name_layout = Layout::new(nc);
+    let mut lat_layout = Layout::new(interior as usize);
+    let mut lon_layout = Layout::new(interior as usize);
+
+    // Pass 1: validate chain records, measure packed column bounds and count
+    // each junction’s degree into `joff[j + 1]`. Degrees cannot overflow:
+    // 2 × chains <= 2^29.
     let mut joff = vec![0u32; nj + 1];
     let (mut seen, mut points) = (0u32, 0u32);
     let mut p = 0usize;
@@ -620,21 +630,25 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
         let k = read_uvarint(chain_sec, &mut p)?;
         let mut prev = a;
         for _ in 0..k {
-            let (b, _, _, m) = read_chain_head(chain_sec, &mut p, a, prev, junctions, name_count)?;
+            let (b, name, _, m) =
+                read_chain_head(chain_sec, &mut p, a, prev, junctions, name_count)?;
             prev = b;
             if seen == chain_count {
                 return Err(FormatError::CountMismatch("chains"));
             }
+            name_layout.observe(seen as usize, name);
             seen += 1;
             if m > interior - points {
                 return Err(FormatError::CountMismatch("interior points"));
             }
             let mut at = (
-                i64::from(jlat_e7[a as usize]),
-                i64::from(jlon_e7[a as usize]),
+                i64::from(jlat_e7.get(a as usize) as i32),
+                i64::from(jlon_e7.get(a as usize) as i32),
             );
             for i in 0..m {
-                read_coord(chain_sec, &mut p, &mut at, junctions + points + i)?;
+                let (la, lo) = read_coord(chain_sec, &mut p, &mut at, junctions + points + i)?;
+                lat_layout.observe((points + i) as usize, la as u32);
+                lon_layout.observe((points + i) as usize, lo as u32);
             }
             points += m;
             joff[a as usize + 1] += 1;
@@ -691,20 +705,22 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
         flip[i / 8] |= u64::from(b) << (8 * (i % 8));
     }
 
-    // Pass 2: fill. `joff[x]` serves as junction x's write cursor (starting
-    // at its slice start), then the array is shifted back by one slot.
+    // Pass 2: fill compact chain columns and measure adjacency slot bounds.
+    // `joff[x]` serves as junction x’s write cursor, starting at its slice
+    // start. Shift the array back before the final adjacency fill.
     for i in 0..nj {
         joff[i + 1] += joff[i];
     }
-    let nc = chain_count as usize;
-    let mut jadj = vec![0u32; 2 * nc];
-    let mut chain_a = Vec::with_capacity(nc);
-    let mut chain_b = Vec::with_capacity(nc);
-    let mut chain_name = Vec::with_capacity(nc);
-    let mut chain_pts = Vec::with_capacity(nc + 1);
-    chain_pts.push(0u32);
-    let mut plat_e7 = Vec::with_capacity(interior as usize);
-    let mut plon_e7 = Vec::with_capacity(interior as usize);
+    let mut adj_layout = Layout::new(2 * nc);
+    let mut chain_a = Narrow::new(nc, junctions.saturating_sub(1) * 4 + 3);
+    let mut chain_b = Narrow::new(nc, junctions.saturating_sub(1));
+    let mut chain_name = name_layout.allocate();
+    let mut chain_pts = Narrow::new(nc + 1, interior);
+    let mut plat_e7 = lat_layout.allocate();
+    let mut plon_e7 = lon_layout.allocate();
+    chain_pts.write(0, 0);
+    let mut c = 0usize;
+    let mut ip = 0usize;
     let mut p = 0usize;
     for a in 0..junctions {
         let k = read_uvarint(chain_sec, &mut p)?;
@@ -713,37 +729,43 @@ pub fn decode(buf: &[u8]) -> Result<WalkGraph, FormatError> {
             let (b, name, class, m) =
                 read_chain_head(chain_sec, &mut p, a, prev, junctions, name_count)?;
             prev = b;
-            let c = chain_a.len() as u32;
             let mut at = (
-                i64::from(jlat_e7[a as usize]),
-                i64::from(jlon_e7[a as usize]),
+                i64::from(jlat_e7.get(a as usize) as i32),
+                i64::from(jlon_e7.get(a as usize) as i32),
             );
             for _ in 0..m {
-                let i = plat_e7.len() as u32;
-                let (la, lo) = read_coord(chain_sec, &mut p, &mut at, junctions + i)?;
-                plat_e7.push(la);
-                plon_e7.push(lo);
+                let (la, lo) = read_coord(chain_sec, &mut p, &mut at, junctions + ip as u32)?;
+                plat_e7.write(ip, la as u32);
+                plon_e7.write(ip, lo as u32);
+                ip += 1;
             }
             for (j, dir) in [(a, 0), (b, 1)] {
                 let slot = &mut joff[j as usize];
-                jadj[*slot as usize] = c << 1 | dir;
+                adj_layout.observe(*slot as usize, c as u32 * 2 + dir);
                 *slot += 1;
             }
-            chain_a.push(pack_end(a, class));
-            chain_b.push(b);
-            chain_name.push(name as u16);
-            chain_pts.push(plat_e7.len() as u32);
+            chain_a.write(c, pack_end(a, class));
+            chain_b.write(c, b);
+            chain_name.write(c, name);
+            chain_pts.write(c + 1, ip as u32);
+            c += 1;
         }
     }
-    for i in (1..=nj).rev() {
-        joff[i] = joff[i - 1];
+    // Reset cursors, fill the measured adjacency slots in the original order.
+    restore_offsets(&mut joff);
+    let mut jadj = adj_layout.allocate();
+    for c in 0..nc {
+        for (j, dir) in [(chain_a.get(c) >> 2, 0), (chain_b.get(c), 1)] {
+            let slot = &mut joff[j as usize];
+            jadj.write(*slot as usize, c as u32 * 2 + dir);
+            *slot += 1;
+        }
     }
-    joff[0] = 0;
-
+    restore_offsets(&mut joff);
     Ok(WalkGraph {
         jlat_e7,
         jlon_e7,
-        joff,
+        joff: Packed::from_slice(&joff),
         jadj,
         chain_a,
         chain_b,
@@ -984,10 +1006,12 @@ mod tests {
     #[test]
     fn decoded_heap_bytes_are_exact() {
         let w = decode(&encode(&sample())).unwrap();
-        // 4 junctions × 8 + 5 joff × 4 + 8 jadj × 4 + 4 chains × 10 + 5
-        // chain_pts × 4 + 1 flip word × 8 + 12 name bytes + 3 name offsets
-        // × 4 + 7 + 10 + 4 meta bytes.
-        assert_eq!(w.heap_bytes(), 32 + 20 + 32 + 40 + 20 + 8 + 12 + 12 + 21);
+        // Five nonempty packed blocks, seven payload words, two padding
+        // words per packed array, narrow columns, flip, names and metadata.
+        assert_eq!(
+            w.heap_bytes(),
+            5 * 12 + (7 + 14) * 4 + (4 + 4 + 8) + 8 + 12 + 12 + 21
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod geo;
 pub mod graph;
 #[cfg(feature = "build")]
 pub mod osm;
+mod packed;
 pub mod route;
 pub mod snap;
 pub mod steps;
