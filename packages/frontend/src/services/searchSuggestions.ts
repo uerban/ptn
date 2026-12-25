@@ -59,8 +59,7 @@ export function __resetSearchModeAccessorForTests(): void {
 /** Recents marker carried by a suggestion that originated from (or matched) a
  *  recorded recent place. Drives the "Recent" badge in the suggestion row and the
  *  age-decay recency boost in searchRecents.ts. Lives on the `stop` and `geocoded`
- *  arms only (a stopGroup is never a recent — a stopGroup recent pick is recorded
- *  as a labeled mappoint → surfaced via the geocoded arm). */
+ *  and stop-area arms. */
 export type RecentMarker = { usedAt: number; usedAsOrigin: boolean };
 
 export type SearchSuggestion =
@@ -84,6 +83,7 @@ export type SearchSuggestion =
        *  seed every sibling (resolveToEntryStops / the orchestrator force-in). */
       stopIds: string[];
       score: number;
+      recent?: RecentMarker;
     }
   | {
       kind: "geocoded";
@@ -117,6 +117,16 @@ export type SearchSuggestion =
  *  SearchSuggestion would not type-check; stop/stopGroup carry `name`, not `label`). */
 export type GeocodedSuggestion = Extract<SearchSuggestion, { kind: "geocoded" }>;
 
+/** Invalid endpoints are omitted, never replaced with a routable coordinate. */
+function hasValidCoordinates(c: Pick<GeocoderCandidate, "lat" | "lon">): boolean {
+  return Number.isFinite(c.lat) && Number.isFinite(c.lon)
+    && c.lat >= -90 && c.lat <= 90 && c.lon >= -180 && c.lon <= 180;
+}
+
+function isGeocodedSuggestion(s: GeocodedSuggestion | null): s is GeocodedSuggestion {
+  return s !== null;
+}
+
 /**
  * Map a server geocoder candidate into a geocoded SearchSuggestion. GeocoderCandidate carries
  * no osmId/category/source, so the mapper synthesises: - label/lat/lon: 1:1 from the candidate.
@@ -133,16 +143,11 @@ export type GeocodedSuggestion = Extract<SearchSuggestion, { kind: "geocoded" }>
  * augmentation's one-batch merge both satisfy this). - loadSource: OMITTED (a server result is
  * neither a tile nor a bundle row).
  */
-export function candidateToSuggestion(c: GeocoderCandidate, idx: number): GeocodedSuggestion {
+export function candidateToSuggestion(c: GeocoderCandidate, idx: number): GeocodedSuggestion | null {
+  if (!hasValidCoordinates(c)) return null;
   const conf = Number.isFinite(c.confidence) ? c.confidence : 0.5;
-  // Defensive finite-coord guard: a non-finite lat/lon would make .toFixed(5)
-  // emit "NaN" — both in the identity AND in the suggestion's own lat/lon, which
-  // flow into map-pin placement and route origin/dest when the user selects the
-  // result. The adapter's contract is finite coords; this guards a contract
-  // violation. The guarded values are used for BOTH the identity and the
-  // suggestion fields (no raw/guarded asymmetry — a raw NaN must never ship).
-  const idLat = Number.isFinite(c.lat) ? c.lat : 0;
-  const idLon = Number.isFinite(c.lon) ? c.lon : 0;
+  const idLat = c.lat;
+  const idLon = c.lon;
   return {
     kind: "geocoded",
     label: c.label,
@@ -159,10 +164,11 @@ export function candidateToSuggestion(c: GeocoderCandidate, idx: number): Geocod
 export function addressCandidateToSuggestion(
   c: AddressSearchCandidate,
   cityId: string,
-): GeocodedSuggestion {
+): GeocodedSuggestion | null {
+  if (!hasValidCoordinates(c)) return null;
   const conf = Number.isFinite(c.confidence) ? c.confidence : 0.5;
-  const idLat = Number.isFinite(c.lat) ? c.lat : 0;
-  const idLon = Number.isFinite(c.lon) ? c.lon : 0;
+  const idLat = c.lat;
+  const idLon = c.lon;
   return {
     kind: "geocoded",
     label: c.label,
@@ -235,7 +241,7 @@ export async function searchServerSidePoi(
 ): Promise<SearchSuggestion[]> {
   try {
     const candidates = await geocoderRegistry.forward(query, hint, signal);
-    return candidates.map((c, i) => candidateToSuggestion(c, i));
+    return candidates.map((c, i) => candidateToSuggestion(c, i)).filter(isGeocodedSuggestion);
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     return [];
@@ -377,7 +383,7 @@ async function recentCandidates(nq: string, hint: LatLon | null): Promise<Search
   const out: SearchSuggestion[] = [];
   for (const ref of await listRecents()) {
     const c = recentToCandidate(ref, nq, hint, now);
-    if (c) out.push(c);
+    if (c && hasValidCoordinates(c)) out.push(c);
   }
   return out;
 }
@@ -390,11 +396,15 @@ export async function searchSuggestionsStream(
   provider: SearchProvider,
   cb: SearchStreamCallbacks,
 ): Promise<void> {
+  // Pin the selected city and catalog generation for the whole stream, including
+  // time spent awaiting providers/recents after the stop read has completed.
+  const snapshot = captureCityData();
   const nq = normalizeQuery(query);
   if (!nq) {
     if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     const recents = await recentCandidates("", hint);
     if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+    snapshot.assertCurrent();
     // recents are fingerprint-deduped upstream by listRecents, so no finalize() identity-dedup is needed here.
     cb.onResults(recents.sort((a, b) => b.score - a.score).slice(0, MAX_RESULTS), { done: true, emitSeq: 0 });
     return;
@@ -416,7 +426,7 @@ export async function searchSuggestionsStream(
   // Preserve native address preferences within equal scores through the final
   // merge and later tile emissions. These keys are query-local, not identities.
   const addressTieKeys = new Map<string, string>();
-  const tieKey = (s: SearchSuggestion) => addressTieKeys.get(suggestionIdentity(s)) ?? suggestionIdentity(s);
+
   // Pre-slice settled local-POI count, stashed by finalize() before its
   // MAX_RESULTS truncation. The augmentation sparsity GATE reads THIS (not a count
   // over the sliced bestN) so a stop-heavy city whose local-POI are pushed below
@@ -432,6 +442,7 @@ export async function searchSuggestionsStream(
     // deduplicateRecords; geocoded identity == poiIdentity == the dedup key).
     const byId = new Map<string, SearchSuggestion>();
     for (const s of candidates) {
+      if (!hasValidCoordinates(s)) continue;
       const k = suggestionIdentity(s);
       const prev = byId.get(k);
       // Higher score wins; on an EXACT score tie a bundle row beats a tile row
@@ -442,14 +453,20 @@ export async function searchSuggestionsStream(
       }
     }
     let merged = [...byId.values()];
-    merged.sort((a, b) => b.score - a.score
-      || (tieKey(a) < tieKey(b) ? -1 : tieKey(a) > tieKey(b) ? 1 : 0)
-      || (suggestionIdentity(a) < suggestionIdentity(b) ? -1 : suggestionIdentity(a) > suggestionIdentity(b) ? 1 : 0));
-    // Vilnius uses “st.” in catalog labels to identify transit stops.
+    merged.sort((a, b) => {
+      const scoreOrder = b.score - a.score;
+      if (scoreOrder) return scoreOrder;
+      const aId = suggestionIdentity(a);
+      const bId = suggestionIdentity(b);
+      return compareKeys(addressTieKeys.get(aId) ?? aId, addressTieKeys.get(bId) ?? bId)
+        || compareKeys(aId, bId);
+    });
+    // Vilnius uses “st.” to identify stops. OSM bus-stop rows with the same
+    // name represent the same intent as the transit catalog match.
     const first = merged[0];
     if (cityId === "vilnius" && /\sst\.$/u.test(nq) &&
       first?.kind === "geocoded" && first.poiIdentity.startsWith("addr:") &&
-      !merged.some((s) => s.kind === "geocoded" && normalizeQuery(s.label) === nq)) {
+      !merged.some((s) => s.kind === "geocoded" && s.category !== "named_bus_stop" && normalizeQuery(s.label) === nq)) {
       const exactStop = merged.findIndex((s) => s.kind !== "geocoded" && normalizeQuery(s.name) === nq);
       if (exactStop > 0) merged.unshift(...merged.splice(exactStop, 1));
     }
@@ -529,14 +546,15 @@ export async function searchSuggestionsStream(
     }
     // recents already live inside bestN from computeInitial; re-merge so a NEW landed
     // live POI that matches a recent collapses (proximity/name) rather than duplicating.
-    // `isRecentRow` narrows past the stopGroup arm (which carries no `recent`).
-    const isRecentRow = (s: SearchSuggestion): boolean => s.kind !== "stopGroup" && s.recent !== undefined;
+    // Group recents retain their member-set identity in the same merge.
+    const isRecentRow = (s: SearchSuggestion): boolean => s.recent !== undefined;
     const recents = bestN.filter(isRecentRow);
     const fresh = mergeRecentsIntoCandidates([...bestN.filter((s) => !isRecentRow(s)), ...scored], recents, Date.now());
     return finalize(fresh, cb.isListboxFocused?.() === true);
   }
 
   function emit(partial: SearchSuggestion[], done: boolean): void {
+    snapshot.assertCurrent();
     bestN = partial;
     cb.onResults(partial, { done, emitSeq: emitSeq++ });
   }
@@ -559,6 +577,7 @@ export async function searchSuggestionsStream(
   // thrown AbortError (forwardSelfHosted re-throws); any non-abort failure already
   // degraded to [] inside the registry.
   async function augment(): Promise<GeocodedSuggestion[]> {
+    snapshot.assertCurrent();
     if (!augmentArmed) return [];
     // Sparsity gate over the PRE-SLICE settled local-POI count (must-fix — egress
     // correctness; NOT a count over the sliced bestN). lastPreSliceLocalPoiCount was
@@ -594,7 +613,7 @@ export async function searchSuggestionsStream(
     if (candidates.length === 0) return [];
     // Hit-count breadcrumb (absent on an empty result; spec AC-A26).
     console.info("[poiSync] augmentation: candidates", { cityId, candidates: candidates.length });
-    const mapped = candidates.map((c, i) => candidateToSuggestion(c, i)); // one batch, stable idx
+    const mapped = candidates.map((c, i) => candidateToSuggestion(c, i)).filter(isGeocodedSuggestion); // one batch, stable idx
     return dedupServerAgainstLocal(mapped, bestN); // dedup vs the SHOWN (sliced) local POI
   }
 
@@ -681,6 +700,10 @@ export async function searchSuggestions(
  * Step 0) — the SAME key deduplicateRecords uses, so a tile→ bundle replacement of the same POI
  * keeps the pin (bundle wins, stays pinned). Stops/groups use their own id.
  */
+function compareKeys(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
 function suggestionIdentity(s: SearchSuggestion): string {
   if (s.kind === "geocoded") return `poi:${s.poiIdentity}`;
   if (s.kind === "stop") return `stop:${s.stopId}`;
@@ -702,15 +725,23 @@ export async function searchStopsWithGroups(
 ): Promise<SearchSuggestion[]> {
   const usageCityId = useCityStore.getState().activeCity.id;
   const data = captureCityData(usageCityId);
-  const stops = await fetchStopsForProvider(rawQuery, normalizedQuery, provider, signal);
+  const fetched = await fetchStopsForProvider(rawQuery, normalizedQuery, provider, signal);
+  let stops = fetched.stops.filter(stop => hasValidCoordinates(stop.location));
 
   if (stops.length === 0) return [];
 
   const tapCounts = await loadTapCounts(stops.map((s) => s.id), usageCityId);
+  if (fetched.local) {
+    // Rank before truncating: an early name-only cap can discard the nearby
+    // or frequently used stop that the final scorer would otherwise prefer.
+    stops = stops.map(stop => ({stop, score: scoreStop(stop, normalizedQuery, tapCounts, hint)}))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, LOCAL_STOP_LIMIT).map(({stop}) => stop);
+  }
 
   const stopIds = new Set(stops.map((s) => s.id));
   const groups = await data.stopGroups
-    .filter((g) => g.stopIds.some((id) => stopIds.has(id)) && g.stopIds.length > 1)
+    .filter((g) => hasValidCoordinates(g) && g.stopIds.some((id) => stopIds.has(id)) && g.stopIds.length > 1)
     .toArray();
 
   const groupedStopIds = new Set<string>();
@@ -765,8 +796,9 @@ async function fetchStopsForProvider(
   normalizedQuery: string,
   provider: SearchProvider,
   signal: AbortSignal,
-): Promise<Stop[]> {
-  if (provider === "local") return searchLocalStops(normalizedQuery, signal);
+): Promise<{stops: Stop[]; local: boolean}> {
+  const local = async () => ({stops: await searchLocalStops(normalizedQuery, signal), local: true});
+  if (provider === "local") return local();
 
   // Call-time third-party egress backstop, mirroring planViaTransitous
   // (services/transitousClient.ts): the remote provider reaches transitous even
@@ -779,25 +811,25 @@ async function fetchStopsForProvider(
   // stop results, and the local path reads the already-loaded stops table, so
   // there is no reason to hand back an empty list.
   if (!thirdPartyEgressAllowed()) {
-    return searchLocalStops(normalizedQuery, signal);
+    return local();
   }
 
   // The local path doesn't share this gate — its scan is bounded by city size
   // and we want results from the first character. Backend rejects shorter
   // queries unconditionally, so the round-trip would just be empty anyway.
-  if (normalizedQuery.length < REMOTE_STOP_SEARCH_MIN_CHARS) return [];
+  if (normalizedQuery.length < REMOTE_STOP_SEARCH_MIN_CHARS) return {stops: [], local: false};
 
   try {
     const res = await api.searchStops(rawQuery, signal);
     if (!Array.isArray(res?.data)) {
       console.warn("[searchSuggestions] remote stops API returned non-array data:", res);
-      return [];
+      return {stops: [], local: false};
     }
-    return res.data;
+    return {stops: res.data, local: false};
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     console.warn("[searchSuggestions] remote stops API failed:", err);
-    return [];
+    return {stops: [], local: false};
   }
 }
 
@@ -811,7 +843,7 @@ async function searchLocalStops(
   throwIfAborted(signal);
   if (records.length === 0) return [];
 
-  const matches: Array<{ stop: Stop; score: number }> = [];
+  const matches: Stop[] = [];
   for (let i = 0; i < records.length; i++) {
     // Cooperative abort: re-check every 256th record so a stale scan doesn't
     // block the next debounced query from getting the CPU. Throwing (not
@@ -820,17 +852,16 @@ async function searchLocalStops(
     // suggestions with a stale empty array.
     if ((i & 0xff) === 0) throwIfAborted(signal);
     const r = records[i];
+    // Reject before LOCAL_STOP_LIMIT so malformed exact matches cannot hide
+    // a valid lower-ranked stop.
+    if (!hasValidCoordinates(r)) continue;
     const score = nameMatchScore(normalizedQuery, r.name);
     if (score > 0) {
-      matches.push({
-        stop: { id: r.id, name: r.name, location: { lat: r.lat, lon: r.lon } },
-        score,
-      });
+      matches.push({ id: r.id, name: r.name, location: { lat: r.lat, lon: r.lon } });
     }
   }
 
-  matches.sort((a, b) => b.score - a.score);
-  return matches.slice(0, LOCAL_STOP_LIMIT).map((m) => m.stop);
+  return matches;
 }
 
 function scoreStop(
@@ -910,7 +941,7 @@ export async function searchLocalAddresses(
 ): Promise<GeocodedSuggestion[]> {
   try {
     const candidates = await localAddressCandidates(cityId, query, hint, signal);
-    return candidates.map((candidate) => addressCandidateToSuggestion(candidate, cityId));
+    return candidates.map((candidate) => addressCandidateToSuggestion(candidate, cityId)).filter(isGeocodedSuggestion);
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     reportError(error instanceof Error ? error : new Error(String(error)), {
@@ -929,7 +960,7 @@ export function scorePoiRecord(
   normalizedQuery: string,
   hint: LatLon | null,
 ): SearchSuggestion | null {
-  if (!isPoiCategoryEnabled(rec)) return null;
+  if (!hasValidCoordinates(rec) || !isPoiCategoryEnabled(rec)) return null;
   const aliases = flatAliases(rec.aliases);
   const score = scoreCandidate(
     normalizedQuery,

@@ -1,3 +1,5 @@
+import { invalidateCityData } from "./cityData.ts";
+import { groupStops } from "./stopGrouping.ts";
 import { seedLegacyCityProjection } from "../test-helpers/cityData.ts";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { clearPersonal, putPersonal } from "./personalStorage.ts";
@@ -5,7 +7,7 @@ import "fake-indexeddb/auto";
 import { useCityStore } from "../stores/cityStore.ts";
 import { db, type AddressSearchArtifactRecord, type PoiIndexRecord } from "../db/index.ts";
 import type { Stop, ApiResponse, PoiManifestBundle } from "@pt/shared";
-import { scorePoiRecord, candidateToSuggestion } from "./searchSuggestions.ts";
+import { scorePoiRecord, candidateToSuggestion, addressCandidateToSuggestion } from "./searchSuggestions.ts";
 import type { GeocoderCandidate } from "@pt/shared";
 import { setSearchModeAccessor, __resetSearchModeAccessorForTests, setThirdPartyEgressAccessor, __resetThirdPartyEgressAccessorForTests, searchSuggestions } from "./searchSuggestions.ts";
 import { searchServerSidePoi } from "./searchSuggestions.ts";
@@ -150,10 +152,105 @@ describe("searchSuggestions", () => {
       .setChoice("personalization", "enabled");
   });
 
+  it("omits malformed local POIs before ranking without losing valid matching places", async () => {
+    await db.poiIndex.bulkPut([
+      poiRecord("bad", "Central", { lat: 91, lon: 18.65 }),
+      poiRecord("good", "Central Library"),
+    ]);
+    const out = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "local");
+    expect(out.filter(s => s.kind === "geocoded").map(s => s.label)).toEqual(["Central Library"]);
+  });
+
+  it("ranks identical local stop names by location before the candidate limit", async () => {
+    await db.gtfsStops.bulkPut([
+      ...Array.from({length: 25}, (_, i) => gtfsStop(`a-far-${i}`, "Central", 55, 19)),
+      gtfsStop("z-near", "Central", 54.35, 18.65),
+    ]);
+    const out = await searchSuggestions("central", "gdansk", {lat:54.35,lon:18.65}, new AbortController().signal, "local");
+    expect(out[0]).toMatchObject({kind:"stop",stopId:"z-near"});
+    expect(out.filter(s => s.kind === "stop")).toHaveLength(25);
+    expect(mockSearchStops).not.toHaveBeenCalled();
+  });
+
+  it("uses permitted stop usage before the local candidate limit without a location hint", async () => {
+    await db.gtfsStops.bulkPut([
+      ...Array.from({length: 25}, (_, i) => gtfsStop(`a-unused-${i}`, "Central")),
+      gtfsStop("z-used", "Central"),
+    ]);
+    await putPersonal("personalUsage", "used-central", {stopId:"z-used",cityId:useCityStore.getState().activeCity.id,tapCount:5,lastTapped:Date.now()});
+    const out = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "local");
+    expect(out[0]).toMatchObject({kind:"stop",stopId:"z-used"});
+    expect(out.filter(s => s.kind === "stop")).toHaveLength(25);
+  });
+
+  it("preserves stable name-only ordering and ignores disabled personalization before the local limit", async () => {
+    await db.gtfsStops.bulkPut([
+      ...Array.from({length:25}, (_, i) => gtfsStop(`a-${String(i).padStart(2,"0")}`, "Central")),
+      gtfsStop("z-used", "Central"),
+    ]);
+    await putPersonal("personalUsage", "used-central", {stopId:"z-used",cityId:useCityStore.getState().activeCity.id,tapCount:5,lastTapped:Date.now()});
+    usePrivacyChoicesStore.getState().setChoice("personalization", "disabled");
+    const out = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "local");
+    expect(out.filter(s => s.kind === "stop").map(s => s.stopId)).toEqual(Array.from({length:25}, (_, i) => `a-${String(i).padStart(2,"0")}`));
+  });
+
+  it("ranks the local stop fallback before its cap when third-party search is denied", async () => {
+    setThirdPartyEgressAccessor(() => false);
+    await db.gtfsStops.bulkPut([
+      ...Array.from({length:25}, (_, i) => gtfsStop(`a-${i}`, "Central", 55, 19)),
+      gtfsStop("z-near", "Central", 54.35, 18.65),
+    ]);
+    const out = await searchSuggestions("central", "gdansk", {lat:54.35,lon:18.65}, new AbortController().signal, "remote");
+    expect(out[0]).toMatchObject({kind:"stop",stopId:"z-near"});
+    expect(mockSearchStops).not.toHaveBeenCalled();
+  });
+
+  it("preserves the remote stop result boundary above the local candidate limit", async () => {
+    mockSearchStops.mockResolvedValue({data:Array.from({length:30}, (_, i)=>makeStop(`remote-${i}`, "Central"))});
+    const out = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "remote");
+    expect(out.filter(s => s.kind === "stop")).toHaveLength(30);
+    expect(mockSearchStops).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters malformed local stops before the bounded match limit", async () => {
+    await db.gtfsStops.bulkPut([
+      ...Array.from({length: 25}, (_, i) => gtfsStop(`bad-${i}`, "Central", 91, 18.65)),
+      gtfsStop("good", "Central Library"),
+    ]);
+    const out = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "local");
+    expect(out.filter(s => s.kind === "stop").map(s => s.stopId)).toEqual(["good"]);
+  });
+
+  it("invalid group coordinates do not suppress valid matching individual stops", async () => {
+    await db.gtfsStops.bulkPut([gtfsStop("s1", "Central 1"), gtfsStop("s2", "Central 2")]);
+    await db.stopGroups.put({groupId: "bad-group", name: "Central", stopIds: ["s1", "s2"], type: "name_numbered", lat: Number.NaN, lon: 18.65});
+    const out = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "local");
+    expect(out.some(s => s.kind === "stopGroup")).toBe(false);
+    expect(out.filter(s => s.kind === "stop").map(s => s.stopId).sort()).toEqual(["s1", "s2"]);
+  });
+
+  it("omits malformed remote stops while preserving valid API neighbors", async () => {
+    mockSearchStops.mockResolvedValue({data: [makeStop("bad", "Central", 54, 181), makeStop("good", "Central Library")]});
+    const out = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "remote");
+    expect(out.filter(s => s.kind === "stop").map(s => s.stopId)).toEqual(["good"]);
+  });
+
   it("returns empty for empty query", async () => {
     const { searchSuggestions } = await import("./searchSuggestions.ts");
     const results = await searchSuggestions("", "gdansk", null, new AbortController().signal, "local");
     expect(results).toEqual([]);
+  });
+  it("retains both distant same-latitude stop groups through storage and final merge", async () => {
+    const stops = [gtfsStop("w1", "Central", 54.7, 25.2), gtfsStop("w2", "Central", 54.7001, 25.2),
+      gtfsStop("e1", "Central", 54.7, 25.3), gtfsStop("e2", "Central", 54.7001, 25.3)];
+    await db.gtfsStops.bulkPut(stops);
+    await db.stopGroups.bulkPut(groupStops(stops));
+    const rows = await searchSuggestions("central", "gdansk", null, new AbortController().signal, "local");
+    const groups = rows.filter(row => row.kind === "stopGroup");
+    expect(groups).toHaveLength(2);
+    expect(groups.map(group => group.stopIds.slice().sort()).sort()).toEqual([["e1", "e2"], ["w1", "w2"]]);
+    expect(rows.some(row => row.kind === "stop")).toBe(false);
+    expect(mockSearchStops).not.toHaveBeenCalled();
   });
 
   it("matches local GTFS stops by name prefix from the first character", async () => {
@@ -205,6 +302,29 @@ describe("searchSuggestions", () => {
     });
     expect(kinds.length).toBeGreaterThan(1);
     expect(kinds.every(kind => kind === first)).toBe(true);
+  });
+
+  it.each(["cached", "late"])("keeps the qualified stop first with a %s OSM bus-stop match", async timing => {
+    await db.gtfsStops.put(gtfsStop("stop-g", "Giedraičių st.", 54.7, 25.3));
+    await db.addressSearchArtifacts.put(addressRecord());
+    addressHits.current = [{label: "Giedraičių g. 41", lat: 54.68, lon: 25.28, rowId: 50, matchedKey: "giedraiciu st.", exact: false}];
+    const osmStop = poiRecord("osm-stop", "Giedraičių st.", {
+      cityId: "vilnius", source: "osm", category: "named_bus_stop", tier: "loose", rankBoost: 0.2,
+    });
+    if (timing === "cached") await db.poiIndex.put(osmStop);
+
+    const frames: import("./searchSuggestions.ts").SearchSuggestion[][] = [];
+    await searchSuggestionsStream("giedraiciu st.", "vilnius", null, new AbortController().signal, "local", {
+      onResults: rows => {frames.push(rows);},
+      driver: async landed => {await landed(timing === "late" ? [osmStop] : []);},
+      isListboxFocused: () => true,
+    });
+
+    expect(frames.length).toBeGreaterThan(1);
+    expect(frames.map(rows => rows[0]?.kind)).toEqual(frames.map(() => "stop"));
+    expect(frames.at(-1)).toEqual(expect.arrayContaining([
+      expect.objectContaining({kind: "geocoded", category: "named_bus_stop"}),
+    ]));
   });
 
   it("returns local address-bundle results offline", async () => {
@@ -1165,7 +1285,7 @@ describe("candidateToSuggestion (AC-1)", () => {
   };
 
   it("AC-1: maps label/lat/lon 1:1, score===confidence, source osm, category address, no loadSource", () => {
-    const s = candidateToSuggestion(cand, 0);
+    const s = candidateToSuggestion(cand, 0)!;
     expect(s.kind).toBe("geocoded");
     if (s.kind !== "geocoded") throw new Error("expected geocoded");
     expect(s.label).toBe("Central Station");
@@ -1179,9 +1299,9 @@ describe("candidateToSuggestion (AC-1)", () => {
   });
 
   it("AC-1: poiIdentity is deterministic, carries the srv: prefix, and differs by idx", () => {
-    const a = candidateToSuggestion(cand, 0);
-    const b = candidateToSuggestion(cand, 0);
-    const c = candidateToSuggestion(cand, 1);
+    const a = candidateToSuggestion(cand, 0)!;
+    const b = candidateToSuggestion(cand, 0)!;
+    const c = candidateToSuggestion(cand, 1)!;
     if (a.kind !== "geocoded" || b.kind !== "geocoded" || c.kind !== "geocoded") {
       throw new Error("expected geocoded");
     }
@@ -1190,21 +1310,39 @@ describe("candidateToSuggestion (AC-1)", () => {
     expect(a.poiIdentity).not.toBe(c.poiIdentity);        // distinct by idx
   });
 
-  it("AC-1: non-finite confidence falls back to 0.5; non-finite coords are guarded to 0 in BOTH the identity AND the suggestion fields", () => {
-    const bad: GeocoderCandidate = { ...cand, confidence: Number.NaN, lat: Number.NaN, lon: Number.NaN };
-    const s = candidateToSuggestion(bad, 2);
-    if (s.kind !== "geocoded") throw new Error("expected geocoded");
+  it("keeps confidence fallback separate from endpoint validity", () => {
+    const s = candidateToSuggestion({ ...cand, confidence: Number.NaN }, 2)!;
     expect(s.confidence).toBe(0.5);
-    expect(s.score).toBe(0.5);
-    expect(s.poiIdentity.includes("NaN")).toBe(false);
-    // The guarded coords MUST also reach the suggestion's lat/lon fields — a
-    // non-finite candidate must not ship NaN into map-pin placement / route
-    // origin-dest when the user selects the result.
-    expect(Number.isFinite(s.lat)).toBe(true);
-    expect(Number.isFinite(s.lon)).toBe(true);
-    expect(s.lat).toBe(0);
-    expect(s.lon).toBe(0);
+    expect(s.lat).toBe(cand.lat);
+    expect(s.lon).toBe(cand.lon);
   });
+
+  it.each([
+    [Number.NaN, 25], [54, Number.NaN], [Infinity, 25], [54, -Infinity],
+    [90.00001, 25], [-90.00001, 25], [54, 180.00001], [54, -180.00001],
+  ])("rejects invalid endpoint (%s, %s) without inventing a coordinate", (lat, lon) => {
+    expect(candidateToSuggestion({ ...cand, lat, lon }, 0)).toBeNull();
+    expect(addressCandidateToSuggestion({ ...cand, provider: "address-bundle", privacyTier: "local", rowId: 1, matchedKey: "central", lat, lon }, "vilnius")).toBeNull();
+  });
+
+  it.each([[0, 0], [-90, -180], [90, 180]])("preserves valid endpoint (%s, %s), including genuine zero", (lat, lon) => {
+    expect(candidateToSuggestion({ ...cand, lat, lon }, 0)).toMatchObject({lat, lon});
+  });
+
+  it("drops malformed server rows but keeps valid neighbors and their source index identities", async () => {
+    const spy = vi.spyOn(geocoderRegistry, "forward").mockResolvedValue([
+      { ...cand, label: "invalid", lat: Number.NaN }, cand,
+      { ...cand, label: "outside", lon: 181 }, { ...cand, label: "zero", lat: 0, lon: 0 },
+    ]);
+    try {
+      const out = await searchServerSidePoi("central", null, new AbortController().signal);
+      expect(out).toHaveLength(2);
+      expect(out[0]).toMatchObject({label: cand.label, lat: cand.lat, lon: cand.lon});
+      expect(out[1]).toMatchObject({label: "zero", lat: 0, lon: 0});
+      expect(out[0].kind === "geocoded" && out[0].poiIdentity.endsWith("|1")).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
+
 });
 
 describe("search mode accessor (AC-9, AC-15)", () => {
@@ -1285,6 +1423,54 @@ describe("server-side POI search wiring (AC-2/3/4/7/16, AC-1c)", () => {
       poiRecord("p2", "Central Park", { lat: 54.36, lon: 18.66 }),
     ]);
   }
+
+  it.each(["unchanged", "generation", "city"])("binds delayed geocoder output to the starting city snapshot (%s)", async change => {
+    setSearchModeAccessor(() => "server-side");
+    const mod = await import("./searchSuggestions.ts");
+    const original = mod.searchStopsWithGroups;
+    let stopDone!: () => void;
+    const stopped = new Promise<void>(resolve => { stopDone = resolve; });
+    vi.spyOn(mod, "searchStopsWithGroups").mockImplementation(async (...args) => {
+      const result = await original(...args);
+      stopDone();
+      return result;
+    });
+    let release!: (rows: GeocoderCandidate[]) => void;
+    const delayed = new Promise<GeocoderCandidate[]>(resolve => { release = resolve; });
+    vi.spyOn(geocoderRegistry, "forward").mockReturnValue(delayed);
+    const onResults = vi.fn();
+    const request = mod.searchSuggestionsStream("central", "gdansk", HINT, new AbortController().signal, "remote", {onResults});
+    await stopped; // The stop read already passed its own snapshot check.
+    const startingCity = useCityStore.getState().activeCity;
+    if (change === "generation") invalidateCityData();
+    if (change === "city") useCityStore.setState({activeCity: {...startingCity, id: startingCity.id === "vilnius" ? "gdansk" : "vilnius"}});
+    release([{label: "Central", lat: 54.35, lon: 18.65, confidence: 0.9, provider: "self-hosted", privacyTier: "self-hosted"}]);
+    try {
+      if (change !== "unchanged") {
+        await expect(request).rejects.toMatchObject({name: "AbortError"});
+        expect(onResults).not.toHaveBeenCalled();
+      } else {
+        await request;
+        expect(onResults).toHaveBeenCalledTimes(1);
+        expect(onResults.mock.calls[0][0][0]).toMatchObject({label: "Central"});
+      }
+    } finally { useCityStore.setState({activeCity: startingCity}); }
+  });
+
+  it("does not re-emit a stale list after a tile driver outlives the city generation", async () => {
+    setSearchModeAccessor(() => "lazy-tile");
+    setGeocoderPresentAccessor(() => false);
+    const emits = vi.fn();
+    const request = searchSuggestionsStream("central", "gdansk", HINT, new AbortController().signal, "remote", {
+      onResults: emits,
+      driver: async landed => {
+        invalidateCityData();
+        await landed([]);
+      },
+    });
+    await expect(request).rejects.toMatchObject({name: "AbortError"});
+    expect(emits).toHaveBeenCalledTimes(1); // Only the pre-invalidation initial frame.
+  });
 
   it("AC-2: searchServerSidePoi calls registry.forward once with (query, hint, signal) and maps results in order", async () => {
     const forward = vi.spyOn(geocoderRegistry, "forward").mockResolvedValue([
@@ -1736,6 +1922,31 @@ describe("address augmentation gate + two-emit flow", () => {
     expect(fwd).toHaveBeenCalledTimes(1);
     const last = emits.at(-1)!;
     expect(last.some((s) => s.kind === "geocoded" && s.label === "Gedimino g. 9")).toBe(true);
+  });
+
+  it("omits malformed augmentation endpoints while retaining local and valid remote matches", async () => {
+    await db.poiIndex.put(poiRow({ id: "gdansk:a", name: "Gedimino Cafe" }));
+    const valid: GeocoderCandidate = { label: "Gedimino g. 9", lat: 54.4, lon: 18.7, confidence: 0.7, provider: "self-hosted", privacyTier: "self-hosted" };
+    vi.spyOn(geocoderRegistry, "forwardSelfHosted").mockResolvedValue([
+      { ...valid, label: "Gedimino invalid", lat: Number.NaN }, valid,
+    ]);
+    const emits: import("./searchSuggestions.ts").SearchSuggestion[][] = [];
+    await searchSuggestionsStream("gedimino", "gdansk", null, new AbortController().signal, "local", {
+      onResults: partial => emits.push(partial),
+    });
+    const labels = emits.at(-1)!.filter(s => s.kind === "geocoded").map(s => s.label);
+    expect(labels).toContain("Gedimino Cafe");
+    expect(labels).toContain(valid.label);
+    expect(labels).not.toContain("Gedimino invalid");
+  });
+
+  it("does not start augmentation once the initial frame's city snapshot is invalidated", async () => {
+    const forward = vi.spyOn(geocoderRegistry, "forwardSelfHosted").mockResolvedValue([]);
+    const onResults = vi.fn(() => invalidateCityData());
+    const request = searchSuggestionsStream("gedimino", "gdansk", null, new AbortController().signal, "local", {onResults});
+    await expect(request).rejects.toMatchObject({name: "AbortError"});
+    expect(onResults).toHaveBeenCalledTimes(1);
+    expect(forward).not.toHaveBeenCalled();
   });
 
   it("Gate (no geocoder present): geocoder-present accessor false → no second call", async () => {
