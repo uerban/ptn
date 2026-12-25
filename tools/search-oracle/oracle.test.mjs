@@ -12,7 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { STOPS, TIMEZONE, transferTable, writeGtfs } from "../../packages/frontend/e2e/fixtures/scenario-city.mjs";
-import { arriveByEngine, DEFAULT_ARRIVE_BY, forwardEngine, liveOverlay } from "./engines.mjs";
+import { arriveByEngine, DEFAULT_ARRIVE_BY, forwardEngine, liveOverlay, liveStore } from "./engines.mjs";
+import { compareUpdates, readTripUpdates } from "./feed.mjs";
 import { loadGtfs, loadTransfers, parseCsv, serviceOrigin } from "./gtfs.mjs";
 import { arrival, Oracle } from "./oracle.mjs";
 import { FRESH_MS, liveJourney, randomUpdates } from "./live.mjs";
@@ -163,6 +164,54 @@ describe("live times", { skip: !installed && "install the frontend dependencies"
     };
     assert.deepEqual(compareLive(plan, overlay, query, late).problems, []);
     assert.match(compareLive(plan, wrong, query, late).problems.join(), /shows .* expected/);
+  });
+});
+
+describe("a published live feed", () => {
+  const varint = (n) => { const out = []; let v = BigInt.asUintN(64, BigInt(n)); do { out.push(Number(v & 127n) | (v > 127n ? 128 : 0)); v >>= 7n; } while (v); return out; };
+  const num = (field, n) => [...varint(field * 8), ...varint(n)];
+  const bytes = (field, body) => { const b = typeof body === "string" ? [...Buffer.from(body)] : body; return [...varint(field * 8 + 2), ...varint(b.length), ...b]; };
+  /** One stop: what it does (1 skipped, 2 no data), and its departure's delay or time. */
+  const stop = ({ kind = 0, delay, time }) => bytes(2, [...bytes(3, [...(delay === undefined ? [] : num(1, delay)), ...(time === undefined ? [] : num(2, time))]), ...num(5, kind)]);
+  const entity = (id, { kind = 0, stops = [], own }) => bytes(2, [...bytes(1, id), ...bytes(3, [
+    ...bytes(1, [...bytes(1, id), ...num(4, kind)]), ...stops.flatMap(stop), ...(own === undefined ? [] : num(5, own))])]);
+  const feed = Uint8Array.from([...bytes(1, [...bytes(1, "2.0"), ...num(3, 1_800_000_000)]),
+    ...entity("late", { stops: [{ delay: 60 }, { delay: 2692 }, { kind: 2 }] }), ...entity("early", { stops: [{ delay: -90 }] }),
+    ...entity("own", { own: 45, stops: [{ kind: 2 }] }), ...entity("cancelled", { kind: 3 }), ...entity("skipped", { stops: [{ kind: 1 }, { kind: 1 }] }),
+    ...entity("withdrawn", { kind: 7 }), ...entity("timed", { stops: [{ time: 1_800_000_060 }] })]);
+
+  test("reads delays, cancellations and withdrawals", () => {
+    const { timestamp, updates, timesOnly } = readTripUpdates(feed);
+    assert.equal(timestamp, 1_800_000_000);
+    assert.deepEqual([...updates].map(([id, u]) => [id, u.delaySeconds, u.cancelled, u.deleted]), [
+      ["late", 2692, false, false], ["early", -90, false, false], ["own", 45, false, false], ["cancelled", 0, true, false],
+      ["skipped", 0, true, false], ["withdrawn", 0, false, true], ["timed", 0, false, false]]);
+    assert.deepEqual([...timesOnly], ["timed"]);
+    assert.throws(() => readTripUpdates(feed.subarray(0, -1)), /truncated feed/);
+  });
+
+  test("notices an update that is changed, lost or made up on the way", () => {
+    const published = readTripUpdates(feed);
+    const trips = new Map([...published.updates.keys()].filter((id) => id !== "own").map((id) => [id, {}]));
+    const held = new Map(published.updates);
+    held.delete("own");
+    assert.deepEqual(compareUpdates(published, held, trips), { problems: [], unknown: ["own"] });
+    held.set("late", { ...held.get("late"), delaySeconds: 1800 });
+    held.delete("cancelled");
+    held.set("ghost", { delaySeconds: 5, cancelled: false });
+    assert.deepEqual(compareUpdates(published, held, trips).problems, ["late: published 2692 s, app has 1800 s",
+      "cancelled: published 0 s cancelled, app has nothing", "ghost: not published, app has 5 s"]);
+  });
+
+  test("the app keeps what a host serves", { skip: !installed && "install the frontend dependencies" }, async () => {
+    const store = await liveStore(1_800_000_000_000);
+    // delaySeconds is a zigzag sint32 on this wire.
+    store.receive(Uint8Array.from([...bytes(1, "3G"), ...bytes(2, [...bytes(1, "late"), ...num(2, 2692 * 2)]),
+      ...bytes(2, [...bytes(1, "withdrawn"), ...num(4, 1)]), ...num(3, 1_800_000_000_000)]));
+    const held = store.updates();
+    assert.equal(held.get("late").delaySeconds, 2692);
+    assert.equal(held.get("late").receivedAt, 1_800_000_000_000);
+    assert.equal(held.get("withdrawn").deleted, true);
   });
 });
 
