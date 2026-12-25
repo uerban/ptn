@@ -195,17 +195,33 @@ describe("api.plan — POST /plan to pt-serve", () => {
     expect(init?.body).toBe(JSON.stringify(REQ));
   });
 
-  it("parses a 200 RaptorItinerary[] body", async () => {
+  it("normalizes the pt-serve leg fields without changing the itinerary envelope", async () => {
+    const walk = {
+      type: "walk", fromStopId: "B", toStopId: "C",
+      departSecs: 33000, arriveSecs: 33120, mode: "WALK",
+    };
     captureFetch(() =>
-      new Response(JSON.stringify([ITINERARY]), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
+      Response.json([{
+        ...ITINERARY,
+        legs: [
+          {
+            type: "transit", from_stop_id: "A", to_stop_id: "B",
+            depart_secs: 32400, arrive_secs: 33000, mode: "BUS",
+            route_id: "R1", trip_id: "T1", board_stop_idx: 0, alight_stop_idx: 1,
+            intermediate_stops: 0, inSeat: true,
+          },
+          {
+            type: "walk", from_stop_id: "B", to_stop_id: "C",
+            depart_secs: 33000, arrive_secs: 33120, mode: "WALK",
+          },
+        ],
+      }]),
     );
 
-    const result = await api.plan(REQ);
-
-    expect(result).toEqual([ITINERARY]);
+    await expect(api.plan(REQ)).resolves.toEqual([{
+      ...ITINERARY,
+      legs: [{ ...ITINERARY.legs[0], mode: "BUS", intermediateStops: 0, inSeat: true }, walk],
+    }]);
   });
 
   it("parses a 200 [] body to []", async () => {
