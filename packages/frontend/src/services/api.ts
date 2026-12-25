@@ -11,11 +11,56 @@ import type {
   RtTileResponse,
   PlanRequest,
   RaptorItinerary,
+  RaptorLeg,
+  TransportMode,
 } from "@pt/shared";
 
 import { useCityStore } from "../stores/cityStore.ts";
 import { reportTelemetry } from "./errorReporter.ts";
 import { recordRealtimeHeader } from "./realtimeAvailability.ts";
+
+// pt-serve's itinerary envelope is camelCase, but its tagged leg fields
+// serialize as snake_case. Also accept already-normalized legs.
+type OperatorPlanLeg = {
+  from_stop_id: string;
+  to_stop_id: string;
+  depart_secs: number;
+  arrive_secs: number;
+  mode: TransportMode;
+} & (
+  | { type: "walk" }
+  | {
+    type: "transit";
+    route_id: string;
+    trip_id: string;
+    board_stop_idx: number;
+    alight_stop_idx: number;
+    intermediate_stops: number;
+    inSeat?: boolean;
+  }
+);
+
+function readPlanLeg(leg: OperatorPlanLeg | RaptorLeg): RaptorLeg {
+  if ("fromStopId" in leg) return leg;
+  const common = {
+    fromStopId: leg.from_stop_id,
+    toStopId: leg.to_stop_id,
+    departSecs: leg.depart_secs,
+    arriveSecs: leg.arrive_secs,
+    mode: leg.mode,
+  };
+  if (leg.type === "walk") return { ...common, type: "walk" };
+  return {
+    ...common,
+    type: "transit",
+    routeId: leg.route_id,
+    tripId: leg.trip_id,
+    boardStopIdx: leg.board_stop_idx,
+    alightStopIdx: leg.alight_stop_idx,
+    intermediateStops: leg.intermediate_stops,
+    inSeat: leg.inSeat,
+  };
+}
 
 function getBaseUrl(): string {
   return useCityStore.getState().getApiUrl();
@@ -242,9 +287,13 @@ export const api = {
     return fetchJson(`${getBaseUrl()}/health`);
   },
 
-  async fetchRouteRt(routeId: string): Promise<RtRouteUpdate> {
-    const url = new URL(`${getBaseUrl()}/rt/${routeId}`, window.location.origin);
-    const res = await fetch(url.toString());
+  async fetchRouteRt(routeId: string, signal?: AbortSignal): Promise<RtRouteUpdate> {
+    // URL parsers normalize even percent-encoded dot-only path segments.
+    if (routeId === "." || routeId === "..") throw new Error("Dot-only route ID cannot be requested");
+    // Keep allowed colons literal for older servers that do not decode IDs.
+    const encodedId = encodeURIComponent(routeId).replace(/%3A/g, ":");
+    const url = new URL(`${getBaseUrl()}/rt/${encodedId}`, window.location.origin);
+    const res = await fetch(url.toString(), signal ? { signal } : undefined);
     if (!res.ok) throw new Error(friendlyErrorMessage(res.status));
     const buffer = await res.arrayBuffer();
     const { decodeRouteUpdate } = await import("@pt/shared/proto");
@@ -257,8 +306,11 @@ export const api = {
    * parses to `RaptorItinerary[]` (`200 []` → `[]`); a non-2xx (400/500) or a
    * network error throws (the caller catches → `[]`).
    */
-  async plan(req: PlanRequest): Promise<RaptorItinerary[]> {
-    return postJson<RaptorItinerary[]>(`${getBaseUrl()}/plan`, req);
+  async plan(req: PlanRequest, signal?: AbortSignal): Promise<RaptorItinerary[]> {
+    const itineraries = await postJson<Array<Omit<RaptorItinerary, "legs"> & {
+      legs: Array<OperatorPlanLeg | RaptorLeg>;
+    }>>(`${getBaseUrl()}/plan`, req, signal);
+    return itineraries.map(itinerary => ({ ...itinerary, legs: itinerary.legs.map(readPlanLeg) }));
   },
 
   /**

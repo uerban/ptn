@@ -22,12 +22,15 @@ const INTERVALS: Record<RtMode, number> = {
  * Live departures, resolved at every poll — the decision can change (also in
  * another tab) while the poller runs. Every live-data surface (guidance,
  * result cards, line preview) polls through here, so this is the one place
- * the decision has to hold. A hidden page never polls: the next tick after
- * it is shown again polls as usual.
+ * the decision has to hold. A hidden page stops its timer, aborts in-flight
+ * polling and refreshes when shown again.
  */
-function pollingAllowed(): boolean {
-  if (!canUse(REALTIME_FLOW)) return false;
+function pageVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
+function pollingAllowed(): boolean {
+  return pageVisible() && canUse(REALTIME_FLOW);
 }
 
 export class RtPoller {
@@ -35,6 +38,7 @@ export class RtPoller {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private generation = 0;
+  private cycle: AbortController | null = null;
   private mode: RtMode = "idle";
 
   subscribe(routeId: string, callback: RtCallback): void {
@@ -50,8 +54,9 @@ export class RtPoller {
 
   setMode(mode: RtMode): void {
     const changed = this.mode !== mode;
+    const expedite = INTERVALS[mode] < INTERVALS[this.mode];
     this.mode = mode;
-    if (changed && this.timer) {
+    if (changed && (this.timer || expedite && this.cycle)) {
       this.stop();
       this.start();
     }
@@ -65,16 +70,49 @@ export class RtPoller {
     // A running loop includes its in-flight request, not only its timer.
     if (this.running) return;
     this.running = true;
-    const generation = ++this.generation;
-    void this.poll(generation).then(() => this.scheduleNext(generation));
+    ++this.generation;
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+    this.onVisibility();
   }
 
   stop(): void {
     this.running = false;
     this.generation++;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
+    this.clearTimer();
+    this.retireCycle();
+  }
+
+  private retireCycle(): void {
+    this.cycle?.abort();
+    this.cycle = null;
+  }
+
+  private clearTimer(): void {
+    if (this.timer === null) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private onVisibility = (): void => {
+    if (!pageVisible()) {
+      this.clearTimer();
+      this.generation++;
+      this.retireCycle();
+    } else if (this.running && this.timer === null && !this.cycle) {
+      void this.runCycle(this.generation);
+    }
+  };
+
+  private async runCycle(generation: number): Promise<void> {
+    if (!this.isCurrent(generation)) return;
+    const cycle = new AbortController();
+    this.cycle = cycle;
+    try {
+      await this.poll(generation, cycle.signal);
+    } finally {
+      if (this.cycle === cycle) this.cycle = null;
+      this.scheduleNext(generation);
     }
   }
 
@@ -83,22 +121,21 @@ export class RtPoller {
   }
 
   private scheduleNext(generation: number): void {
-    if (!this.isCurrent(generation)) return;
+    if (!this.isCurrent(generation) || !pageVisible()) return;
     const base = this.getIntervalMs();
     const jitter = base * 0.3 * (Math.random() * 2 - 1);
-    this.timer = setTimeout(async () => {
+    this.timer = setTimeout(() => {
       this.timer = null;
-      await this.poll(generation);
-      this.scheduleNext(generation);
+      void this.runCycle(generation);
     }, Math.round(base + jitter));
   }
 
-  private async poll(generation: number): Promise<void> {
+  private async poll(generation: number, signal: AbortSignal): Promise<void> {
     if (!this.isCurrent(generation) || !pollingAllowed()) return;
     const entries = [...this.subscriptions.entries()];
     const results = await Promise.allSettled(
       entries.map(async ([routeId, subscription]) => {
-        const update = await api.fetchRouteRt(routeId);
+        const update = await api.fetchRouteRt(routeId, signal);
         // Neither a stopped loop, released hold nor revoked permission owns
         // this late response. A re-added identical callback is a new hold.
         if (this.isCurrent(generation)
