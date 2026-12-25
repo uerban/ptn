@@ -13,7 +13,7 @@ vi.mock("../../src/services/wasmPlanner.ts", () => ({
 }));
 
 import type { RaptorItinerary } from "@pt/shared";
-import { composeItineraries } from "../../src/services/raptorComposer.ts";
+import { composeItineraries, rankResults } from "../../src/services/raptorComposer.ts";
 import { SearchOrchestrator, type SearchConfig } from "../../src/services/searchOrchestrator.ts";
 import { findReachableStops } from "../../src/services/isochrone.ts";
 import { planOnDevice } from "../../src/services/wasmPlanner.ts";
@@ -70,6 +70,38 @@ describe("composeItineraries — walked metres", () => {
     );
     expect(c.totalWalkMeters).toBeUndefined();
   });
+
+  const walkThenRide = (secs: number): RaptorItinerary => ({
+    ...ride,
+    transfers: 1,
+    alightSecs: 31_000,
+    legs: [
+      ride.legs[0],
+      { type: "walk", fromStopId: "S2", toStopId: "S3", departSecs: 30_000, arriveSecs: 30_000 + secs },
+      { ...ride.legs[0], fromStopId: "S3", toStopId: "S4", departSecs: 30_900, arriveSecs: 31_000, tripId: "T2" },
+    ] as RaptorItinerary["legs"],
+  });
+  const ends = [[{ stopId: "S1", walkSecs: 80, distanceMeters: 100 }], [{ stopId: "S4", walkSecs: 40, distanceMeters: 50 }]] as const;
+
+  it("counts a walk between stops in the time and the distance", () => {
+    const [c] = composeItineraries([walkThenRide(240)], [...ends[0]], [...ends[1]], 28500,
+      (from, to) => (from === "S2" && to === "S3" ? 300 : undefined));
+    expect(c.totalWalkSecs).toBe(360);
+    expect(c.totalWalkMeters).toBe(450);
+    expect(c.arrivalSecs).toBe(31_040);
+  });
+
+  it("leaves the metres out when the walk between stops has no distance", () => {
+    const [c] = composeItineraries([walkThenRide(240)], [...ends[0]], [...ends[1]], 28500);
+    expect(c.totalWalkSecs).toBe(360);
+    expect(c.totalWalkMeters).toBeUndefined();
+  });
+
+  it("puts a long walk between stops last under least walking", () => {
+    const direct = { ...ride, legs: [{ ...ride.legs[0], toStopId: "S4" }] } as RaptorItinerary;
+    const composed = composeItineraries([walkThenRide(600), direct], [...ends[0]], [{ ...ends[1][0], walkSecs: 40 }], 28500);
+    expect(rankResults(composed, "least_walking").map((c) => c.transfers)).toEqual([0, 1]);
+  });
 });
 
 const index: RaptorIndex = {
@@ -110,5 +142,28 @@ describe("SearchOrchestrator — walked metres reach the result", () => {
     });
     expect(result.totalWalkSecs).toBe(617);
     expect(result.totalWalkMeters).toBe(600);
+  });
+
+  it("measures a walk between stops with the footpath table, at any pace", async () => {
+    vi.mocked(findReachableStops).mockReset()
+      .mockResolvedValueOnce([{ stopId: "S1", walkSecs: 0, distanceMeters: 0 }])
+      .mockResolvedValueOnce([{ stopId: "S4", walkSecs: 0, distanceMeters: 0 }]);
+    // 240 s in the table is 300 m; this rider needs 309 s for it.
+    vi.mocked(planOnDevice).mockResolvedValue([{ ...ride, transfers: 1, alightSecs: 31_000, legs: [
+      ride.legs[0],
+      { type: "walk", fromStopId: "S2", toStopId: "S3", departSecs: 30_000, arriveSecs: 30_309 },
+      { ...ride.legs[0], fromStopId: "S3", toStopId: "S4", departSecs: 30_900, arriveSecs: 31_000, tripId: "T2" },
+    ] } as RaptorItinerary]);
+    const [result] = await new SearchOrchestrator({
+      raptorIndex: { ...index, footTransfers: { stopIds: ["S2", "S3"], stopIdToIdx: new Map([["S2", 0], ["S3", 1]]),
+        offsets: Uint32Array.of(0, 1, 1), neighborIx: Uint32Array.of(1), walkSecs: Uint32Array.of(240) } as never },
+      allStops: [],
+      getDelay: () => null,
+      osrm: { isReady: () => false, table: vi.fn(), init: vi.fn() } as never,
+      walkSpeedMps: 3.5 / 3.6,
+    }).search({ origin: { lat: 54.676, lon: 25.28 }, destination: { lat: 54.702, lon: 25.28 },
+      departureTime: new Date(2026, 2, 30, 7, 55, 0), ranking: "fastest" });
+    expect(result.totalWalkSecs).toBe(309);
+    expect(result.totalWalkMeters).toBe(300);
   });
 });

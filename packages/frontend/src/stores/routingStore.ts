@@ -1,4 +1,4 @@
-import { walkGraphClient } from "../services/walkGraphClient.ts";
+import { walkGraphClient, walkProfileFor } from "../services/walkGraphClient.ts";
 import { captureCityData, StaleCityDataError } from "../services/cityData.ts";
 import { effectiveExcludedModes } from "./settingsStore.ts";
 import { excludedRouteIdsForCity } from "../services/routeGroups.ts";
@@ -141,8 +141,8 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       // Privacy seam: resolve each endpoint to its candidate entry stops before
       // any coord reaches the orchestrator. Future milestones apply coarsening
       // / redaction at this boundary. An empty resolution means the endpoint
-      // has no stops within the walk budget — short-circuit with a clear error
-      // rather than letting the orchestrator return [].
+      // has no stops within the walk budget: only walking the whole way is
+      // left, and without that the rider gets a clear error, not an empty list.
       const osmLookup = makeOsmTransferLookup(raptorIndex.footTransfers);
       const resolveOpts = { maxWalkSecs, walkSpeedMps, osmLookup };
       const originStops = resolveToEntryStops(origin, allStops, resolveOpts);
@@ -150,13 +150,8 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         ...resolveOpts,
         role: "destination",
       });
-      if (originStops.length === 0 || destStops.length === 0) {
-        set({
-          error: "No transit stops within walking distance of origin or destination.",
-          loading: false,
-        });
-        return;
-      }
+      const noStops = originStops.length === 0 || destStops.length === 0;
+      const cityId = useCityStore.getState().activeCity.id;
 
       const config: SearchConfig = {
         signal,
@@ -164,8 +159,10 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
           if (!isCurrent()) throw new StaleWasmInitError();
         },
         raptorIndex,
-        cityId: useCityStore.getState().activeCity.id,
-        allStops,
+        cityId,
+        // Without stops at both ends no ride can be planned; only walking is tried.
+        allStops: noStops ? [] : allStops,
+        directWalkRoute: (from, to) => walkGraphClient.routeFor(cityId, from, to, walkProfileFor(mobilityProfile)),
         getDelay: (tripId: string) => {
           // Stitch the trip delay together with its `receivedAt` stamp so
           // `applyRtOverlay`'s 120s freshness guard can drop stale entries.
@@ -209,7 +206,13 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
 
       data.assertCurrent();
       if (!isCurrent()) throw new StaleWasmInitError();
-      set({ results: itineraries, loading: false });
+      set({
+        results: itineraries,
+        loading: false,
+        error: noStops && itineraries.length === 0
+          ? "No transit stops within walking distance of origin or destination."
+          : null,
+      });
     } catch (err) {
       // Staleness: a reset()/city-switch/refresh invalidated the wasm build
       // mid-search, so THIS search is obsolete and a superseding one is already

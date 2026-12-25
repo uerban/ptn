@@ -29,6 +29,7 @@ import { resolveActiveServices } from "./serviceDay.ts";
 import { planOnDevice, resolveDepartureOnDevice, type WasmPlanContext } from "./wasmPlanner.ts";
 import { composeItineraries, rankResults } from "./raptorComposer.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
+import { DIRECT_WALK_ONLY_WAIT_MS, DIRECT_WALK_WAIT_MS, directWalkItinerary, findDirectWalk, walkWithin, type DirectWalkRouter } from "./directWalk.ts";
 import { applyRtOverlay, type RtComposedItinerary } from "./rtOverlay.ts";
 import { findReachableStops } from "./isochrone.ts";
 import type { ReachableStop } from "./stopFinder.ts";
@@ -76,6 +77,8 @@ export interface SearchConfig {
   stopPlanner?: StopPlanner;
   /** Enable "run to catch": search the same walk-time budget at running pace */
   runToCatch?: boolean;
+  /** Street route for walking the whole way. Absent: that is not offered. */
+  directWalkRoute?: DirectWalkRouter;
   /** Mobility profile for accessibility filtering */
   mobilityProfile?: MobilityProfile;
   /** Routing preference preset */
@@ -124,16 +127,17 @@ export interface EndpointStops {
  * End-to-end on-device search orchestrator.
  *
  * Flow:
- * 1. Resolve active services for the query date
- * 2. Find reachable entry stops from origin (OSRM isochrone or radius fallback)
- * 3. Find reachable exit stops from destination (OSRM isochrone or radius fallback)
+ * 1. Find reachable entry stops from origin (OSRM isochrone or radius fallback)
+ * 2. Find reachable exit stops from destination (OSRM isochrone or radius fallback)
+ * 3. Resolve active services for the query date
  * 4. Run RAPTOR (on-device `pt-wasm`) from entry stops to exit stops
  * 5. Compose results with walk times
  * 6. Apply RT delay overlay
- * 7. Rank and return top results
+ * 7. Add walking the whole way, when it is short enough
+ * 8. Rank and return top results
  */
 export class SearchOrchestrator {
-  private config: Required<Omit<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">> & Pick<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">;
+  private config: Required<Omit<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "directWalkRoute" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">> & Pick<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "directWalkRoute" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">;
 
   constructor(config: SearchConfig) {
     this.config = {
@@ -185,6 +189,13 @@ export class SearchOrchestrator {
     }
     const resolved = await resolveDepartureOnDevice(unix, this.onDeviceContext());
     return { serviceDate: resolved.serviceDate, departureSecs: resolved.departureSecs };
+  }
+
+  /** GTFS `Time` of a departure on its own calendar date, without the engine. */
+  private wallClockSecs(departureTime: Date): number {
+    const tz = this.config.feedTz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const unix = Math.floor(departureTime.getTime() / 1000);
+    return unixToGtfsSecs(unix, unixToServiceDate(unix, tz), tz);
   }
 
   /**
@@ -265,12 +276,30 @@ export class SearchOrchestrator {
 
   async search(query: SearchQuery): Promise<RtComposedItinerary[]> {
     performance.mark("ptn:search-start");
-    const { raptorIndex, getDelay, maxResults, walkSpeedMps } = this.config;
+    const { raptorIndex, getDelay, maxResults, maxWalkSecs, directWalkRoute, assertCurrent } = this.config;
+    const walkSpeedMps = riderWalkSpeedMps(this.config.mobilityProfile, this.config.walkSpeedMps);
+
+    // Walking the whole way, worked out beside the timetable search. It may
+    // take as long as the two walks a journey can already have. A stop group
+    // stands for several places, so it has no one point to walk from or to.
+    const directWalk = directWalkRoute && !query.originStopIds && !query.destStopIds
+      ? findDirectWalk(query.origin, query.destination, walkSpeedMps, 2 * maxWalkSecs, directWalkRoute)
+      : Promise.resolve(null);
+    const walkOnly = async (): Promise<RtComposedItinerary[]> => {
+      const walk = await walkWithin(directWalk, DIRECT_WALK_ONLY_WAIT_MS);
+      assertCurrent?.();
+      return walk ? [directWalkItinerary(walk, this.wallClockSecs(query.departureTime), walkSpeedMps)] : [];
+    };
 
     // 0. Lazy OSRM init.
     await this.awaitOsrm(query);
 
-    // 1. Resolve the departure into the engine's service-day frame. The engine
+    // 1. Find reachable entry/exit stops. Without them the engine is not needed.
+    const { entryStops, exitStops } = await this.findEndpointStops(query);
+
+    if (entryStops.length === 0 || exitStops.length === 0) return walkOnly();
+
+    // 2. Resolve the departure into the engine's service-day frame. The engine
     // plans in GTFS `Time` against the bundle's own service-day origins, so a
     // DST date keeps every departure; wall-clock seconds would be an hour off.
     // It also scans every service date its horizon reaches, so there is no
@@ -278,11 +307,6 @@ export class SearchOrchestrator {
     const feedTz = this.config.feedTz;
     const { serviceDate, departureSecs } = await this.resolveDeparture(query.departureTime, feedTz);
     const activeServiceIds = resolveActiveServices(raptorIndex.services, query.departureTime, feedTz);
-
-    // 2. Find reachable entry/exit stops.
-    const { entryStops, exitStops } = await this.findEndpointStops(query);
-
-    if (entryStops.length === 0 || exitStops.length === 0) return [];
 
     // 3. Build RAPTOR query (departureSecs hoisted above for the empty-services guard)
     const minTransferSecs = minTransferSecsFor(this.config.mobilityProfile);
@@ -297,7 +321,7 @@ export class SearchOrchestrator {
       excludedRouteIds: this.config.excludedRouteIds,
       // The engine's transfer walks at the rider's pace, as the entry and exit
       // walks above, and the profile's minimum transfer.
-      walkSpeedMps: riderWalkSpeedMps(this.config.mobilityProfile, walkSpeedMps),
+      walkSpeedMps,
       minTransferSecs,
     };
 
@@ -326,21 +350,31 @@ export class SearchOrchestrator {
       distanceMeters: s.distanceMeters,
     }));
 
-    // An empty on-device result returns []. The app never *silently* auto-fires
+    // An empty on-device result leaves only walking. The app never *silently* auto-fires
     // a server query; the consented remote `stopPlanner` is explicit (routing-
     // source ). The `backendAssist.plan` transport is kept in `SearchConfig`
     // for a later stage that re-introduces it behind explicit user consent, but
     // it is never invoked silently here.
-    if (raptorResults.length === 0) return [];
+    if (raptorResults.length === 0) return walkOnly();
 
     // 5. Compose with walk times
-    const composed = composeItineraries(raptorResults, entryWalks, exitWalks, departureSecs);
+    // The footpath table holds seconds at the default pace, whichever planner ran.
+    const footpaths = makeOsmTransferLookup(raptorIndex.footTransfers);
+    const composed = composeItineraries(raptorResults, entryWalks, exitWalks, departureSecs, (from, to) => {
+      const secs = footpaths?.getWalkSecs(from, to);
+      return secs === undefined ? undefined : secs * DEFAULT_WALK_SPEED_MPS;
+    });
 
     // 6. Apply RT overlay
     const withRt = applyRtOverlay(composed, getDelay, minTransferSecs,
       (from, to) => effectiveTransferFloor(raptorIndex, from, to, minTransferSecs));
 
-    // 7. Rank and limit
+    // 7. Walking the whole way competes with the rides.
+    const walk = await walkWithin(directWalk, DIRECT_WALK_WAIT_MS);
+    assertCurrent?.();
+    if (walk) withRt.push(directWalkItinerary(walk, departureSecs, walkSpeedMps));
+
+    // 8. Rank and limit
     const ranked = rankResults(withRt, query.ranking);
     performance.mark("ptn:search-end");
     performance.measure("ptn:search", "ptn:search-start", "ptn:search-end");

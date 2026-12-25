@@ -1,6 +1,6 @@
 import { clearGraphEndpointReach, openGraphEndpointReach } from "../services/graphEndpointReach.ts";
 import { walkGraphClient } from "../services/walkGraphClient.ts";
-import { captureCityData, StaleCityDataError } from "../services/cityData.ts";
+import { captureCityData, StaleCityDataError, useCityDataStore } from "../services/cityData.ts";
 import { useEffectiveExcludedModes } from "../hooks/useEffectiveExcludedModes.ts";
 import { liveLocation } from "../services/liveLocation.ts";
 import { useTripStart } from "../components/Guidance/TripStartExplainer.tsx";
@@ -200,6 +200,26 @@ export async function convertRaptorResults(
     // results carry the engine's -86400-rewritten secs and project correctly against the query date
     // (CUT — the previous-day projection is algebraically identical). No per-result branch.
     const iso = (secs: number) => projectToIso(secs, queryServiceDateYmd, feedTz);
+    if (itin.directWalk) {
+      const { route } = itin.directWalk;
+      const times = {
+        departureTime: iso(itin.departureSecs),
+        arrivalTime: iso(itin.arrivalSecs),
+        durationSeconds: itin.totalSecs,
+      };
+      return {
+        ...times,
+        legs: [{
+          ...times,
+          mode: "WALK" as TransportMode,
+          from: { name: endpointLabels.origin, location: itin.directWalk.origin },
+          to: { name: endpointLabels.destination, location: itin.directWalk.destination },
+          distanceMeters: route.distanceMeters,
+        }],
+        transfers: 0,
+        walkingDistanceMeters: Math.round(route.distanceMeters),
+      };
+    }
     const transitLegs: Leg[] = itin.legs.map((leg) => {
       const fromStop = stopMap.get(leg.fromStopId);
       const toStop = stopMap.get(leg.toStopId);
@@ -378,6 +398,7 @@ export function SearchPage() {
   );
   const preferredAdapter = useSettingsStore((s) => s.preferredAdapter);
   const searchProvider = useSettingsStore((s) => s.searchProvider);
+  const cityDataToken = useCityDataStore((s) => s.active?.token);
   const poiLooseCategories = useSettingsStore((s) => s.poiLooseCategories);
   const activeFieldOnly = useSettingsStore((s) => s.searchActiveFieldOnly);
   const keyboardFit = useSettingsStore((s) => s.searchKeyboardFit);
@@ -487,6 +508,10 @@ export function SearchPage() {
 
   // Ensure GTFS data is initialized when Search is accessed directly (cold load)
   const cityId = useCityStore((s) => s.activeCity.id);
+  // A manual choice owns its field until the stop-prefill URL intent changes.
+  // Keep one key per field so refreshes cannot replay old links over user edits.
+  const stopPrefillKey = JSON.stringify([cityId, searchParams.get("fromStopId"), searchParams.get("toStopId")]);
+  const manualEndpointKeysRef = useRef<Partial<Record<"from" | "to", string>>>({});
   useEffect(() => {
     if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1") return openGraphEndpointReach();
   }, [cityId]);
@@ -520,12 +545,16 @@ export function SearchPage() {
   // recovery affordance; the standing modes are NOT gated on it.
   const remoteRoutingAvailable = useRemoteRoutingAvailable(cityId);
   const raptorReady = useGtfsDataStore((s) => s.raptorIndex !== null);
-  // A street-walk search needs the walking graph. Load it beside the timetable
-  // once the rider has named one end; a stop link names it before stops load.
-  const tripStarted = fromEndpoint !== null || toEndpoint !== null || searchParams.has("fromStopId") || searchParams.has("toStopId");
+  // Walking the whole way needs the walking graph. Load it while the rider,
+  // with one end named, still chooses the other. A search that starts with both
+  // ends loads it only if the trip is short enough to walk.
+  const choosingOtherEnd = (fromEndpoint === null) !== (toEndpoint === null);
+  // A street-walk search always needs it; a stop link names an end before stops load.
+  const tripStarted = import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" &&
+    (fromEndpoint !== null || toEndpoint !== null || searchParams.has("fromStopId") || searchParams.has("toStopId"));
   useEffect(() => {
-    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && tripStarted && !remoteAllowed) void walkGraphClient.ensureCity(cityId);
-  }, [tripStarted, remoteAllowed, cityId]);
+    if ((choosingOtherEnd || tripStarted) && !remoteAllowed) void walkGraphClient.ensureCity(cityId);
+  }, [choosingOtherEnd, tripStarted, remoteAllowed, cityId]);
   const gtfsSyncing = useGtfsDataStore((s) => s.syncing);
   // Subscribe to ptRouter so the auto-search effect re-fires when the
   // wasm engine's PtRouter lands. A search that already settled with an
@@ -573,9 +602,9 @@ export function SearchPage() {
     const data = captureCityData(cityId);
     let cancelled = false;
     (async () => {
-      if (fromStopId) {
+      if (fromStopId && manualEndpointKeysRef.current.from !== stopPrefillKey) {
         const stop = await data.gtfsStops.get(fromStopId);
-        if (stop && !cancelled) {
+        if (stop && !cancelled && manualEndpointKeysRef.current.from !== stopPrefillKey) {
           fromTouchedRef.current = true;
           setFromText(stop.name);
           setFromEndpoint({
@@ -587,9 +616,9 @@ export function SearchPage() {
           });
         }
       }
-      if (toStopId) {
+      if (toStopId && manualEndpointKeysRef.current.to !== stopPrefillKey) {
         const stop = await data.gtfsStops.get(toStopId);
-        if (stop && !cancelled) {
+        if (stop && !cancelled && manualEndpointKeysRef.current.to !== stopPrefillKey) {
           setToText(stop.name);
           setToEndpoint({
             kind: "stop",
@@ -607,7 +636,7 @@ export function SearchPage() {
     return () => {
       cancelled = true;
     };
-  }, [searchParams, gtfsSyncing, preferredAdapter, cityId]);
+  }, [searchParams, gtfsSyncing, preferredAdapter, cityId, stopPrefillKey]);
 
   // Endpoints handed off from a surface outside this page — today the map
   // long-press action sheet, which reduces the pin through `mapTapStore`,
@@ -620,6 +649,7 @@ export function SearchPage() {
   useEffect(() => {
     if (!pendingOrigin && !pendingDestination) return;
     if (pendingOrigin) {
+      protectEndpointChoice("from");
       // Marks the from field as user-set so the live-GPS default effect
       // doesn't overwrite the pin on the next geolocation update.
       fromTouchedRef.current = true;
@@ -627,6 +657,7 @@ export function SearchPage() {
       setFromEndpoint(pendingOrigin);
     }
     if (pendingDestination) {
+      protectEndpointChoice("to");
       endpointHandoffRef.current = true;
       setToText(handoffEndpointLabel(pendingDestination, t));
       setToEndpoint(pendingDestination);
@@ -920,8 +951,8 @@ export function SearchPage() {
         .then(() => {
           if (run.controller.signal.aborted) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
-          // Auto-re-runs on the server when the ON-DEVICE attempt fails or is
-          // empty (the setting is the standing choice).
+          // Auto-re-runs on the server when the ON-DEVICE attempt fails or has
+          // no rides (the setting is the standing choice).
           // A *remote*-empty result must NOT loop back ( reachable-but-empty);
           // that non-loop holds because `handleSearchOnServer` settles itineraries
           // to `[]` and this effect doesn't re-fire on an unchanged query.
@@ -929,7 +960,7 @@ export function SearchPage() {
             routingMode === "provider-fallback" &&
             routingProvider === "operator" &&
             remoteAllowed && !hasRouteRestrictions &&
-            (engineErr != null || error != null || results.length === 0)
+            (engineErr != null || error != null || results.every((r) => r.directWalk))
           ) {
             delegatedToRemote = true;
             handleSearchOnServer();
@@ -1076,13 +1107,13 @@ export function SearchPage() {
   userLocationRef.current = userLocation;
   const hasUserLocation = userLocation != null;
 
-  // A different field means different suggestions: clear them so the old
-  // field's rows never show under the new one.
+  // A different field or catalog invalidates selectable rows immediately.
+  // The token stays stable for shape-only updates.
   useEffect(() => {
     setSuggestions([]);
-  }, [activeField]);
+  }, [activeField, cityDataToken]);
 
-  // One request identity per field/query/provider. Cleanup aborts immediately on
+  // One request identity per field/query/provider/catalog. Cleanup aborts immediately on
   // edits, field switches, selection and unmount, including during the debounce.
   // The rows on screen stay until the new results replace them, so the list
   // does not blink empty on every keystroke.
@@ -1161,7 +1192,7 @@ export function SearchPage() {
       });
     }, activeQuery.trim() ? 300 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [activeField, activeQuery, cityId, searchProvider, poiLooseCategories, placeSearchAllowed, hasUserLocation]);
+  }, [activeField, activeQuery, cityId, cityDataToken, searchProvider, poiLooseCategories, placeSearchAllowed, hasUserLocation]);
 
   // Capture a committed endpoint as a recent (privacy-axis gated inside
   // recordRecent; no-ops when the axis is "off"). Excludes live-GPS and
@@ -1170,7 +1201,12 @@ export function SearchPage() {
     void recordRecent(ep, { usedAsOrigin: field === "from" }).catch(() => {});
   }, []);
 
+  function protectEndpointChoice(field: "from" | "to") {
+    manualEndpointKeysRef.current[field] = stopPrefillKey;
+  }
+
   function handleSearch(query: string, field: "from" | "to") {
+    protectEndpointChoice(field);
     const typedEndpoint = parseCoordinateEndpoint(query);
 
     if (field === "from") {
@@ -1200,6 +1236,7 @@ export function SearchPage() {
   }
 
   function selectMapPoint(endpoint: BaseEndpoint) {
+    protectEndpointChoice(mapPickerField === "from" ? "from" : "to");
     if (mapPickerField === "from") {
       fromTouchedRef.current = true;
       setFromText(handoffEndpointLabel(endpoint, t));
@@ -1234,6 +1271,7 @@ export function SearchPage() {
       if (!liveLocation.request("locate")) requestedGpsField.current = null;
       return;
     }
+    protectEndpointChoice(activeField);
     const endpoint: BaseEndpoint = { kind: "mappoint", lat: userLocation.lat, lon: userLocation.lon };
     if (activeField === "from") {
       fromTouchedRef.current = false;
@@ -1270,6 +1308,8 @@ export function SearchPage() {
     dismissKeyboard();
     setSuggestions([]);
     if (save.destination) {
+      protectEndpointChoice("from");
+      protectEndpointChoice("to");
       // Pair save: fill both fields regardless of which one had focus.
       const originName = endpointDisplay(save.origin);
       const destName = endpointDisplay(save.destination);
@@ -1283,6 +1323,7 @@ export function SearchPage() {
       setActiveField(null);
       return;
     }
+    protectEndpointChoice(activeField === "from" ? "from" : "to");
     const name = save.alias || endpointDisplay(save.origin);
     if (activeField === "from") {
       setFromText(name);
@@ -1326,6 +1367,7 @@ export function SearchPage() {
   }
 
   function selectSuggestion(suggestion: SearchSuggestion) {
+    protectEndpointChoice(activeField === "from" ? "from" : "to");
     searchAbortRef.current?.abort();
     dismissKeyboard();
     const { ep, name } = suggestionEndpoint(suggestion);
@@ -1411,6 +1453,8 @@ export function SearchPage() {
   }
 
   function handleSwap() {
+    protectEndpointChoice("from");
+    protectEndpointChoice("to");
     // Swap origin and destination text/endpoints.
     const prevFromText = fromText;
     const prevFromEp = fromEndpoint;
