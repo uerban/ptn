@@ -42,8 +42,15 @@ class InstallationIdentityTests(unittest.TestCase):
                 (native / 'Caddyfile').write_text('admin off')
                 argv += ['--bundle', str(root / 'bundle'), '--caddy', 'caddy']
 
+            refresh_logs = iter(['refresh-1  | working\n',
+                'refresh-1  | PTN refresh exit=0; retrying in 3600s\n'])
+
             def run(command, **kwargs):
+                if command[-1] == 'refresh' and 'logs' in command:
+                    return MagicMock(returncode=0, stdout=next(refresh_logs))
                 if 'republish' in command:
+                    if kind == 'docker':
+                        self.assertIsNone(next(refresh_logs, None), 'republished during the first refresh')
                     if kind == 'native':
                         self.assertEqual(kwargs['env']['PT_DATA_ROOT_ID'], identity)
                     else:
