@@ -3,16 +3,6 @@ import { useShallow } from "zustand/react/shallow";
 import { RtPoller } from "../services/rtPoller.ts";
 import type { RtRouteUpdate, RtTripUpdate } from "@pt/shared";
 
-// Mirrors the server-side clamp in `parseTripUpdatesBuffer` (±1800 s).
-// Defends against feeds that bypass the backend (cached envelopes, alt poll
-// paths, future decoder regressions) reaching the UI with absurd delays.
-const DELAY_SECONDS_MAX = 1800;
-
-function clampDelay(raw: number): number {
-  if (!Number.isFinite(raw)) return 0;
-  return Math.min(DELAY_SECONDS_MAX, Math.max(-DELAY_SECONDS_MAX, raw));
-}
-
 interface RtState {
   updates: Map<string, RtTripUpdate[]>;
   poller: RtPoller;
@@ -41,7 +31,7 @@ interface RtState {
   getReceivedAt: (tripId: string) => number | null;
   /**
    * Single writer entry-point for RT updates. Any code that mutates
-   * `updates` MUST go through this so the clamp + receivedAt stamp apply
+   * `updates` MUST go through this so the receivedAt stamp applies
    * uniformly across writer paths (poller-managed subscriptions AND
    * surfaces like LinePreview that bypass `subscribeRoutes`).
    */
@@ -112,23 +102,13 @@ export const useRtStore = create<RtState>()((set, get) => {
 
   function applyUpdate(update: RtRouteUpdate): void {
     // Stamp every trip with the wall-clock arrival time so the freshness
-    // guard can detect stale entries (see RtTripUpdate.receivedAt). Same
-    // pass clamps delaySeconds to ±1800s defending against feeds that
-    // bypass the backend decoder cap. Centralised here because more than
-    // one surface writes into `updates` (poller subscriptions AND ad-hoc
-    // callers like LinePreview that subscribe through `poller` directly).
+    // guard can detect stale entries (see RtTripUpdate.receivedAt). Centralised
+    // here because more than one surface writes into `updates` (poller
+    // subscriptions AND ad-hoc callers like LinePreview that subscribe through
+    // `poller` directly). The delay stays as the operator published it, however
+    // long, like on the departure boards: a bus 45 minutes late is not 30.
     const now = Date.now();
-    const stamped = update.trips.map((t) => {
-      const clamped = clampDelay(t.delaySeconds);
-      if (clamped !== t.delaySeconds || !Number.isFinite(t.delaySeconds)) {
-        console.debug("rt.clamp", {
-          tripId: t.tripId,
-          raw: t.delaySeconds,
-          clamped,
-        });
-      }
-      return { ...t, delaySeconds: clamped, receivedAt: now };
-    });
+    const stamped = update.trips.map((t) => ({ ...t, receivedAt: now }));
     set((state) => {
       const next = new Map(state.updates);
       next.set(update.routeId, stamped);

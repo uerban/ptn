@@ -68,11 +68,11 @@ describe("rtStore bookkeeping", () => {
     expect(useRtStore.getState().getTripDelay("t1")).toBeNull();
   });
 
-  it("keeps the ±1800s delay clamp and receivedAt stamp", () => {
+  it("keeps a delay of any length as published and stamps receivedAt", () => {
     const s = useRtStore.getState();
-    s.applyUpdate(routeUpdate("r1", [["t1", 99999]]));
+    s.applyUpdate(routeUpdate("r1", [["t1", 2692]]));
     expect(useRtStore.getState().getTripDelay("t1")).toEqual({
-      delaySeconds: 1800,
+      delaySeconds: 2692,
       cancelled: false,
     });
     expect(useRtStore.getState().getReceivedAt("t1")).toBeTypeOf("number");

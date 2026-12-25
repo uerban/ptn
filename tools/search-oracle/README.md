@@ -40,7 +40,7 @@ applies these rules (`live.mjs`):
 
 This checks the journeys the timetable search found. It does not look for a
 journey that exists only because of a delay; the app does not search for those.
-The feed's own decoding and matching of trips are not covered.
+The feed's own decoding and matching of trips are covered by the next check.
 
 ## Run it
 
@@ -74,6 +74,29 @@ difference; so far only closest arrival does this, on some cross-city trips.
 Times in the report are for a loaded machine running many searches at once. Do
 not quote them as search latency. Keep feeds and reports out of the repository
 unless their licence allows it.
+
+## Check a real live feed
+
+`feed.mjs` follows real live times from the operator to the screen. It decodes a
+recorded GTFS-Realtime feed itself, asks a running PTN host for every route,
+passes the answers through the app's own decoder and store, and requires the
+same delay, cancellation or withdrawal for every trip. Then it plans journeys
+leaving within half an hour of the recording and judges what the app shows by
+the operator's own numbers.
+
+Record the feed, serve that file from any local web server, and set it as the
+host's `tripUpdatesURL`; a moving feed would differ between the two readings.
+
+```sh
+node tools/search-oracle/feed.mjs --gtfs feed.zip --bundle bundle.ptb \
+  --transfers transfers.bin --timezone Europe/Vilnius \
+  --trip-updates trip_updates.pb --api http://127.0.0.1:9000/api/vilnius
+```
+
+Some feeds give a clock time instead of a delay. The check turns it into a delay
+with the published timetable, as the host has to; a time more than an hour from
+the trip's own is counted as unresolved and must be ignored. Trips missing from
+the timetable are listed. Service alerts are not covered.
 
 ## The scenario city
 

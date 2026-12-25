@@ -39,18 +39,32 @@ const STAGES = [
   { goal: "closest-arrival", latestStage: "full-window", walkingTransferBounds: false },
 ];
 
-/** Import one of the app's own services. Needs installed frontend dependencies. */
-async function appService(name) {
+/** Import some of the app's own modules. Needs installed frontend dependencies. */
+async function appService(paths) {
   const vite = createRequire(join(ROOT, "packages/frontend/package.json")).resolve("vite/package.json");
   const { build } = createRequire(vite)("esbuild");
   const { outputFiles } = await build({ bundle: true, write: false, platform: "node", format: "esm",
-    entryPoints: [join(ROOT, `packages/frontend/src/services/${name}.ts`)] });
+    define: { "import.meta.env": "{}" },
+    stdin: { contents: paths.map((path) => `export * from "./${path}";`).join("\n"), resolveDir: join(ROOT, "packages/frontend/src") } });
   return fromSource(outputFiles[0].text);
+}
+
+/** The app's own store of live times, fed with the bytes a host serves. */
+export async function liveStore(now) {
+  const { decodeRouteUpdate, useRtStore } = await appService(["../../shared/src/proto/route-update.ts", "stores/rtStore.ts"]);
+  return {
+    receive(bytes) {
+      const clock = Date.now;
+      Date.now = () => now;
+      try { useRtStore.getState().applyUpdate(decodeRouteUpdate(bytes)); } finally { Date.now = clock; }
+    },
+    updates: () => new Map([...useRtStore.getState().updates.values()].flat().map((u) => [u.tripId, u])),
+  };
 }
 
 /** The app's realtime overlay for one journey, or null when it is not offered. */
 export async function liveOverlay() {
-  const { applyRtOverlay } = await appService("rtOverlay");
+  const { applyRtOverlay } = await appService(["services/rtOverlay.ts"]);
   return (query, journey, updates, now) => {
     const { access, exit } = doorWalks(query, journey);
     const arrivalSecs = journey.legs.at(-1).arriveSecs + exit;
@@ -66,7 +80,7 @@ export async function liveOverlay() {
 }
 
 export async function arriveByEngine(bundle, transfers, dir = DEFAULT_ARRIVE_BY) {
-  const { ArriveByWorkerOwner } = await appService("temporalArriveByOwner");
+  const { ArriveByWorkerOwner } = await appService(["services/temporalArriveByOwner.ts"]);
   const mod = await fromSource(`${readFileSync(join(dir, "pt_arrive_by.js"))}\n// ${dir}`);
   await mod.default({ module_or_path: readFileSync(join(dir, "pt_arrive_by_bg.wasm")) });
   const owner = new ArriveByWorkerOwner((...args) => new mod.TemporalDeadlineProbe(...args), bundle, PATTERN_MODE, "oracle");
