@@ -88,6 +88,36 @@ async function attachTransfersIfAvailable(
   }
 }
 
+let headStart: { cityId: string; bundleSha256: string; router: Promise<PtRouterHandle> } | null = null;
+
+/**
+ * Build the router while the catalog is still being decoded: both read the
+ * same bytes, and each takes seconds on a slow phone. `initOrSwapPtRouter`
+ * takes the build over when it needs that exact timetable. The returned
+ * function frees the build if nothing took it.
+ */
+export function startPtRouterEarly(cityId: string, bundleSha256: string, bytes: Uint8Array): () => void {
+  // Without a worker the build would block the page it is meant to speed up.
+  if (typeof Worker === "undefined" || headStart) return () => {};
+  const router = buildPtRouter(bytes, cityId);
+  // A failure is reported to whoever takes the build.
+  router.catch(() => {});
+  const mine = { cityId, bundleSha256, router };
+  headStart = mine;
+  return () => {
+    if (headStart !== mine) return;
+    headStart = null;
+    void router.then((built) => built.free(), () => {});
+  };
+}
+
+function takeHeadStart(cityId: string, bundleSha256: string | undefined): Promise<PtRouterHandle> | null {
+  if (!headStart || headStart.cityId !== cityId || headStart.bundleSha256 !== bundleSha256) return null;
+  const { router } = headStart;
+  headStart = null;
+  return router;
+}
+
 /**
  * Install (or hot-swap) the live PtRouter onto the store from freshly
  * fetched PTB bytes. Uses NETWORK-FIRST bytes (panel: matches the
@@ -126,7 +156,8 @@ export async function initOrSwapPtRouter(
   const { bytes, transfersArtifact, transfersResolved } = bound ?? (opts.preferCache
     ? await fetchPtbBytesPreferCache(cityId)
     : await fetchPtbBytes(cityId));
-  const router = await buildPtRouter(bytes, cityId);
+  const router = await (takeHeadStart(cityId, bound && context?.artifact?.generation.bundleSha256)
+    ?? buildPtRouter(bytes, cityId));
   // Attach footpath transfers before the install/free decision so an
   // orphaned-by-reset router gets freed together with its transfers
   // bytes — never an installed router with a pending attach. The attach

@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { buildRaptorIndex, type RaptorIndex } from "../services/raptorIndex.ts";
 import { osrmClient } from "../services/osrmWasm.ts";
 import { ensureDbReady } from "../db/migrationRunner.ts";
-import { initOrSwapPtRouter } from "../services/wasmLifecycle.ts";
+import { initOrSwapPtRouter, startPtRouterEarly } from "../services/wasmLifecycle.ts";
 import { StaleWasmInitError, type PtRouterHandle } from "../services/raptorWasm.ts";
 import { activateCityData, invalidateCityData, useCityDataStore, updateCityShapes, StaleCityDataError } from "../services/cityData.ts";
 import {prepareCityActivation, type PreparedCity} from "../services/cityActivation.ts";
@@ -412,11 +412,18 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
     const signal = initAbort?.signal;
     invalidateResidentCity(cityId);
     set({syncing: true, refreshing: false, error: null});
+    let dropUnusedRouter = () => {};
     try {
       if (gen !== initGeneration) return;
       await ensureDbReady();
       if (gen !== initGeneration) return;
-      const prepared = await prepareCityActivation(cityId, {signal, preferDownload: opts.preferDownload});
+      const prepared = await prepareCityActivation(cityId, {signal, preferDownload: opts.preferDownload,
+        // A live router stays until the switch, so do not hold a second one beside it.
+        onTimetable: (bundleSha256, bytes) => {
+          if (get().ptRouter) return;
+          dropUnusedRouter();
+          dropUnusedRouter = startPtRouterEarly(cityId, bundleSha256, bytes);
+        }});
       if (gen !== initGeneration) return;
       const index = await measureCityStage(cityId, "index-build", () => buildRaptorIndex({signal, cityId, wire: prepared.context.wire}));
       if (gen !== initGeneration) return;
@@ -429,6 +436,8 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
     } catch (error) {
       if (gen !== initGeneration || signal?.aborted) return;
       set({syncing: false, error: error instanceof StaleCityDataError ? null : String(error)});
+    } finally {
+      dropUnusedRouter();
     }
   },
 
