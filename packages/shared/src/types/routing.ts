@@ -105,8 +105,8 @@ export interface ComposedItinerary {
   arrivalSecs: number;
   transfers: number;
   totalWalkSecs: number;
-  /** Metres walked to the first stop and from the last one, when both
-   *  endpoints' distances are known. Independent of the speed that turned
+  /** Metres walked to the first stop, between stops and from the last one,
+   *  when all of those distances are known. Independent of the speed that turned
    *  them into seconds (a slower rider, or a run to catch). */
   totalWalkMeters?: number;
 }
