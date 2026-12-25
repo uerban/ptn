@@ -25,7 +25,7 @@ const ROUTE: WalkRoute = {
 const PTWG = new Uint8Array([0x50, 0x54, 0x57, 0x47, 1, 0]);
 
 function makeGraph(cityId: string) {
-  return { cityId: () => cityId, route: vi.fn(() => ROUTE), free: vi.fn() };
+  return { cityId: () => cityId, route: vi.fn(() => ROUTE), distances: vi.fn(() => new Float64Array()), free: vi.fn() };
 }
 
 function setup(opts: { status?: number; body?: Uint8Array<ArrayBuffer>; cityId?: string } = {}) {
@@ -491,6 +491,20 @@ describe("walkGraphClient over a worker", () => {
     expect(client.isReady("vilnius")).toBe(false);
     expect(await client.routeFor("vilnius", A, B, "default")).toEqual(ROUTE);
     expect(FakeWalkWorker.instances).toHaveLength(2);
+  });
+
+  it("stamps route evidence before a reset and changes generation on worker failure", async () => {
+    const {client} = workerClient();
+    const route = (await client.routeFor("vilnius", A, B, "default"))!;
+    const generation = client.getRouteGeneration(route);
+    expect(generation).toBe(client.getGeneration());
+    FakeWalkWorker.instances[0]!.crash("graph worker died between queries");
+    expect(client.getGeneration()).not.toBe(generation);
+    expect(client.getRouteGeneration(route)).toBe(generation);
+    const next = (await client.routeFor("vilnius", A, B, "default"))!;
+    expect(client.getRouteGeneration(next)).toBe(client.getGeneration());
+    client.destroy();
+    expect(client.getGeneration()).not.toBe(client.getRouteGeneration(next));
   });
 
   it("a load cut off by destroy is superseded, not missing", async () => {

@@ -25,7 +25,8 @@ import type { LatLon } from "@pt/shared";
 
 export type WalkGraphRequest =
   | { id: number; op: "load"; cityId: string }
-  | { id: number; op: "route"; cityId: string; from: LatLon; to: LatLon; profile: WalkProfile };
+  | { id: number; op: "route"; cityId: string; from: LatLon; to: LatLon; profile: WalkProfile }
+  | { id: number; op: "distance"; cityId: string; endpoint: LatLon; points: LatLon[]; profile: WalkProfile };
 
 /** Every reply names the city whose graph is loaded after the request, so the
  *  client's view of it never drifts from the handler's. */
@@ -39,7 +40,8 @@ export type WalkGraphReply =
       network?: boolean;
       loadedCity: string | null;
     }
-  | { id: number; op: "route"; route: WalkRoute | null; error?: string; loadedCity: string | null };
+  | { id: number; op: "route"; route: WalkRoute | null; error?: string; loadedCity: string | null }
+  | { id: number; op: "distance"; distances: number[] | null; error?: string; loadedCity: string | null };
 
 export interface WalkGraphHostDeps {
   fetch: typeof fetch;
@@ -156,6 +158,18 @@ export function createWalkGraphHost(deps: WalkGraphHostDeps): WalkGraphHost {
     }
   }
 
+  function distance(req: Extract<WalkGraphRequest, { op: "distance" }>): WalkGraphReply {
+    const base = {id: req.id, op: "distance" as const, loadedCity: graphCity};
+    const current = graph;
+    if (!current || graphCity !== req.cityId) return {...base, distances: null};
+    try {
+      const points = new Float64Array(req.points.flatMap(point => [point.lat, point.lon]));
+      return {...base, distances: Array.from(current.distances(req.endpoint.lat, req.endpoint.lon, points, req.profile))};
+    } catch (err) {
+      return {...base, distances: null, error: errorText(err)};
+    }
+  }
+
   return {
     handle(req) {
       let run: () => Promise<WalkGraphReply> | WalkGraphReply;
@@ -172,7 +186,7 @@ export function createWalkGraphHost(deps: WalkGraphHostDeps): WalkGraphHost {
           return { id: req.id, op: "load", ...outcome, loadedCity: graphCity };
         };
       } else {
-        run = () => route(req);
+        run = () => req.op === "route" ? route(req) : distance(req);
       }
       const reply = queue.then(run);
       queue = reply.catch(() => {});

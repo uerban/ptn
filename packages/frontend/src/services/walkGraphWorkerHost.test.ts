@@ -24,6 +24,7 @@ function setup(fetchImpl?: WalkGraphHostDeps["fetch"]) {
         return {
           cityId: () => city,
           route: vi.fn(() => ROUTE),
+          distances: vi.fn((_lat: number, _lon: number, points: Float64Array) => new Float64Array(points.length / 2)),
           free: () => log.push(`free ${city}`),
         };
       } as never,
@@ -98,6 +99,14 @@ describe("walkGraphWorkerHost", () => {
     await s.load("vilnius");
     expect(await s.route("vilnius")).toMatchObject({ route: ROUTE, loadedCity: "vilnius" });
     expect(await s.route("tricity")).toMatchObject({ route: null, loadedCity: "vilnius" });
+  });
+
+  it("returns only distances for a batch of points", async () => {
+    const s = setup();
+    await s.load("vilnius");
+    const request = {id: 42, op: "distance" as const, cityId: "vilnius", endpoint: {lat: 0, lon: 0}, points: [{lat: 1, lon: 1}, {lat: 2, lon: 2}], profile: "default" as const};
+    expect(await s.host.handle(request)).toMatchObject({distances: [0, 0], loadedCity: "vilnius"});
+    expect(await s.host.handle({...request, cityId: "tricity"})).toMatchObject({distances: null, loadedCity: "vilnius"});
   });
 
   it("dispose frees the graph and supersedes a load in flight", async () => {

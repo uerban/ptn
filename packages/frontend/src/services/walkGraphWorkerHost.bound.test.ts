@@ -22,6 +22,7 @@ it("passes each managed candidate's own decoded bound, including the last-good f
     loadModule: async () => ({ default: async () => {}, PtWalkGraph: class {
       cityId() { return "oslo"; }
       route() { return null; }
+      distances() { return new Float64Array(); }
       free() {}
     } }),
   });

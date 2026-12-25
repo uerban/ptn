@@ -202,7 +202,31 @@ pub fn attach(
     p: Xy,
     allow: impl Fn(u32) -> bool,
 ) -> Vec<Attachment> {
-    let r = (MAX_SNAP_M / CELL_M).ceil() as i32;
+    let widest = (MAX_SNAP_M / CELL_M).ceil() as i32;
+    // The cells within `r` hold every segment closer than `r` cells, so the
+    // search widens only while a segment worth keeping could lie outside.
+    for r in 1..widest {
+        let found = attach_within(g, proj, grid, p, r, &allow);
+        let known = f64::from(r) * CELL_M;
+        if found
+            .first()
+            .is_some_and(|a| a.dist + ATTACH_SLACK_M < known)
+        {
+            return found;
+        }
+    }
+    attach_within(g, proj, grid, p, widest, &allow)
+}
+
+/// `attach`, looking only at the cells up to `r` away from the one holding `p`.
+fn attach_within(
+    g: &WalkGraph,
+    proj: &Projection,
+    grid: &SegmentGrid,
+    p: Xy,
+    r: i32,
+    allow: &impl Fn(u32) -> bool,
+) -> Vec<Attachment> {
     let (cx, cy) = cell(p);
     let mut seen: Vec<u32> = Vec::new();
     for dx in -r..=r {
