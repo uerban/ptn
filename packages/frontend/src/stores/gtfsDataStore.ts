@@ -127,7 +127,7 @@ interface GtfsDataState {
    * genuine build rejection lands the lifecycle in `failed` and is NOT retried
    * at the same city/generation.
    */
-  ensureWasmReady: (cityId: string, opts?: { preferCache?: boolean }) => Promise<PtRouterHandle>;
+  ensureWasmReady: (cityId: string, opts?: { preferCache?: boolean; requireArriveBy?: boolean }) => Promise<PtRouterHandle>;
   init: (cityId: string, opts?: {preferDownload?: boolean}) => Promise<void>;
   refresh: (cityId: string, opts?: {requireNetwork?: boolean}) => Promise<void>;
   reset: () => Promise<void>;
@@ -211,10 +211,14 @@ function bumpInitGeneration(): number {
 const WASM_INIT_TIMEOUT_MS = 8_000;
 
 /** Reject `promise` after `ms` so a hung build can't pin the lifecycle. */
-function withInitTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withInitTimeout<T>(promise: Promise<T>, ms: number, controller: AbortController): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("wasm init timed out")), ms);
+    timer = setTimeout(() => {
+      const error = new Error("wasm init timed out");
+      controller.abort(error);
+      reject(error);
+    }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => {
     if (timer) clearTimeout(timer);
@@ -266,7 +270,7 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
   getInitGeneration: () => initGeneration,
   getInitAbortSignal: () => initAbort?.signal,
 
-  ensureWasmReady(cityId: string, opts: { preferCache?: boolean } = {}): Promise<PtRouterHandle> {
+  ensureWasmReady(cityId: string, opts: { preferCache?: boolean; requireArriveBy?: boolean } = {}): Promise<PtRouterHandle> {
     // Snapshot the generation BEFORE anything: every staleness decision below
     // compares against this token so a reset()/city-switch mid-build is
     // detected even when ptRouter was null both before and after.
@@ -280,6 +284,7 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
     if (
       we.status === "ready" &&
       currentRouter?.isAlive() &&
+      (!opts.requireArriveBy || currentRouter.arriveBy?.isAlive()) &&
       we.cityId === cityId &&
       we.initGeneration === gen &&
       get().loadedCityId === cityId
@@ -308,7 +313,16 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
     const initPromise = (async (): Promise<PtRouterHandle> => {
       let router: PtRouterHandle;
       try {
-        router = await withInitTimeout(initOrSwapPtRouter(cityId, opts), WASM_INIT_TIMEOUT_MS);
+        const controller = new AbortController();
+        const generationSignal = get().getInitAbortSignal();
+        const retire = () => controller.abort(generationSignal?.reason);
+        generationSignal?.addEventListener("abort", retire, { once: true });
+        try {
+          const build = initOrSwapPtRouter(cityId, { ...opts, signal: controller.signal });
+          router = await withInitTimeout(build, WASM_INIT_TIMEOUT_MS, controller);
+        } finally {
+          generationSignal?.removeEventListener("abort", retire);
+        }
       } catch (err) {
         // A reset/city-switch mid-build is staleness, not a failure: don't
         // record `failed` (it must not clobber the post-reset idle state) and
@@ -427,12 +441,17 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
       if (gen !== initGeneration) return;
       const index = await measureCityStage(cityId, "index-build", () => buildRaptorIndex({signal, cityId, wire: prepared.context.wire}));
       if (gen !== initGeneration) return;
+      // Direct Arrive By consumers must not pair the new index with the
+      // previous timetable's router while its replacement is building.
+      get().setPtRouter(null);
       activateCityData(prepared.context);
       set({raptorIndex: index, stopNames: new Map(prepared.context.wire.stops.map(stop => [stop.id, stop.name])),
         loadedCityId: cityId, bundleCityTzIana: index.cityTzIana ?? null, syncing: false, error: null});
       finishCityActivation(prepared, gen);
-      startEagerInitForCity(cityId);
+      // Start revalidation first so the cached router build belongs to the
+      // same generation as searches that run while that request is pending.
       if (prepared.fromCache && navigator.onLine !== false && !opts.preferDownload) void get().refresh(cityId);
+      startEagerInitForCity(cityId);
     } catch (error) {
       if (gen !== initGeneration || signal?.aborted) return;
       set({syncing: false, error: error instanceof StaleCityDataError ? null : String(error)});
@@ -443,7 +462,7 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
 
   async refresh(cityId: string, opts: {requireNetwork?: boolean} = {}) {
     syncingCityId = cityId;
-    const gen = bumpInitGeneration();
+    let gen = bumpInitGeneration();
     const signal = initAbort?.signal;
     invalidateResidentCity(cityId);
     const hasActiveCatalog = !!useCityDataStore.getState().active?.artifact && get().loadedCityId === cityId && !!get().raptorIndex;
@@ -468,13 +487,19 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
       }
       const index = await measureCityStage(cityId, "index-build", () => buildRaptorIndex({signal, cityId, wire: prepared.context.wire}));
       if (gen !== initGeneration) return;
+      // A search can build from the resident cache during refresh. Retire that
+      // generation before publishing the replacement timetable.
+      if (get().wasmEngine.initGeneration === gen) gen = bumpInitGeneration();
+      // Direct Arrive By consumers must not pair the new index with the
+      // previous timetable's router while its replacement is building.
+      get().setPtRouter(null);
       activateCityData(prepared.context);
       set({raptorIndex: index, stopNames: new Map(prepared.context.wire.stops.map(stop => [stop.id, stop.name])),
         loadedCityId: cityId, syncing: false, refreshing: false, error: null, bundleCityTzIana: index.cityTzIana ?? null});
       finishCityActivation(prepared, gen);
       startEagerInitForCity(cityId);
     } catch (error) {
-      if (gen !== initGeneration || signal?.aborted) return;
+      if (gen !== initGeneration) return;
       set({syncing: false, refreshing: false, error: error instanceof StaleCityDataError ? null : String(error)});
     }
   },

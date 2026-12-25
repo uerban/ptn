@@ -3,9 +3,9 @@
 //! GTFS: https://gtfs.org/documentation/schedule/reference/#transferstxt
 
 use super::deadline::{
-    query_prepared_portfolio_with_phases, query_prepared_preference_with_phases,
-    query_prepared_winner_incumbent_ceiling, query_prepared_with_phases, validate_request,
-    validate_request_shape,
+    query_closest_arrival_winner, query_prepared_portfolio_with_phases,
+    query_prepared_preference_with_phases, query_prepared_winner_incumbent_ceiling,
+    query_prepared_with_phases, validate_request, validate_request_shape,
 };
 use super::prefix::CachedPrefix;
 use super::*;
@@ -970,13 +970,96 @@ impl DeadlineSession {
         self.project_preference(search)
     }
 
+    /// Interruptible single-selector journey over immutable prepared inputs.
+    pub async fn run_preference_journey_interruptible<'a>(
+        &'a self,
+        preference: DeadlinePreference,
+        suffix_pruning: DeadlineSuffixPruning,
+        checked: bool,
+        closest: bool,
+        observe: impl FnMut(DeadlinePhase),
+        check: impl FnMut() -> super::deadline::DeadlineCheck<'a>,
+    ) -> Result<DeadlinePreferenceJourneyResult, DeadlineError> {
+        let p = self.prepared.as_ref().ok_or(DeadlineError::InvalidRequest(
+            "deadline request is not prepared",
+        ))?;
+        let search = super::deadline::query_preference_interruptible(
+            &self.reader,
+            &self.index,
+            &self.catalogue.as_ref().expect("prepared catalogue").events,
+            p.config.request(&p.query, self.transfers.as_ref()),
+            preference,
+            suffix_pruning,
+            p.cached_prefix.as_ref(),
+            checked,
+            closest,
+            observe,
+            check,
+        )
+        .await?;
+        self.project_preference(search)
+    }
+
+    /// Exact single winner in the latest feasible destination-arrival bucket.
+    /// The full bucket diagnostic remains available independently.
+    pub fn run_closest_arrival_winner_journey(
+        &self,
+    ) -> Result<DeadlinePreferenceJourneyResult, DeadlineError> {
+        let p = self.prepared.as_ref().ok_or(DeadlineError::InvalidRequest(
+            "deadline request is not prepared",
+        ))?;
+        let search = query_closest_arrival_winner(
+            &self.reader,
+            &self.index,
+            &self.catalogue.as_ref().expect("prepared catalogue").events,
+            p.config.request(&p.query, self.transfers.as_ref()),
+        )?;
+        self.project_preference(search)
+    }
+
+    pub fn run_latest_arrival_journey(
+        &self,
+    ) -> Result<
+        (
+            DeadlineResult,
+            Option<DeadlineJourney>,
+            DeadlineJourneyDiagnostics,
+        ),
+        DeadlineError,
+    > {
+        let p = self.prepared.as_ref().ok_or(DeadlineError::InvalidRequest(
+            "deadline request is not prepared",
+        ))?;
+        if p.config.traversal != DeadlineTraversal::LatestArrival {
+            return Err(DeadlineError::InvalidRequest(
+                "latest arrival traversal is not prepared",
+            ));
+        }
+        let result = self.run_checked_with_phases(|_| {})?;
+        let winner = DeadlinePreference::LatestDeparture.from_m4_points(&result.points);
+        let (journey, projection) = self.project_one(winner.as_ref(), &result.diagnostics)?;
+        Ok((result, journey, projection))
+    }
+
     fn project_preference(
         &self,
         search: DeadlinePreferenceResult,
     ) -> Result<DeadlinePreferenceJourneyResult, DeadlineError> {
+        let (journey, projection) =
+            self.project_one(search.winner.as_ref(), &search.diagnostics)?;
+        Ok(DeadlinePreferenceJourneyResult {
+            search,
+            journey,
+            projection,
+        })
+    }
+
+    fn project_one(
+        &self,
+        winner: Option<&crate::engine::temporal_probe::r3::R3Point>,
+        diagnostics: &DeadlineDiagnostics,
+    ) -> Result<(Option<DeadlineJourney>, DeadlineJourneyDiagnostics), DeadlineError> {
         let p = self.prepared.as_ref().expect("successful prepared search");
-        let mut points = [None; 4];
-        points[0] = search.winner.as_ref();
         let (journeys, _, projection) = super::journey::project(
             &self.reader,
             &self.index,
@@ -984,14 +1067,10 @@ impl DeadlineSession {
             &p.query,
             self.transfers.as_ref(),
             &p.config,
-            &search.diagnostics,
-            points,
+            diagnostics,
+            [winner, None, None, None],
         )?;
-        Ok(DeadlinePreferenceJourneyResult {
-            search,
-            journey: journeys.into_iter().next(),
-            projection,
-        })
+        Ok((journeys.into_iter().next(), projection))
     }
 
     /// Native theoretical diagnostic, never an implicit optimization. Seeds

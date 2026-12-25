@@ -13,13 +13,14 @@ import { ARRIVE_BY_SELECTORS } from "./temporalArriveByResults.ts";
 const hoisted = vi.hoisted(() => ({
   makeRouterWorker: null as null | (() => unknown),
   makeOwnerWorker: null as null | (() => unknown),
+  deferOwner: false,
 }));
 vi.mock("./ptRouterWorkerEntry.ts", async () => {
   const { createArriveByLink: create } = await import("./temporalArriveByLink.ts");
   return {
     ROUTER_WORKER_KIND: "arrive-by",
     createRouterWorker: () => hoisted.makeRouterWorker!(),
-    createArriveByLink: (bundle: Parameters<typeof create>[1]) => create(() => hoisted.makeOwnerWorker!() as Worker, bundle),
+    createArriveByLink: (bundle: Parameters<typeof create>[1]) => create(() => hoisted.makeOwnerWorker!() as Worker, bundle, hoisted.deferOwner),
   };
 });
 import { buildPtRouter } from "./raptorWasm.ts";
@@ -155,6 +156,7 @@ function outcome(request: ArriveByOwnerRequest, options: unknown[]) {
 const LATEST_OPTIONS = [option(-200, ["latest-departure"])];
 /** One winner per stage; latest and fastest share a journey, as do the other two. */
 const STAGE_OPTIONS: Record<string, unknown[]> = {
+  "closest-arrival": [option(-250, [])],
   "latest-departure": LATEST_OPTIONS, fastest: [option(-200, ["fastest"])],
   "fewest-transfers": [option(-250, ["fewest-transfers"])], "least-walking": [option(-250, ["least-walking"])],
 };
@@ -194,6 +196,21 @@ function record(channel: ReturnType<typeof createArriveByChannel>, input = INPUT
 }
 
 describe("arrive-by channel", () => {
+  it("requests only the full-window closest-arrival certificate", async () => {
+    const goals: string[] = [];
+    const s = scripted({
+      arriveBy: (req) => {
+        if (req.op !== "arriveBy") throw new Error("unexpected operation");
+        goals.push(req.request.goal);
+        expect(req.request).toMatchObject({ latestStage: "full-window", scope: SCOPE });
+        return outcome(req.request, STAGE_OPTIONS["closest-arrival"]!);
+      },
+    });
+    expect(await s.channel.search({ ...INPUT, objective: "closest-arrival" }).done)
+      .toMatchObject({ status: "complete", options: STAGE_OPTIONS["closest-arrival"] });
+    expect(goals).toEqual(["closest-arrival"]);
+  });
+
   it("runs the latest by the reverse scan, then fastest, fewest transfers and least walking, at the reported generation", async () => {
     const s = scripted();
     const r = record(s.channel);
@@ -374,16 +391,33 @@ describe("arrive-by channel", () => {
     expect(s.channel.state()?.generation).toBe(2);
   });
 
+  it("does not post a search invalidated while the owner is enabling", async () => {
+    const enable = deferred();
+    const s = scripted({ setArriveByEnabled: () => enable.promise });
+    const retired = record(s.channel);
+    s.channel.invalidateInputs();
+    const newest = record(s.channel, OTHER);
+    enable.resolve(ownerState(2));
+
+    expect(await retired.search.done).toMatchObject({ status: "failed", failure: { code: "InputChanged" } });
+    expect(retired.statuses()).toEqual(["pending", "failed"]);
+    expect(await newest.search.done).toMatchObject({ status: "complete" });
+    expect(s.goals()).toEqual(["latest-departure", ...LATER]);
+  });
+
   it("does not cache a warm-up that finishes after immediate input invalidation", async () => {
     const reply = deferred();
     const s = scripted({ arriveByWarm: () => reply.promise });
     const warm = s.channel.warm(INPUT);
     await Promise.resolve();
     s.channel.invalidateInputs();
+    expect(s.calls.at(-1)?.op).toBe("arriveByCancelWarm");
+    const replacement = s.channel.search(INPUT);
+    await vi.waitFor(() => expect(s.goals()).toContain("latest-departure"));
     const request = { generation: 2, ...body() };
     reply.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
     expect(await warm).toBe("dropped");
-    expect(await s.channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+    expect(await replacement.done).toMatchObject({ status: "complete", latestSource: "request" });
   });
 
   it.each([
@@ -454,6 +488,27 @@ describe("arrive-by channel", () => {
     expect(s.goals()).toEqual(["latest-departure", "latest-departure", ...LATER]);
   });
 
+  it("skips a superseded stage waiting behind a posted stage", async () => {
+    const first = deferred();
+    let n = 0;
+    const s = scripted({ arriveBy: (req) => {
+      const request = (req as { request: ArriveByOwnerRequest }).request;
+      return n++ === 0 ? first.promise : outcome(request, STAGE_OPTIONS[request.goal]!);
+    } });
+    const running = record(s.channel);
+    await vi.waitFor(() => expect(s.goals()).toEqual(["latest-departure"]));
+    const retired = record(s.channel, OTHER);
+    await Promise.resolve();
+    await Promise.resolve();
+    const latest = record(s.channel, INPUT);
+    first.resolve(outcome({ generation: 2, ...body() }, LATEST_OPTIONS));
+
+    expect(await running.search.done).toMatchObject({ status: "cancelled" });
+    expect(await retired.search.done).toMatchObject({ status: "cancelled" });
+    expect(await latest.search.done).toMatchObject({ status: "complete" });
+    expect(s.goals()).toEqual(["latest-departure", "latest-departure", ...LATER]);
+  });
+
   it("reuses a warm-up result once, for the identical request", async () => {
     const s = scripted();
     expect(await s.channel.warm(INPUT)).toBe("ran");
@@ -479,6 +534,33 @@ describe("arrive-by channel", () => {
     for (const call of calls) expect(call.request).toMatchObject(settings);
   });
 
+  it("retires an unclaimed speculative warm-up on abort", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const controller = new AbortController();
+    const result = s.channel.warm(INPUT, controller.signal);
+    controller.abort();
+    expect(s.calls.filter(c => c.op === "arriveByCancelWarm")).toHaveLength(1);
+    const request = { ...body(), generation: 2 };
+    warm.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
+    expect(await result).toBe("dropped");
+    expect(await s.channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+  });
+
+  it("keeps a matching warm query that an applied search has claimed when speculation aborts", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const controller = new AbortController();
+    const result = s.channel.warm(INPUT, controller.signal);
+    const search = s.channel.search(INPUT);
+    controller.abort();
+    expect(s.calls.some(c => c.op === "arriveByCancelWarm")).toBe(false);
+    const request = { ...body(), generation: 2 };
+    warm.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
+    expect(await result).toBe("ran");
+    expect(await search.done).toMatchObject({ status: "complete", latestSource: "warm-up" });
+  });
+
   it("waits for an identical warm-up in flight instead of posting a second request", async () => {
     const warm = deferred();
     const s = scripted({ arriveByWarm: () => warm.promise });
@@ -491,6 +573,36 @@ describe("arrive-by channel", () => {
     expect(await result).toBe("ran");
     expect(await search.done).toMatchObject({ status: "complete", latestSource: "warm-up" });
     expect(s.goals()).toEqual([...LATER]);
+  });
+
+  it("reuses a matching in-flight warm-up when a second identical search supersedes the first", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const warming = s.channel.warm(INPUT);
+    const first = s.channel.search(INPUT);
+    const second = s.channel.search(INPUT);
+    expect(s.calls.some(c => c.op === "arriveByCancelWarm")).toBe(false);
+    const request = { ...body(), generation: 2 };
+    warm.resolve({ dropped: false, request, outcome: outcome(request, LATEST_OPTIONS) });
+    expect(await warming).toBe("ran");
+    expect(await first.done).toMatchObject({ status: "cancelled" });
+    expect(await second.done).toMatchObject({ status: "complete", latestSource: "warm-up" });
+    expect(s.goals()).toEqual([...LATER]);
+  });
+
+  it("does not post the latest stage after cancellation while waiting for a dropped warm-up", async () => {
+    const warm = deferred();
+    const s = scripted({ arriveByWarm: () => warm.promise });
+    const warming = s.channel.warm(INPUT);
+    const search = s.channel.search(INPUT);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(s.goals()).toEqual([]);
+
+    search.cancel();
+    warm.resolve({ dropped: true });
+    expect(await warming).toBe("dropped");
+    expect(await search.done).toMatchObject({ status: "cancelled" });
+    expect(s.goals()).toEqual([]);
   });
 
   it("does not reuse a warm-up after the generation moves, nor a different request", async () => {
@@ -597,12 +709,12 @@ describe("buildPtRouter in an opt-in build", () => {
   let owners: FakeOwnerWorker[] = [];
   const query = { entryStops: [], exitStops: [], date: "20261012", departureSecs: 0 };
   beforeEach(() => {
-    routers = []; owners = []; FakeOwnerWorker.gate = undefined;
+    routers = []; owners = []; FakeOwnerWorker.gate = undefined; hoisted.deferOwner = false;
     hoisted.makeRouterWorker = () => { const w = new FakeRouterWorker(); routers.push(w); return w; };
     hoisted.makeOwnerWorker = () => { const w = new FakeOwnerWorker(); owners.push(w); return w; };
     vi.stubGlobal("Worker", FakeRouterWorker);
   });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
   it("runs the owner in its own worker; transfers reach it only after the router accepted them", async () => {
     const router = await buildPtRouter(new Uint8Array([1, 2, 3]), "vilnius");
@@ -620,6 +732,107 @@ describe("buildPtRouter in an opt-in build", () => {
       .toEqual([["init", "invalidateTransfers", "replaceTransfers", "setArriveByEnabled", "arriveBy", "arriveBy", "arriveBy", "arriveBy"]]);
     expect(owners[0]!.received[0]).toMatchObject({ op: "init", mode: "covering-merge", city: "vilnius" });
     expect(await router.plan(query)).toEqual(["normal"]);
+  });
+
+  it("defers the owner until search and hands it only the latest accepted transfers", async () => {
+    hoisted.deferOwner = true;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    await router.setTransfers(new Uint8Array([2]));
+    await router.setTransfers(new Uint8Array([3, 4]));
+    expect(await router.plan(query)).toEqual(["normal"]);
+    expect(owners).toHaveLength(0);
+
+    expect(await router.arriveBy!.search(INPUT).done).toMatchObject({ status: "complete" });
+    expect(owners).toHaveLength(1);
+    expect(owners[0]!.received.map((request) => request.op).slice(0, 4)).toEqual([
+      "init", "invalidateTransfers", "replaceTransfers", "setArriveByEnabled",
+    ]);
+    const update = owners[0]!.received.find(request => request.op === "replaceTransfers");
+    expect(update?.op === "replaceTransfers" && [...new Uint8Array(update.bytes)]).toEqual([3, 4]);
+  });
+
+  it("releases an idle owner and restores the same immutable bundle and transfers for the next search", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    const bytes = new Uint8Array([1, 2, 3]);
+    const router = await buildPtRouter(bytes, "vilnius");
+    const transfers = new Uint8Array([4, 5]);
+    await router.setTransfers(transfers);
+    const channel = router.arriveBy!;
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete" });
+    bytes.fill(9); transfers.fill(9);
+    expect(channel.releaseIdle?.()).toBe(true);
+    expect(owners[0]!.terminated).toBe(true);
+    expect(routers[0]!.terminated).toBe(false);
+    expect(channel.isAlive()).toBe(true);
+    expect(channel.state()).toBeNull();
+    expect(await router.plan(query)).toEqual(["normal"]);
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+    expect(owners).toHaveLength(2);
+    const init = owners[1]!.received.find(message => message.op === "init");
+    const update = owners[1]!.received.find(message => message.op === "replaceTransfers");
+    expect(init?.op === "init" && [...new Uint8Array(init.bytes)]).toEqual([1, 2, 3]);
+    expect(update?.op === "replaceTransfers" && [...new Uint8Array(update.bytes)]).toEqual([4, 5]);
+    router.free();
+  });
+
+  it("retains only the last successful transfer artifact while an owner is released", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await router.setTransfers(new Uint8Array([2]));
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete" });
+    expect(channel.releaseIdle()).toBe(true);
+    await router.setTransfers(new Uint8Array([3]));
+    const latest = new Uint8Array([4, 5]);
+    await router.setTransfers(latest); latest.fill(9);
+    expect(owners).toHaveLength(1);
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete" });
+    const replacements = owners[1]!.received.filter(message => message.op === "replaceTransfers");
+    expect(replacements).toHaveLength(1);
+    expect([...new Uint8Array(replacements[0]!.bytes)]).toEqual([4, 5]);
+    expect(channel.releaseIdle()).toBe(true);
+    FakePtRouter.transfersFault = new Error("bad PTFT");
+    await expect(router.setTransfers(new Uint8Array([6]))).rejects.toThrow("bad PTFT");
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "failed", failure: { code: "TransfersUnavailable" } });
+    expect(owners[2]!.received.some(message => message.op === "replaceTransfers")).toBe(false);
+    router.free();
+  });
+
+  it("does not release an owner that is serving an applied request", async () => {
+    vi.stubEnv("VITE_PTN_SEARCH_POWER_MODES", "1");
+    const runtime = deferred<void>();
+    FakeOwnerWorker.gate = runtime.promise;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    const search = channel.search(INPUT);
+    expect(channel.releaseIdle?.()).toBe(false);
+    expect(owners[0]!.terminated).toBe(false);
+    runtime.resolve();
+    expect(await search.done).toMatchObject({ status: "complete" });
+    router.free();
+  });
+
+  it("preserves transfer invalidation if a deferred owner's router update fails", async () => {
+    hoisted.deferOwner = true;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    await router.setTransfers(new Uint8Array([2]));
+    FakePtRouter.transfersFault = new Error("bad PTFT");
+    await expect(router.setTransfers(new Uint8Array([3]))).rejects.toThrow("bad PTFT");
+    expect(owners).toHaveLength(0);
+
+    expect(await router.arriveBy!.search(INPUT).done).toMatchObject({
+      status: "failed", failure: { stage: "availability", code: "TransfersUnavailable" },
+    });
+    expect(owners[0]!.received.some(request => request.op === "replaceTransfers")).toBe(false);
+  });
+
+  it("does not start a deferred owner when the router is freed", async () => {
+    hoisted.deferOwner = true;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    await router.setTransfers(new Uint8Array([2]));
+    router.free();
+    expect(await router.arriveBy!.search(INPUT).done).toMatchObject({ status: "failed" });
+    expect(owners).toHaveLength(0);
   });
 
   it("a failed router transfer update never hands the owner the new transfers", async () => {
@@ -645,6 +858,29 @@ describe("buildPtRouter in an opt-in build", () => {
     expect(await search).toMatchObject({ status: "complete" });
   });
 
+  it("retires queued warm-up and search when the router replaces transfers during enable", async () => {
+    const runtime = deferred<void>();
+    FakeOwnerWorker.gate = runtime.promise;
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    const warm = channel.warm(INPUT);
+    const old = record(channel);
+    const updated = router.setTransfers(new Uint8Array([4, 5]));
+
+    expect(old.updates.at(-1)).toMatchObject({ status: "failed", failure: { code: "InputChanged" } });
+    expect(owners[0]!.received.map((request) => request.op)).toEqual([
+      "init", "setArriveByEnabled", "arriveByWarm", "arriveByCancelWarm", "invalidateTransfers",
+    ]);
+    runtime.resolve();
+    await updated;
+    expect(await warm).toBe("dropped");
+    expect(await old.search.done).toMatchObject({ status: "failed", failure: { code: "InputChanged" } });
+    expect(owners[0]!.received.some((request) => request.op === "arriveBy")).toBe(false);
+
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+    expect(channel.state()).toMatchObject({ enabled: true, transfersReady: true, constructions: 1 });
+  });
+
   it("a warm-up answers the identical search; a different search drops a warm-up that has not started", async () => {
     const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
     expect(await router.arriveBy!.warm(INPUT)).toBe("ran");
@@ -663,6 +899,116 @@ describe("buildPtRouter in an opt-in build", () => {
     expect(owners[1]!.received.map((r) => r.op)).toEqual(["init", "setArriveByEnabled", "arriveByWarm", "arriveByCancelWarm",
       "arriveBy", "arriveBy", "arriveBy", "arriveBy"]);
     expect(FakeProbe.constructed).toBe(2);
+  });
+
+  it("keeps a responsive owner past the request timeout", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    vi.useFakeTimers();
+    try {
+      const first = channel.search(INPUT).done;
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(first).resolves.toMatchObject({ status: "complete" });
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(channel.isAlive()).toBe(true);
+      expect(owners[0]!.terminated).toBe(false);
+      const second = channel.search(INPUT).done;
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(second).resolves.toMatchObject({ status: "complete" });
+    } finally { vi.useRealTimers(); router.free(); }
+  });
+
+  it("retires a silent active owner request without cancelling the forward router", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveBy") { worker.received.push(request); return; }
+      post(request, transfer);
+    });
+    vi.useFakeTimers();
+    try {
+      const active = channel.search(INPUT);
+      const settled = vi.fn();
+      void active.done.then(settled);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(settled).not.toHaveBeenCalled();
+      expect(channel.isAlive()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledOnce();
+      expect(worker.terminated).toBe(true);
+      expect(channel.isAlive()).toBe(false);
+      expect(router.isAlive()).toBe(true);
+    } finally { vi.useRealTimers(); router.free(); }
+  });
+
+  it("retires the silent owner when a posted search is cancelled, without retiring the forward router", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const terminate = vi.spyOn(worker, "terminate");
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveBy" || (request.op as string) === "cancel") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const first = channel.search(INPUT);
+    const settled = vi.fn();
+    void first.done.then(settled);
+    await vi.waitFor(() => expect(worker.received.some(r => r.op === "arriveBy")).toBe(true));
+    vi.useFakeTimers();
+    try {
+      first.cancel();
+      const replacement = channel.search(INPUT);
+      void replacement.done.then(settled);
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(channel.isAlive()).toBe(false);
+      expect(settled).toHaveBeenCalledTimes(2);
+      expect(router.isAlive()).toBe(true);
+      expect(await router.plan(query)).toEqual(["normal"]);
+      router.free();
+      expect(terminate).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps a responsive owner alive after a retired reply drains", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const deliver = worker.onmessage!;
+    let release: (() => void) | undefined;
+    worker.onmessage = event => {
+      if (!release) release = () => deliver(event);
+      else deliver(event);
+    };
+    const first = channel.search(INPUT);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    vi.useFakeTimers();
+    try {
+      first.cancel();
+      release!();
+      await expect(first.done).resolves.toMatchObject({ status: "cancelled" });
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(worker.terminated).toBe(false);
+      expect(channel.isAlive()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      worker.onmessage = deliver;
+    }
+    await expect(channel.search(INPUT).done).resolves.toMatchObject({ status: "complete" });
+    expect(owners).toHaveLength(1);
   });
 
   it("an owner worker that dies fails arrive-by typed and leaves the router alive", async () => {
@@ -689,6 +1035,110 @@ describe("buildPtRouter in an opt-in build", () => {
     if (change === "free") router.free();
     expect(updates.at(-1)).toMatchObject({ status: "failed", options: [], failure: { code: "InputChanged" } });
     await pending;
+  });
+
+  it("settles silent speculative warm-up when its matching applied search is cancelled", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveByWarm" || request.op === "arriveByCancelWarm") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const warm = channel.warm(INPUT);
+    const original = channel.search(INPUT);
+    await vi.waitFor(() => expect(worker.received.some(r => r.op === "arriveByWarm")).toBe(true));
+    vi.useFakeTimers();
+    try {
+      original.cancel();
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      expect(worker.received.filter(r => r.op === "arriveByCancelWarm")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(await warm).toBe("dropped");
+      expect(await original.done).toMatchObject({ status: "cancelled" });
+      expect(router.isAlive()).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("settles a missing warm reply when the FIFO cancellation acknowledgement arrives", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const deliver = worker.onmessage!;
+    let held = false;
+    worker.onmessage = event => {
+      if (!held) { held = true; return; }
+      deliver(event);
+    };
+    const warm = channel.warm(INPUT);
+    const original = channel.search(INPUT);
+    const settled = vi.fn();
+    void original.done.then(settled);
+    await vi.waitFor(() => expect(held).toBe(true));
+    original.cancel();
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+    expect(await warm).toBe("dropped");
+    expect(await original.done).toMatchObject({ status: "cancelled" });
+    expect(worker.terminated).toBe(false);
+    expect(await channel.search(INPUT).done).toMatchObject({ status: "complete", latestSource: "request" });
+  });
+
+  it("bounds owner drain on free even when a non-search operation never answers", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const post = worker.postMessage.bind(worker);
+    vi.spyOn(worker, "postMessage").mockImplementation((request, transfer) => {
+      if (request.op === "arriveByWarm") {
+        worker.received.push(request);
+        return;
+      }
+      post(request, transfer);
+    });
+    const warm = channel.warm(INPUT);
+    await vi.waitFor(() => expect(worker.received.some(r => r.op === "arriveByWarm")).toBe(true));
+    vi.useFakeTimers();
+    try {
+      router.free();
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(await warm).toBe("dropped");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("drains a responsive warm-up on free before the guard and terminates only once", async () => {
+    const router = await buildPtRouter(new Uint8Array([1]), "vilnius");
+    const channel = router.arriveBy!;
+    await channel.setEnabled(true);
+    const worker = owners[0]!;
+    const terminate = vi.spyOn(worker, "terminate");
+    const deliver = worker.onmessage!;
+    let release: (() => void) | undefined;
+    worker.onmessage = event => { release = () => deliver(event); };
+    const warm = channel.warm(INPUT);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    vi.useFakeTimers();
+    try {
+      router.free();
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(worker.terminated).toBe(false);
+      release!();
+      expect(await warm).toBe("dropped");
+      expect(terminate).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(terminate).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it("free stops both workers; without a city there is no owner worker", async () => {

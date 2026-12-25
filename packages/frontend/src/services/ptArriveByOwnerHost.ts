@@ -24,7 +24,7 @@ export type ArriveByOwnerWorkerRequest =
   | { id: number; op: "arriveBy"; request: ArriveByOwnerRequest }
   /** H72 warm-up: bound to the generation current when it runs. Dropped if
    * any request has arrived behind it by then; otherwise it builds the owner,
-   * and drops its query if a request arrived during that. */
+   * and drops its query if a request arrived during construction or the reverse scan. */
   | { id: number; op: "arriveByWarm"; request: Omit<ArriveByOwnerRequest, "generation"> }
   /** Does nothing itself. Arriving behind a warm-up that has not started, it
    * drops that warm-up, like any other request. */
@@ -62,13 +62,14 @@ function withConstruction(outcome: ArriveByOwnerOutcome, built: Readonly<ArriveB
  */
 export function createArriveByOwnerHost(
   feature: Pick<ArriveByFeature, "attach" | "load">,
-): (req: ArriveByOwnerWorkerRequest) => Promise<ArriveByOwnerWorkerReply> {
+) {
   let owner: ArriveByWorkerOwner | null = null;
   let attachError: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   // Requests received but not started. A warm-up checks it when its turn
   // comes, so it never delays a request that arrived after it.
   let waiting = 0;
+  const active = new Map<number, { cancelled: boolean }>();
 
   const attached = (): ArriveByWorkerOwner => {
     if (!owner) throw new Error(attachError ?? "arrive-by owner is not attached");
@@ -104,7 +105,10 @@ export function createArriveByOwnerHost(
         return o.setEnabled(req.enabled);
       }
       case "arriveBy":
-        return attached().run(req.request);
+        return attached().runWithCheckpoints(req.request, async () => {
+          await yieldToMessages();
+          return active.get(req.id)?.cancelled ?? false;
+        });
       case "arriveByWarm": {
         const o = attached();
         if (waiting > 0) return { dropped: true, constructed: false } satisfies ArriveByWarmReply;
@@ -115,14 +119,22 @@ export function createArriveByOwnerHost(
         if (!built.ok) return { dropped: false, request, outcome: built } satisfies ArriveByWarmReply;
         await yieldToMessages();
         if (waiting > 0) return { dropped: true, constructed: true } satisfies ArriveByWarmReply;
-        return { dropped: false, request, outcome: withConstruction(o.run(request), built.marks) } satisfies ArriveByWarmReply;
+        const outcome = await o.runWithCheckpoints(request, async () => {
+          await yieldToMessages();
+          return waiting > 0;
+        });
+        if (!outcome.ok && outcome.failure.code === "Cancelled") {
+          return { dropped: true, constructed: true } satisfies ArriveByWarmReply;
+        }
+        return { dropped: false, request, outcome: withConstruction(outcome, built.marks) } satisfies ArriveByWarmReply;
       }
       case "arriveByCancelWarm":
         return undefined;
     }
   }
 
-  return (req) => {
+  const dispatch = (req: ArriveByOwnerWorkerRequest) => {
+    if (req.op === "arriveBy") active.set(req.id, { cancelled: false });
     waiting++;
     const reply = queue.then(async (): Promise<ArriveByOwnerWorkerReply> => {
       waiting--;
@@ -131,9 +143,17 @@ export function createArriveByOwnerHost(
         return value === undefined ? { id: req.id, ok: true } : { id: req.id, ok: true, value };
       } catch (err) {
         return { id: req.id, ok: false, error: errorText(err) };
+      } finally {
+        if (req.op === "arriveBy") active.delete(req.id);
       }
     });
     queue = reply;
     return reply;
   };
+  return Object.assign(dispatch, {
+    cancel(id: number) {
+      const state = active.get(id);
+      if (state) state.cancelled = true;
+    },
+  });
 }

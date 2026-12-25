@@ -5,6 +5,7 @@ import { useCityStore } from "../../stores/cityStore.ts";
 import { useGtfsDataStore } from "../../stores/gtfsDataStore.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
 import type { PtRouterHandle } from "../../services/raptorWasm.ts";
+import { SearchOrchestrator } from "../../services/searchOrchestrator.ts";
 import type { RaptorIndex } from "../../services/raptorIndex.ts";
 import { WHEELCHAIR_WALK_SPEED_MPS } from "@pt/shared/constants";
 import { prepareArriveBy } from "./arriveByQuery.ts";
@@ -59,7 +60,7 @@ describe("prepareArriveBy", () => {
   it("builds the early-4h scope for the deadline from the planner's stops and settings", async () => {
     const deadline = Date.parse("2026-10-12T10:00:00+03:00");
     const result = await prepareArriveBy(ORIGIN, DEST, deadline, router);
-    expect(router.resolveTime).toHaveBeenCalledWith(deadline / 1000 - 4 * 3600);
+    expect(router.resolveTime).toHaveBeenCalledWith(deadline / 1000 - 4 * 3600, undefined, undefined);
     expect(result.kind).toBe("ready");
     if (result.kind !== "ready") return;
     const { input, stops, origin, destination } = result.prepared;
@@ -102,6 +103,23 @@ describe("prepareArriveBy", () => {
     expect(d).toMatchObject({ caller: "results", stops: 2 });
     const times = [d.start, d.stopsRead, d.reachable, d.resolveTime, d.lookup, marks[0]!.startTime] as number[];
     expect(times).toEqual([...times].sort((a, b) => a - b));
+  });
+
+  it("does not resolve service time when retired during endpoint reach", async () => {
+    const retired = new Error("Arrive By search retired");
+    let active = true;
+    const reachableStops = SearchOrchestrator.prototype.reachableStops;
+    vi.spyOn(SearchOrchestrator.prototype, "reachableStops").mockImplementation(async function (this: SearchOrchestrator, query) {
+      const stops = await reachableStops.call(this, query);
+      active = false;
+      return stops;
+    });
+    const result = prepareArriveBy(ORIGIN, DEST, Date.now() + 3_600_000, router, "apply", () => {
+      if (!active) throw retired;
+    });
+
+    await expect(result).rejects.toBe(retired);
+    expect(router.resolveTime).not.toHaveBeenCalled();
   });
 
   it("reports endpoints with no reachable stop and does not resolve the time", async () => {

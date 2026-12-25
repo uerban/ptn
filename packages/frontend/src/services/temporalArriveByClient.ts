@@ -6,9 +6,9 @@
  * A search runs four bounded requests: the latest with the H58 reverse scan, then fastest on the full
  * window, then fewest transfers and least walking with the H81 reverse scan.
  * The later three use the walking and transfer bounds. The fastest search
- * stops where the latest winner's duration proves it can (H86). The owner worker is
- * serial and a running request cannot be stopped (H61), so cancelling
- * suppresses delivery and later posts, not work already running.
+ * stops where the latest winner's duration proves it can (H86). The owner worker
+ * is serial. A posted stage can observe cancellation before preparation, between
+ * synchronous planner calls. The client also suppresses retired replies and posts.
  *
  * Times are GTFS `Time` in one service day's frame: seconds from noon minus
  * 12h, so a frame is linear in elapsed time across DST and past 24:00.
@@ -33,9 +33,10 @@ export type ArriveByWireRequest =
   | { op: "arriveByCancelWarm" };
 /** Resolves to the reply value; rejects when the worker answers with an error
  * or cannot answer (freed, crashed). */
-export type ArriveByCall = (req: ArriveByWireRequest) => Promise<unknown>;
+export type ArriveByCall = (req: ArriveByWireRequest, signal?: AbortSignal) => Promise<unknown>;
 
 export interface ArriveBySearchInput {
+  readonly objective?: "closest-arrival";
   readonly scope: ArriveByMovementScope;
   readonly mobilityProfile: ArriveByOwnerRequest["mobilityProfile"];
   /** GTFS route types, as the normal planner's `excludedModes`. */
@@ -74,15 +75,19 @@ export interface ArriveBySearch {
 export type ArriveByWarmResult = "ran" | "failed" | "dropped" | "constructed" | "skipped";
 
 export interface ArriveByChannel {
+  /** Whether the transport can still accept requests. */
+  isAlive(): boolean;
   /** The owner state the worker last reported; null before any report. */
   state(): ArriveByOwnerState | null;
   setEnabled(enabled: boolean): Promise<ArriveByOwnerState>;
-  /** H72: start the owner on arrive-by intent with the likely query. */
-  warm(input: ArriveBySearchInput): Promise<ArriveByWarmResult>;
+  /** H72: warm the likely query. The signal retires only unclaimed speculation. */
+  warm(input: ArriveBySearchInput, signal?: AbortSignal): Promise<ArriveByWarmResult>;
   /** Starts a search and cancels the previous one. */
   search(input: ArriveBySearchInput, onUpdate?: (state: ArriveBySearchState) => void): ArriveBySearch;
   /** The link passes each transfer update's owner state here. */
   observeTransfers(value: unknown): void;
+  /** Release idle owner memory while preserving the router and its exact inputs. */
+  releaseIdle(): boolean;
   /** Immediately revoke displayed/in-flight certificates, before a queued worker update. */
   invalidateInputs(): void;
 }
@@ -126,7 +131,7 @@ const LATER: readonly Stage[] = [
   { goal: "least-walking", latestStage: "reverse-scan", walkingTransferBounds: true },
 ];
 
-function body(input: ArriveBySearchInput, stage: Stage): Omit<ArriveByOwnerRequest, "generation"> {
+function body(input: ArriveBySearchInput, stage: Pick<ArriveByOwnerRequest, "goal" | "latestStage" | "walkingTransferBounds">): Omit<ArriveByOwnerRequest, "generation"> {
   const s = input.scope;
   return {
     scope: {
@@ -143,12 +148,9 @@ function body(input: ArriveBySearchInput, stage: Stage): Omit<ArriveByOwnerReque
   };
 }
 
-/** Field order is fixed here, so equal requests give equal keys. */
+/** Normalize the reply with the same field order and stop snapshots as the request. */
 function requestKey(r: ArriveByOwnerRequest): string {
-  const s = r.scope;
-  return JSON.stringify([r.generation, r.goal, r.latestStage, r.prefixPolicy, r.walkingTransferBounds, r.durationBound, r.mobilityProfile, r.excludedModes, r.excludedRouteIds ?? [],
-    r.walkSpeedMps, r.minTransferSecs, s.serviceDate, s.windowStart, s.windowEnd, s.arrivalDeadline, s.maxRounds,
-    s.entryStops.map((x) => [x.stopId, x.walkSecs]), s.exitStops.map((x) => [x.stopId, x.walkSecs])]);
+  return JSON.stringify([r.generation, { ...body(r, r), prefixPolicy: r.prefixPolicy, durationBound: r.durationBound }]);
 }
 
 function isState(value: unknown): value is ArriveByOwnerState {
@@ -192,15 +194,16 @@ function mergeStages(byGoal: ReadonlyMap<ArriveBySelector, readonly ArriveByJour
     Object.freeze({ journey, selectors: Object.freeze(selectors) })));
 }
 
-export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
+export function createArriveByChannel(call: ArriveByCall, isAlive = () => true, releaseOwner = () => false): ArriveByChannel {
   let current: ArriveByOwnerState | null = null;
   let enabling: Promise<ArriveByOwnerState> | null = null;
   // One successful warm-up result, used once by an identical request.
   let warmed: { key: string; body: string; outcome: ArriveByOwnerOutcome } | null = null;
   let warming: { body: string; promise: Promise<ArriveByWarmResult> } | null = null;
-  let active: { cancel(): void; invalidateContext(): void } | null = null;
+  let active: { cancel(retireSpeculative?: boolean): void; invalidateContext(inputsChanged?: boolean): void } | null = null;
   let displayed: { invalidate(): void; invalidateContext(): void } | null = null;
-  let contextRevision = 0;
+  let warmRevision = 0;
+  let stageTail: Promise<void> = Promise.resolve();
 
   const observe = (state: ArriveByOwnerState): void => {
     if (current && state.generation < current.generation) return;
@@ -224,25 +227,39 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
     return enabling;
   };
 
-  const run = async (request: ArriveByOwnerRequest): Promise<ArriveByOwnerOutcome> => {
+  const run = async (request: ArriveByOwnerRequest, signal: AbortSignal): Promise<ArriveByOwnerOutcome> => {
+    // Keep a waiting stage on the page until the posted stage settles, so a
+    // superseded query cannot enter the owner's synchronous scan queue.
+    const pending = stageTail.then(() => {
+      if (signal.aborted) throw new Error("Arrive By search retired");
+      return call({ op: "arriveBy", request }, signal);
+    });
+    stageTail = pending.then(() => {}, () => {});
     let value: unknown;
-    try { value = await call({ op: "arriveBy", request }); }
+    try { value = await pending; }
     catch (err) { throw new SearchFailure({ stage: "transport", code: "WorkerUnavailable", message: message(err) }); }
     if (!isOutcome(value)) throw new SearchFailure({ stage: "contract", code: "InvalidOwnerReply", message: "invalid arrive-by reply" });
     observe(value.state);
     return value;
   };
 
-  const warm = (input: ArriveBySearchInput): Promise<ArriveByWarmResult> => {
-    const revision = contextRevision;
+  const retireWarm = (): void => {
+    warmRevision++;
+    if (!warming) return;
+    warming = null;
+    void call({ op: "arriveByCancelWarm" }).catch(() => {});
+  };
+
+  const warm = (input: ArriveBySearchInput, signal?: AbortSignal): Promise<ArriveByWarmResult> => {
+    const revision = warmRevision;
     const stageBody = body(input, LATEST);
     const bodyKey = JSON.stringify(stageBody);
-    if (active || warming?.body === bodyKey || warmed?.body === bodyKey) return Promise.resolve("skipped");
+    if (signal?.aborted || active || warming?.body === bodyKey || warmed?.body === bodyKey) return Promise.resolve("skipped");
     // Post the enable and the warm-up back to back: the warm-up waits for the
     // enable in the worker queue, where a later request can still drop it.
     ensureEnabled().catch(() => {});
     const promise = call({ op: "arriveByWarm", request: stageBody }).then((value): ArriveByWarmResult => {
-      if (revision !== contextRevision) return "dropped";
+      if (revision !== warmRevision) return "dropped";
       const reply = value as ArriveByWarmReply | null;
       if (reply?.dropped === true) return reply.constructed === true ? "constructed" : "dropped";
       if (reply?.dropped !== false || !isOutcome(reply.outcome)) return "failed";
@@ -250,23 +267,28 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
       if (!reply.outcome.ok) return "failed";
       warmed = { key: requestKey(reply.request), body: bodyKey, outcome: reply.outcome };
       return "ran";
-    }, (): ArriveByWarmResult => "failed");
+    }, (): ArriveByWarmResult => revision === warmRevision ? "failed" : "dropped");
     const entry = { body: bodyKey, promise };
     warming = entry;
-    void promise.then(() => { if (warming === entry) warming = null; });
+    const abort = () => { if (warming === entry && !active) retireWarm(); };
+    signal?.addEventListener("abort", abort, { once: true });
+    void promise.then(() => {
+      signal?.removeEventListener("abort", abort);
+      if (warming === entry) warming = null;
+    });
     return promise;
   };
 
   const search = (input: ArriveBySearchInput, onUpdate?: (state: ArriveBySearchState) => void): ArriveBySearch => {
     // Both stages share a copied input snapshot, even if a caller mutates its input.
+    const closest = input.objective === "closest-arrival";
     const latestBody = body(input, LATEST);
+    const bodyKey = JSON.stringify(latestBody);
     displayed?.invalidate(); displayed = null;
-    active?.cancel();
-    // A warm-up for another query that has not started yet yields to this
-    // search instead of running first (one that has started cannot stop).
-    if (warming && warming.body !== JSON.stringify(latestBody)) {
-      void call({ op: "arriveByCancelWarm" }).catch(() => {});
-    }
+    active?.cancel(false);
+    // A warm-up for another query yields at its next ownership checkpoint.
+    if (warming && (closest || warming.body !== bodyKey)) retireWarm();
+    const cancellation = new AbortController();
     let cancelled = false, terminal = false;
     let certifiedLatest: readonly ArriveByJourneyOption[] = [];
     let requestGeneration: number | null = null;
@@ -291,37 +313,29 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
       return state;
     };
     const handle = {
-      invalidateContext(): void {
-        if (cancelled || requestGeneration === null) return;
+      invalidateContext(inputsChanged = false): void {
+        // An owner-generation change only affects a query that acquired a
+        // generation. Rider input changes also retire a query awaiting enable.
+        if (cancelled || (!inputsChanged && requestGeneration === null)) return;
         cancelled = true;
+        cancellation.abort();
         certifiedLatest = [];
         emit(snapshot("failed", [], { stage: "availability", code: "InputChanged", message: "Routing context changed; search again." }));
       },
       invalidate(): void {
         if (cancelled) return;
         cancelled = true;
+        cancellation.abort();
         certifiedLatest = [];
         emit(snapshot("cancelled"));
       },
-      cancel(): void {
+      cancel(retireSpeculative = true): void {
         if (cancelled || (terminal && last.status !== "limited")) return;
+        if (retireSpeculative) retireWarm();
         handle.invalidate();
       },
     };
     active = handle;
-
-    const latestOutcome = async (request: ArriveByOwnerRequest): Promise<ArriveByOwnerOutcome> => {
-      const key = requestKey(request);
-      // An identical warm-up still in flight answers this request instead of
-      // a second one queued behind it.
-      if (warmed?.key !== key && warming?.body === JSON.stringify(latestBody)) await warming.promise;
-      if (warmed?.key === key) {
-        const hit = warmed.outcome; warmed = null; latestSource = "warm-up";
-        return hit;
-      }
-      latestSource = "request";
-      return run(request);
-    };
 
     const done = (async (): Promise<ArriveBySearchState> => {
       emit(last);
@@ -332,8 +346,25 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
         if (cancelled) return last;
         const generation = state.generation;
         requestGeneration = generation;
+        if (closest) {
+          const reply = await run({ generation, ...latestBody, goal: "closest-arrival", latestStage: "full-window" }, cancellation.signal);
+          if (cancelled) return last;
+          if (!reply.ok) throw new SearchFailure(reply.failure);
+          if (reply.state.generation !== generation || current?.generation !== generation || reply.options.length > 1) {
+            throw new SearchFailure({ stage: "contract", code: "InvalidOwnerReply", message: "closest-arrival reply does not match its request" });
+          }
+          marks.complete = now();
+          return emit(snapshot("complete", reply.options));
+        }
         const latestRequest = { generation, ...latestBody };
-        const latest = await latestOutcome(latestRequest);
+        const key = requestKey(latestRequest);
+        // An identical warm-up still in flight can answer this request.
+        if (warmed?.key !== key && warming?.body === bodyKey) await warming.promise;
+        if (cancelled) return last;
+        const hit = warmed?.key === key ? warmed.outcome : null;
+        if (hit) warmed = null;
+        latestSource = hit ? "warm-up" : "request";
+        const latest = hit ?? await run(latestRequest, cancellation.signal);
         if (cancelled) return last;
         ownerMarks["latest-departure"] = latest.marks; latestScan = latest.latestScan;
         if (!latest.ok) throw new SearchFailure(latest.failure);
@@ -351,7 +382,7 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
         for (const stage of LATER) {
           if (cancelled) return last;
           const durationBound = stage.goal === "fastest" ? latestPoint.arrivalSecs - latestPoint.departureSecs : null;
-          const reply = await run({ generation, ...latestBody, ...stage, durationBound });
+          const reply = await run({ generation, ...latestBody, ...stage, durationBound }, cancellation.signal);
           if (cancelled) return last;
           ownerMarks[stage.goal] = reply.marks;
           if (stage.goal === "fewest-transfers" || stage.goal === "least-walking") selectorScans[stage.goal] = reply.latestScan;
@@ -379,16 +410,26 @@ export function createArriveByChannel(call: ArriveByCall): ArriveByChannel {
   };
 
   return {
+    isAlive,
     state: () => current,
     setEnabled,
     warm,
     search,
+    releaseIdle(): boolean {
+      if (active || warming || enabling || !releaseOwner()) return false;
+      warmed = null;
+      current = null;
+      return true;
+    },
     observeTransfers(value: unknown): void { if (isState(value)) observe(value); },
     invalidateInputs(): void {
-      contextRevision++;
       warmed = null;
-      displayed?.invalidateContext(); displayed = null;
-      active?.invalidateContext();
+      retireWarm();
+      const previousDisplay = displayed;
+      const previousSearch = active;
+      displayed = null;
+      previousDisplay?.invalidateContext();
+      previousSearch?.invalidateContext(true);
     },
   };
 }

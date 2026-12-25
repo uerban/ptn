@@ -3,6 +3,7 @@
 //! transfer rule or pedestrian routing is implemented at this boundary.
 //! GTFS: https://gtfs.org/documentation/schedule/reference/#transferstxt
 
+use js_sys::futures as wasm_bindgen_futures;
 use pt_core::engine::temporal_probe::r3::{ProfileObjectives, R3Point, R3TransitWitness};
 use pt_core::engine::temporal_probe::trip_based::*;
 use pt_core::{PatternMode, Reader, Transfers};
@@ -131,6 +132,8 @@ enum Traversal {
     Fifo,
     #[serde(rename = "arrival-first")]
     ArrivalFirst,
+    #[serde(rename = "latest-arrival")]
+    LatestArrival,
     #[serde(rename = "guided")]
     Guided,
 }
@@ -139,6 +142,7 @@ impl Traversal {
         match self {
             Self::Fifo => "fifo",
             Self::ArrivalFirst => "arrival-first",
+            Self::LatestArrival => "latest-arrival",
             Self::Guided => "guided",
         }
     }
@@ -353,6 +357,7 @@ impl Options {
         r.traversal = match self.traversal {
             Traversal::Fifo => DeadlineTraversal::Fifo,
             Traversal::ArrivalFirst => DeadlineTraversal::ArrivalFirst,
+            Traversal::LatestArrival => DeadlineTraversal::LatestArrival,
             Traversal::Guided => DeadlineTraversal::Guided,
         };
         r.static_bound = self.static_bound;
@@ -374,6 +379,7 @@ impl Options {
 #[wasm_bindgen]
 pub struct TemporalDeadlineProbe {
     session: DeadlineSession,
+    objective: Objective,
     validation: Option<Validation>,
     lookup: Lookup,
     traversal: Traversal,
@@ -495,6 +501,16 @@ impl From<&R3TransitWitness> for WitnessWire {
         }
     }
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LatestArrivalWire {
+    scope: &'static str,
+    complete: bool,
+    requested_window: [i64; 2],
+    arrival_deadline: i64,
+    journey: Option<journey::JourneyWire>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PointWire {
@@ -920,6 +936,7 @@ impl TemporalDeadlineProbe {
         .map_err(|e| JsError::new(&format!("deadline index: {e:?}")))?;
         Ok(Self {
             session,
+            objective: Objective::default(),
             validation: None,
             lookup: Lookup::Fast,
             traversal: Traversal::Fifo,
@@ -1062,6 +1079,7 @@ impl TemporalDeadlineProbe {
                 return Err(JsError::new(&error.to_string()).into());
             }
         };
+        self.objective = options.objective;
         self.validation = Some(options.validation);
         self.lookup = options.lookup;
         self.traversal = options.traversal;
@@ -1079,6 +1097,107 @@ impl TemporalDeadlineProbe {
     /// Includes binding/setup, exact search, and JS projection. The external
     /// harness measures the whole call, not only these internal core phases.
     pub fn run(&self) -> Result<JsValue, JsError> {
+        if matches!(self.traversal, Traversal::LatestArrival) {
+            return Err(JsError::new(
+                "use run_latest_arrival_bucket for latest arrival",
+            ));
+        }
+        self.run_profile_diagnostic()
+    }
+
+    /// Complete only for the closest feasible destination-arrival bucket.
+    pub fn run_latest_arrival_bucket(&self) -> Result<JsValue, JsValue> {
+        if !matches!(self.traversal, Traversal::LatestArrival) {
+            return Err(JsError::new("latest arrival traversal is not prepared").into());
+        }
+        let (complete, window, arrival_deadline, movement) = match self.objective {
+            Objective::M4 => {
+                let result = self
+                    .session
+                    .run_closest_arrival_winner_journey()
+                    .map_err(|e| failure::query(e, true))?;
+                (
+                    result.search.complete,
+                    result.search.window,
+                    result.search.arrival_deadline,
+                    result.journey,
+                )
+            }
+            Objective::R3 => {
+                let (result, movement, _) = self
+                    .session
+                    .run_latest_arrival_journey()
+                    .map_err(|e| failure::query(e, true))?;
+                (
+                    result.complete,
+                    result.window,
+                    result.arrival_deadline,
+                    movement,
+                )
+            }
+        };
+        self.latest_arrival_output(complete, window, arrival_deadline, movement)
+    }
+
+    pub async fn run_latest_arrival_bucket_interruptible(
+        &self,
+        check: js_sys::Function,
+    ) -> Result<JsValue, JsValue> {
+        if !matches!(self.traversal, Traversal::LatestArrival)
+            || !matches!(self.objective, Objective::M4)
+        {
+            return Err(JsError::new(
+                "interruptible closest arrival requires M4 latest arrival traversal",
+            )
+            .into());
+        }
+        let validation = self
+            .validation
+            .ok_or_else(|| JsError::new("deadline request is not prepared"))?;
+        let result = self
+            .session
+            .run_preference_journey_interruptible(
+                DeadlinePreference::LatestDeparture,
+                DeadlineSuffixPruning::RowPrefix,
+                matches!(validation, Validation::Checked),
+                true,
+                |_| {},
+                || Box::pin(cancellation_check(&check)),
+            )
+            .await
+            .map_err(|e| failure::query(e, true))?;
+        self.latest_arrival_output(
+            result.search.complete,
+            result.search.window,
+            result.search.arrival_deadline,
+            result.journey,
+        )
+    }
+
+    fn latest_arrival_output(
+        &self,
+        complete: bool,
+        window: core::ops::Range<i64>,
+        arrival_deadline: i64,
+        movement: Option<DeadlineJourney>,
+    ) -> Result<JsValue, JsValue> {
+        let journey = movement
+            .as_ref()
+            .map(|j| journey::project_one(self.session.reader(), j))
+            .transpose()
+            .map_err(|e| JsError::new(&e))?;
+        let wire = LatestArrivalWire {
+            scope: "deadline-latest-arrival-bucket-experiment",
+            complete,
+            requested_window: [window.start, window.end],
+            arrival_deadline,
+            journey,
+        };
+        wire.serialize(&serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true))
+            .map_err(|e| JsError::new(&format!("latest arrival output: {e}")).into())
+    }
+
+    fn run_profile_diagnostic(&self) -> Result<JsValue, JsError> {
         if self.prefix_mode.is_some() {
             return Err(JsError::new("prefix experiment requires run_winners"));
         }
@@ -1154,6 +1273,16 @@ impl TemporalDeadlineProbe {
     /// remain unchanged. Any projection exhaustion fails the entire call.
     pub fn run_winner_journeys(&self, goal: &str, suffix: &str) -> Result<JsValue, JsValue> {
         self.winner_output(goal, suffix, true)
+    }
+
+    pub async fn run_winner_journeys_interruptible(
+        &self,
+        goal: String,
+        suffix: String,
+        check: js_sys::Function,
+    ) -> Result<JsValue, JsValue> {
+        self.winner_output_async(&goal, &suffix, true, Some(&check))
+            .await
     }
 
     /// H70, experimental and opt-in: build and hold the catalogue for
@@ -1347,12 +1476,47 @@ impl TemporalDeadlineProbe {
     }
 }
 
+async fn cancellation_check(check: &js_sys::Function) -> Result<bool, pt_core::EngineError> {
+    let pending = check
+        .call0(&JsValue::UNDEFINED)
+        .map_err(|_| pt_core::EngineError::Aborted)?;
+    if let Some(cancelled) = pending.as_bool() {
+        return Ok(cancelled);
+    }
+    let result = js_sys::Promise::resolve(&pending)
+        .await
+        .map_err(|_| pt_core::EngineError::Aborted)?;
+    Ok(result.as_bool() != Some(false))
+}
+
 impl TemporalDeadlineProbe {
     fn winner_output(&self, goal: &str, suffix: &str, movements: bool) -> Result<JsValue, JsValue> {
+        let future = self.winner_output_async(goal, suffix, movements, None);
+        let mut future = core::pin::pin!(future);
+        let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+        match core::future::Future::poll(future.as_mut(), &mut context) {
+            core::task::Poll::Ready(result) => result,
+            core::task::Poll::Pending => unreachable!("synchronous winner has no async callback"),
+        }
+    }
+
+    async fn winner_output_async(
+        &self,
+        goal: &str,
+        suffix: &str,
+        movements: bool,
+        check: Option<&js_sys::Function>,
+    ) -> Result<JsValue, JsValue> {
+        if matches!(self.traversal, Traversal::LatestArrival) {
+            return Err(JsError::new("latest arrival traversal requires diagnostic run").into());
+        }
         let validation = self
             .validation
             .ok_or_else(|| JsError::new("deadline request is not prepared"))?;
         let preference = winner_goal(goal).map_err(|e| JsError::new(&e))?;
+        if check.is_some() && preference.is_none() {
+            return Err(JsError::new("interruptible winner requires a single selector").into());
+        }
         let pruning = winner_suffix(suffix).map_err(|e| JsError::new(&e))?;
         let began = now();
         let mut prepared = 0.0;
@@ -1366,13 +1530,26 @@ impl TemporalDeadlineProbe {
             preference
         {
             let r = if movements {
-                let r = match validation {
-                    Validation::Checked => self
-                        .session
-                        .run_preference_journey_checked_with_phases(p, pruning, observe),
-                    Validation::Session => self
-                        .session
-                        .run_preference_journey_with_phases(p, pruning, observe),
+                let r = if let Some(check) = check {
+                    self.session
+                        .run_preference_journey_interruptible(
+                            p,
+                            pruning,
+                            matches!(validation, Validation::Checked),
+                            false,
+                            observe,
+                            || Box::pin(cancellation_check(check)),
+                        )
+                        .await
+                } else {
+                    match validation {
+                        Validation::Checked => self
+                            .session
+                            .run_preference_journey_checked_with_phases(p, pruning, observe),
+                        Validation::Session => self
+                            .session
+                            .run_preference_journey_with_phases(p, pruning, observe),
+                    }
                 }
                 .map_err(|e| failure::query(e, true))?;
                 movement = Some(journey::Projection::single(p, r.journey, r.projection));

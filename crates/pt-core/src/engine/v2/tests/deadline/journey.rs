@@ -223,8 +223,100 @@ fn check(net: &Net, q: &Query, window: core::ops::Range<i64>, deadline: i64) -> 
                 assert_movement(net, q, &index, j);
             }
         }
+        let mut closest = cfg.clone();
+        closest.traversal = DeadlineTraversal::LatestArrival;
+        owner.prepare(q.clone(), closest).unwrap();
+        let (bucket, reference, _) = owner.run_latest_arrival_journey().unwrap();
+        let selected = owner.run_closest_arrival_winner_journey().unwrap();
+        assert_eq!(selected.journey, reference);
+        assert_eq!(
+            selected.search.winner,
+            DeadlinePreference::LatestDeparture.from_m4_points(&bucket.points)
+        );
+        assert!(selected.projection.aggregate_stop_work <= cfg.max_stop_scans);
+        assert!(selected.projection.aggregate_lookup_work <= cfg.max_lookup_work);
+        if let Some(j) = &selected.journey {
+            assert_movement(net, q, &index, j);
+        }
     }
     nonempty
+}
+
+#[test]
+fn closest_arrival_winner_matches_full_bucket_and_keeps_canonical_ties() {
+    let mut net = Net::new(4, 6);
+    net.trip(0, &[(0, 900), (3, 1300)]);
+    net.trip(1, &[(0, 1050), (3, 1300)]);
+    net.trip(2, &[(0, 1050), (3, 1300)]);
+    net.trip(3, &[(0, 1100), (3, 1250)]);
+    net.trip(4, &[(0, 1200), (3, 1350)]);
+    net.trip(5, &[(0, 1000), (1, 1080), (3, 1300)]);
+    for mode in [
+        PatternMode::Off,
+        PatternMode::Unbounded,
+        PatternMode::CoveringMerge,
+    ] {
+        let reader = Reader::from_bytes(net.bytes()).unwrap();
+        let index = Index::build(&reader, mode).unwrap();
+        let mut owner = DeadlineSession::new(reader, mode, net.ptft_table()).unwrap();
+        for pruning in [
+            DeadlinePruning::EarliestPrefixAndPoints,
+            DeadlinePruning::EarliestPrefixAndTimetablePoints,
+        ] {
+            for (deadline, expected) in [
+                (1300, Some((1050, 1300))),
+                (1250, Some((1100, 1250))),
+                (899, None),
+            ] {
+                let q = query(0, 3, 800, 4);
+                let mut c = config(800..deadline + 1, deadline);
+                c.pruning = pruning;
+                c.traversal = DeadlineTraversal::LatestArrival;
+                owner.prepare(q.clone(), c).unwrap();
+                let (bucket, reference, _) = owner.run_latest_arrival_journey().unwrap();
+                let selected = owner.run_closest_arrival_winner_journey().unwrap();
+                for checked in [true, false] {
+                    let future = owner.run_preference_journey_interruptible(
+                        DeadlinePreference::LatestDeparture,
+                        DeadlineSuffixPruning::RowPrefix,
+                        checked,
+                        true,
+                        |_| {},
+                        || alloc::boxed::Box::pin(core::future::ready(Ok(false))),
+                    );
+                    let mut future = core::pin::pin!(future);
+                    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+                    let actual = match core::future::Future::poll(future.as_mut(), &mut context) {
+                        core::task::Poll::Ready(result) => result.unwrap(),
+                        core::task::Poll::Pending => {
+                            panic!("ready checkpoint unexpectedly suspended")
+                        }
+                    };
+                    assert_eq!(actual.journey, selected.journey);
+                    assert_eq!(
+                        alloc::format!("{:?}", actual.search),
+                        alloc::format!("{:?}", selected.search)
+                    );
+                }
+                assert!(selected.search.complete);
+                assert_eq!(selected.journey, reference);
+                assert_eq!(
+                    selected.search.winner,
+                    DeadlinePreference::LatestDeparture.from_m4_points(&bucket.points)
+                );
+                assert_eq!(
+                    selected.journey.as_ref().map(|j| (
+                        j.point.origin_departure_secs,
+                        j.point.destination_arrival_secs
+                    )),
+                    expected
+                );
+                if let Some(j) = &selected.journey {
+                    assert_movement(&net, &q, &index, j);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -591,4 +683,52 @@ fn journey_replay_caps_controlled_movement_but_not_caller_egress_at_48_hours() {
     let mut q = query(0, 2, 900, 1);
     q.exit_stops[0].walk_secs = 500;
     assert!(check(&net, &q, 900..901, 900 + ROUTING_HORIZON_SECS + 500));
+}
+
+#[test]
+fn interruptible_deadline_winner_cancels_and_reuses_prepared_owner() {
+    let mut net = Net::new(4, 600);
+    for i in 0..600 {
+        net.trip(i, &[(if i == 599 { 0 } else { 1 }, 900 + i), (3, 1600)]);
+    }
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let mut owner = DeadlineSession::new(reader, PatternMode::Off, net.ptft_table()).unwrap();
+    let mut c = config(800..1601, 1600);
+    c.pruning = DeadlinePruning::None;
+    owner.prepare(query(0, 3, 800, 1), c).unwrap();
+    let preference = DeadlinePreference::LatestDeparture;
+    let suffix = DeadlineSuffixPruning::Off;
+    let baseline = owner.run_preference_journey(preference, suffix).unwrap();
+    let checks = core::cell::Cell::new(0);
+    let run = |cancel| {
+        let future = owner.run_preference_journey_interruptible(
+            preference,
+            suffix,
+            false,
+            false,
+            |_| {},
+            || {
+                checks.set(checks.get() + 1);
+                alloc::boxed::Box::pin(core::future::ready(Ok(cancel && checks.get() == 4)))
+            },
+        );
+        let mut future = core::pin::pin!(future);
+        let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+        match core::future::Future::poll(future.as_mut(), &mut context) {
+            core::task::Poll::Ready(result) => result,
+            core::task::Poll::Pending => panic!("ready checkpoint unexpectedly suspended"),
+        }
+    };
+    assert!(matches!(
+        run(true),
+        Err(DeadlineError::Engine(EngineError::Aborted))
+    ));
+    assert_eq!(checks.get(), 4);
+    let recovered = run(false).unwrap();
+    assert!(checks.get() > 4);
+    assert_eq!(recovered.journey, baseline.journey);
+    assert_eq!(
+        alloc::format!("{:?}", recovered.search),
+        alloc::format!("{:?}", baseline.search)
+    );
 }

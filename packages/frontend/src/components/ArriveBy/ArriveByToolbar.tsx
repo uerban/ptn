@@ -30,18 +30,34 @@ const deviceTz = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 type WarmTrigger = Exclude<ArriveByCaller, "apply">;
 
 /** One warm-up request on the likely query; its outcome is a mark only. */
-async function warmArriveBy(origin: BaseEndpoint, destination: BaseEndpoint, deadlineMs: number,
-  router: PtRouterHandle, trigger: WarmTrigger): Promise<void> {
+function warmArriveBy(origin: BaseEndpoint, destination: BaseEndpoint, deadlineMs: number,
+  router: PtRouterHandle, trigger: WarmTrigger, onDispatch?: () => void): (() => void) | undefined {
   const channel = router.arriveBy;
-  if (!channel) return;
-  try {
-    const prepared = await prepareArriveBy(origin, destination, deadlineMs, router, trigger);
+  const mayWarm = () => document.visibilityState !== "hidden";
+  if (!channel || !mayWarm()) return;
+  const cancellation = new AbortController();
+  let dispatched = false;
+  const onVisibilityChange = () => { if (!mayWarm()) cancellation.abort(); };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  const assertCurrent = () => {
+    cancellation.signal.throwIfAborted();
+  };
+  void (async () => {
+    const prepared = await prepareArriveBy(origin, destination, deadlineMs, router, trigger, assertCurrent, cancellation.signal);
+    assertCurrent();
     if (prepared.kind !== "ready") { markArriveBy(ARRIVE_BY_MARKS.warm, { result: prepared.kind, trigger }); return; }
-    const result = await channel.warm(prepared.prepared.input);
-    markArriveBy(ARRIVE_BY_MARKS.warm, { result, deadlineMs, trigger });
-  } catch (err) {
-    markArriveBy(ARRIVE_BY_MARKS.warm, { result: "error", trigger, message: err instanceof Error ? err.message : String(err) });
-  }
+    dispatched = true;
+    const result = channel.warm(prepared.prepared.input, cancellation.signal);
+    onDispatch?.();
+    markArriveBy(ARRIVE_BY_MARKS.warm, { result: await result, deadlineMs, trigger });
+  })().catch((err: unknown) => {
+    if (!cancellation.signal.aborted) markArriveBy(ARRIVE_BY_MARKS.warm, { result: "error", trigger, message: err instanceof Error ? err.message : String(err) });
+  }).finally(() => {
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+  });
+  // Mode changes can immediately claim a posted warm result for Apply.
+  // Only hiding the page retires an already-posted warm.
+  return () => { if (!dispatched) cancellation.abort(); };
 }
 
 const segmentClass = (active: boolean): string =>
@@ -86,7 +102,7 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
   }, [recommended, recommendedInitial, tz]);
 
   // The list whose query was last warmed (H75), and the list shown now.
-  const warmedList = useRef<{ list: readonly Itinerary[]; deadline: number } | null>(null);
+  const warmedList = useRef<{ list: readonly Itinerary[]; deadline: number; key: string; router: PtRouterHandle } | null>(null);
   const shownList = useRef(recommended);
   shownList.current = recommended;
 
@@ -101,9 +117,10 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
     const deadline = useArriveByUi.getState().defaults[key];
     if (deadline === undefined) return;
     const warmed = warmedList.current;
-    if (warmed && warmed.list === recommended && warmed.deadline === deadline) return;
-    warmedList.current = { list: recommended, deadline };
-    void warmArriveBy(origin, destination, deadline, router, "results");
+    if (warmed?.list === recommended && warmed.deadline === deadline && warmed.key === key && warmed.router === router) return;
+    return warmArriveBy(origin, destination, deadline, router, "results", () => {
+      warmedList.current = { list: recommended, deadline, key, router };
+    });
   }, [mode, recommended, recommendedInitial, origin, destination, router]);
 
   // H72: warm on arrive-by intent (the choice, or that mode restored) once
@@ -114,8 +131,8 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
     const deadline = useArriveByUi.getState().draftMs;
     if (deadline === null) return;
     const warmed = warmedList.current;
-    if (warmed && warmed.list === shownList.current && warmed.deadline === deadline) return;
-    void warmArriveBy(origin, destination, deadline, router, "choice");
+    if (warmed?.list === shownList.current && warmed.deadline === deadline && warmed.key === pairRef.current && warmed.router === router) return;
+    return warmArriveBy(origin, destination, deadline, router, "choice");
   }, [mode, appliedMs, origin, destination, router]);
 
   // Tell Search when the rider changes the departure time (not on first render,
@@ -177,15 +194,15 @@ export function ArriveByToolbar({ origin, destination, recommended, recommendedI
     try { day = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: tz }).format(ms); } catch { /* keep the date */ }
     return `${day} ${wall.time}`;
   };
-  const deadlineMs = appliedMs ?? draftMs;
+  // The chip describes the visible results, which use only the applied deadline.
   // Short visible label; the spoken name starts with "When:" and contains the
   // visible text word for word (label in name), plus the mode where the
   // short label leaves it implicit.
-  const summary = mode === "arrive-by" && deadlineMs !== null
-    ? t("arriveBy.by_short", "By {time}").replace("{time}", clock(deadlineMs))
+  const summary = appliedMs !== null
+    ? t("arriveBy.by_short", "By {time}").replace("{time}", clock(appliedMs))
     : leaveAtMs !== null ? t("arriveBy.leave_short", "Leave {time}").replace("{time}", clock(leaveAtMs))
     : t("arriveBy.now", "Now");
-  const summaryMode = mode === "arrive-by" && deadlineMs !== null
+  const summaryMode = appliedMs !== null
     ? t("arriveBy.arrive_by", "Arrive by")
     : leaveAtMs === null ? t("arriveBy.leave_now", "Leave now") : null;
 
