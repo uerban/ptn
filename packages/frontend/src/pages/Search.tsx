@@ -444,7 +444,7 @@ export function SearchPage() {
   const [mapPickerField, setMapPickerField] = useState<"from" | "to" | null>(null);
   // A removed recent leaves the list and the count at once, not after Undo expires.
   const shownSuggestions = useMemo(
-    () => suggestions.filter((s) => s.kind === "stopGroup" || !s.recent || !hiddenRecents.has(suggestionKey(s))),
+    () => suggestions.filter((s) => !s.recent || !hiddenRecents.has(suggestionKey(s))),
     [suggestions, hiddenRecents],
   );
   const activeQuery = activeField === "from" ? (fromText ?? "") : activeField === "to" ? toText : "";
@@ -1283,10 +1283,11 @@ export function SearchPage() {
   }
 
   function removeRecent(key: string, suggestion: SearchSuggestion) {
-    if (suggestion.kind === "stopGroup") return;
-    const target: RecentTarget = suggestion.kind === "stop"
-      ? { stopId: suggestion.stopId, label: suggestion.name, lat: suggestion.lat, lon: suggestion.lon }
-      : { label: suggestion.label, lat: suggestion.lat, lon: suggestion.lon };
+    const { kind, lat, lon } = suggestion;
+    const label = kind === "geocoded" ? suggestion.label : suggestion.name;
+    const target: RecentTarget = { label, lat, lon };
+    if (kind === "stopGroup") target.stopIds = suggestion.stopIds;
+    if (kind === "stop") target.stopId = suggestion.stopId;
     setHiddenRecents((prev) => new Set(prev).add(key));
     setRecentNotice({
       key,
@@ -1673,7 +1674,7 @@ export function SearchPage() {
               >
                 {suggestions.map((suggestion) => {
                   const key = suggestionKey(suggestion);
-                  const isRecent = suggestion.kind !== "stopGroup" && !!suggestion.recent;
+                  const isRecent = !!suggestion.recent;
                   const notice = recentNotice?.key === key ? (
                     <RecentNotice
                       key={`notice:${key}`}
@@ -1737,9 +1738,9 @@ export function SearchPage() {
                         {/* Badge and subtitle are separate words, not one run —
                             they need a gap or they read as "RECENTPOI". */}
                         {(subtitle ||
-                          (suggestion.kind !== "stopGroup" && suggestion.recent)) && (
+                          suggestion.recent) && (
                           <span className="flex min-w-0 items-center gap-1.5">
-                            {suggestion.kind !== "stopGroup" && suggestion.recent && (
+                            {suggestion.recent && (
                               <span
                                 data-testid="recent-badge"
                                 className="inline-flex shrink-0 items-center text-[0.625rem] text-fg-muted font-medium uppercase tracking-wide"

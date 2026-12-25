@@ -331,6 +331,33 @@ describe("Search.tsx shows recents on empty focus + badges them", () => {
     expect(notice.className).not.toMatch(/sticky|absolute|fixed/);
   });
 
+  it("a recent stop area keeps its badge, its platforms and its remove action", async () => {
+    searchSuggestionsStreamMock.mockImplementation(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (async (_q: string, _city: string, _loc: unknown, _sig: unknown, _provider: unknown, cb: any) => {
+        cb?.onResults?.([{
+          kind: "stopGroup", groupId: "recent:central", name: "Central", stopIds: ["a", "b"], stopCount: 2,
+          lat: 54.7, lon: 25.2, score: 1, recent: { usedAt: 1, usedAsOrigin: false },
+        }]);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      }) as any,
+    );
+    const { getAllByRole, findByRole, getByRole, getByTestId, queryByRole } = render(
+      <MemoryRouter initialEntries={["/search"]}><SearchPage /></MemoryRouter>,
+    );
+    fireEvent.focus(getAllByRole("searchbox")[1]);
+    await findByRole("option", { name: /Central/ });
+    expect(getByTestId("recent-badge")).toBeInTheDocument();
+    fireEvent.click(getByRole("button", { name: "Actions for Central" }));
+    fireEvent.click(getByRole("menuitem", { name: "Remove from recents" }));
+    await waitFor(() => expect(queryByRole("option", { name: /Central/ })).toBeNull());
+    fireEvent.click(getByRole("button", { name: "Undo" }));
+    fireEvent.click(await findByRole("option", { name: /Central/ }));
+    await waitFor(() => expect(recordRecentMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "stopGroup", stopIds: ["a", "b"] }), { usedAsOrigin: false },
+    ));
+  });
+
   it("a suggestion row whose `recent` marker is set renders a 'Recent' badge", async () => {
     const { getAllByRole, findByTestId } = render(
       <MemoryRouter initialEntries={["/search"]}>

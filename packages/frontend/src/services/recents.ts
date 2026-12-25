@@ -321,12 +321,14 @@ export function stopRecentsSweep(): void {
 /** Identifies one surfaced recent row: a stop by id, a place by name, a map point by label and point. */
 export interface RecentTarget {
   stopId?: string;
+  stopIds?: readonly string[];
   label: string;
   lat: number;
   lon: number;
 }
 
 function matchesTarget(ep: BaseEndpoint, target: RecentTarget): boolean {
+  if (target.stopIds) return ep.kind === "stopGroup" && ep.stopIds.length === target.stopIds.length && ep.stopIds.every(id => target.stopIds!.includes(id));
   if (target.stopId !== undefined) return ep.kind === "stop" && ep.stopId === target.stopId;
   // A named place is one recent whatever point it was last used at.
   if (ep.kind === "geocoded") return ep.label === target.label;
