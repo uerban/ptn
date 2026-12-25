@@ -28,7 +28,7 @@ jobs:
       GATE_TOOLS: ${{ github.workspace }}/gate-tools
       SOURCE_REVISION: ${{ inputs.revision || github.event.pull_request.head.sha || github.sha }}
       CARGO_PROFILE_RELEASE_PANIC: abort
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: s
       CARGO_PROFILE_RELEASE_LTO: "true"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
     steps:
