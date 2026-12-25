@@ -2,7 +2,7 @@
 // dynamic `import()` of either wasm package here fails the build (see
 // ptRouter.worker.ts). Both glue modules ship inside this worker's script; the
 // wasm binaries are fetched only when first instantiated below.
-import * as ptWasm from "@pt/wasm";
+import initWasm, { PtWalkGraph } from "@pt/wasm";
 import initBrotli, { decompress as brotliDecompress, BrotliDecStream } from "brotli-dec-wasm/web";
 import { decodeBrotliBytes, type WasmBrotliDecoder } from "./brotliStream.ts";
 import type { WalkWasmModule } from "./walkGraphClient.ts";
@@ -26,7 +26,7 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
 }
 
 const loadPtWasm = once(async () => {
-  const mod = ptWasm as unknown as WalkWasmModule;
+  const mod = { default: initWasm, PtWalkGraph } as unknown as WalkWasmModule;
   await mod.default();
   return mod;
 });

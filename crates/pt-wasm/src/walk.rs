@@ -124,6 +124,22 @@ impl PtWalkGraph {
             Some(w) => serde_wasm_bindgen::to_value(&w).map_err(|e| JsError::new(&e.to_string())),
         }
     }
+
+    /// Metres from one place to each of `points` (`[lat, lon, …]`), as
+    /// `route` would give them; -1 where there is no walkable route.
+    pub fn distances(
+        &self,
+        lat: f64,
+        lon: f64,
+        points: &[f64],
+        profile: &str,
+    ) -> Result<Vec<f64>, JsError> {
+        let profile = Profile::parse(profile)
+            .ok_or_else(|| JsError::new(&format!("unknown walk profile {profile:?}")))?;
+        let points: Vec<_> = points.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        let found = self.index.distances((lat, lon), &points, profile);
+        Ok(found.into_iter().map(|d| d.map_or(-1.0, round1)).collect())
+    }
 }
 
 #[cfg(test)]

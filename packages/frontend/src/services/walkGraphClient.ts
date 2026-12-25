@@ -38,6 +38,7 @@
  * can only free the graph. Routing failures are reported once per city per
  * session.
  */
+import { WalkGraphUnavailableError } from "./walkGraphAvailability.ts";
 import type { LatLon, LonLat, MobilityProfile } from "@pt/shared";
 import { reportError } from "./errorReporter.ts";
 import {registerEvictor} from "./storagePolicy.ts";
@@ -91,6 +92,8 @@ export interface PtWalkGraphHandle {
   cityId(): string;
   /** null when there is no path, or the coordinates are non-finite / out of range. */
   route(fromLat: number, fromLon: number, toLat: number, toLon: number, profile: WalkProfile): WalkRoute | null;
+  /** Metres to each `[lat, lon, …]` point in one search, -1 without a route. The same both ways. */
+  distances(lat: number, lon: number, points: Float64Array, profile: WalkProfile): Float64Array;
   free(): void;
 }
 
@@ -136,15 +139,7 @@ export type WalkGraphLoadStatus = "ready" | "missing" | "bad" | "transient" | "s
 
 /** `routeFor` could not answer now, but may later: do not cache this as
  *  "no walk route". */
-export class WalkGraphUnavailableError extends Error {
-  constructor(
-    readonly cityId: string,
-    readonly reason: "transient" | "superseded",
-  ) {
-    super(`walk graph for ${cityId} unavailable (${reason})`);
-    this.name = "WalkGraphUnavailableError";
-  }
-}
+export { WalkGraphUnavailableError } from "./walkGraphAvailability.ts";
 
 const RETRY_FIRST_MS = 15_000;
 const RETRY_MAX_MS = 5 * 60_000;
@@ -312,6 +307,8 @@ export class WalkGraphClient {
   private port: WalkGraphPort | null = null;
   private guidanceActive = false;
   private activeSearches = 0;
+  private generation = 0;
+  private readonly routeGenerations = new WeakMap<WalkRoute, number>();
   /** The city the graph host holds, as of its last reply. */
   private loadedCity: string | null = null;
   private loading: { cityId: string; promise: Promise<WalkGraphLoadStatus> } | null = null;
@@ -333,7 +330,7 @@ export class WalkGraphClient {
     this.port ??= "createWorker" in this.deps
       ? workerPort(
         this.deps.createWorker,
-        () => { this.loadedCity = null; },
+        () => { this.loadedCity = null; this.generation++; },
         this.deps.timers ?? {
           set: (fn, ms) => setTimeout(fn, ms),
           clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -370,6 +367,15 @@ export class WalkGraphClient {
     return this.activeSearches > 0;
   }
 
+  /** Changes whenever previously returned pedestrian evidence is invalidated. */
+  getGeneration(): number {
+    return this.generation;
+  }
+
+  getRouteGeneration(route: WalkRoute): number | undefined {
+    return this.routeGenerations.get(route);
+  }
+
   isReady(cityId: string): boolean {
     return this.loadedCity === cityId;
   }
@@ -394,9 +400,12 @@ export class WalkGraphClient {
     // before this one loads, so switching back from tricity to vilnius does
     // not keep tricity's peak.
     if (this.loadedCity !== null) {
+      this.generation++;
       port.reset();
       this.loadedCity = null;
     }
+    if (this.loading && this.loading.cityId !== cityId) this.generation++;
+    const generation = this.generation;
     const promise = port
       .request({ op: "load", cityId })
       .then(
@@ -412,6 +421,9 @@ export class WalkGraphClient {
       .then((reply) => {
         // destroy() ran meanwhile: whatever this answered is gone with it.
         if (this.port !== port) return "superseded" as const;
+        if (this.generation !== generation) {
+          return reply.status === "transient" ? this.settle(cityId, reply) : "superseded" as const;
+        }
         this.loadedCity = reply.loadedCity;
         return this.settle(cityId, reply);
       })
@@ -453,13 +465,15 @@ export class WalkGraphClient {
     cityId: string, from: LatLon, to: LatLon, profile: WalkProfile,
   ): Promise<{ route: WalkRoute | null; stale: boolean }> {
     const port = this.connect();
+    const generation = this.generation;
     const reply = (await port.request({ op: "route", cityId, from, to, profile })) as RouteReply;
-    if (this.port !== port) return { route: null, stale: true };
+    if (this.port !== port || this.generation !== generation) return { route: null, stale: true };
     this.loadedCity = reply.loadedCity;
     if (reply.error) {
       this.reportRouteFailure(new Error(reply.error), cityId);
       this.recycle();
     }
+    if (reply.route) this.routeGenerations.set(reply.route, generation);
     return { route: reply.route, stale: reply.loadedCity !== cityId };
   }
 
@@ -469,6 +483,7 @@ export class WalkGraphClient {
    *  other requests still pending are superseded; the failing one has already
    *  been answered. A `bad` city is remembered, so this does not loop. */
   private recycle(): void {
+    this.generation++;
     this.port?.reset();
     this.loadedCity = null;
   }
@@ -509,13 +524,37 @@ export class WalkGraphClient {
       throw new WalkGraphUnavailableError(cityId, "transient"); // the worker died
     }
     // Another city replaced this one between the load and the route.
-    if (result.stale) throw new WalkGraphUnavailableError(cityId, "superseded");
+    if (result.stale || (result.route && this.routeGenerations.get(result.route) !== this.generation)) {
+      throw new WalkGraphUnavailableError(cityId, "superseded");
+    }
     return result.route;
+  }
+
+  /** Metres from `endpoint` to each point, the same both ways; no route geometries are kept or sent. */
+  async distanceFor(cityId: string, endpoint: LatLon, points: LatLon[], profile: WalkProfile): Promise<number[] | null> {
+    if (await this.loadCity(cityId) !== "ready") return null;
+    const port = this.connect();
+    const generation = this.generation;
+    try {
+      const reply = await port.request({op: "distance", cityId, endpoint, points, profile});
+      if (this.port !== port || this.generation !== generation || reply.op !== "distance") return null;
+      this.loadedCity = reply.loadedCity;
+      if (reply.error) {
+        this.reportRouteFailure(new Error(reply.error), cityId);
+        this.recycle();
+        return null;
+      }
+      return reply.loadedCity === cityId ? reply.distances : null;
+    } catch (err) {
+      if (!(err instanceof PortResetError)) this.reportRouteFailure(err instanceof Error ? err : new Error(String(err)), cityId);
+      return null;
+    }
   }
 
   /** Drop the graph and forget missing cities. With a worker, terminates it:
    *  the only way to return its wasm heap. The next call starts a new one. */
   destroy(): void {
+    this.generation++;
     this.port?.dispose();
     this.port = null;
     this.loading = null;

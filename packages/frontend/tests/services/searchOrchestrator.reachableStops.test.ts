@@ -1,9 +1,10 @@
 // `reachableStops` is the entry/exit resolution `search` plans from, exposed
 // for the opt-in arrive-by experiment. Both must give the same stops.
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import type { RaptorQuery } from "@pt/shared";
 import { SearchOrchestrator, type SearchConfig } from "../../src/services/searchOrchestrator.ts";
 import type { RaptorIndex } from "../../src/services/raptorIndex.ts";
+import { walkGraphClient } from "../../src/services/walkGraphClient.ts";
 
 vi.mock("../../src/services/wasmPlanner.ts", () => ({ planOnDevice: vi.fn(async () => []), resolveDepartureOnDevice: vi.fn() }));
 
@@ -45,4 +46,27 @@ describe("SearchOrchestrator.reachableStops", () => {
     expect(exitStops.find((s) => s.stopId === "S4")?.walkSecs).toBe(0);
     expect(entryStops.concat(exitStops).some((s) => s.stopId === "FAR")).toBe(false);
   });
+
+  it("measures walks on the street graph when that is on", async () => {
+    vi.stubEnv("VITE_PTN_GRAPH_ENDPOINT_WALKS", "1");
+    const load = vi.spyOn(walkGraphClient, "ensureCity").mockResolvedValue("ready");
+    vi.spyOn(walkGraphClient, "isReady").mockReturnValueOnce(false).mockReturnValue(true);
+    const distances = vi.spyOn(walkGraphClient, "distanceFor").mockImplementation(async (_city, _from, points) => points.map(() => 400));
+    const osrm = { isReady: () => false, table: vi.fn(), init: vi.fn() };
+    const { entryStops } = await new SearchOrchestrator({
+      raptorIndex: index, allStops, getDelay: () => null, cityId: "vilnius", feedTz: "Europe/Vilnius",
+      osrm: osrm as never, walkSpeedMps: 1.25,
+    }).reachableStops({ origin: query.origin, destination: query.destination });
+    expect(load).toHaveBeenCalledWith("vilnius");
+    expect(distances).toHaveBeenCalled();
+    expect(osrm.init).not.toHaveBeenCalled();
+    expect(entryStops).toEqual([
+      { stopId: "S1", walkSecs: 320, distanceMeters: 400 }, { stopId: "S2", walkSecs: 320, distanceMeters: 400 },
+    ]);
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
