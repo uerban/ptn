@@ -98,7 +98,7 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   },
 
   advanceLeg: () => {
-    const { itinerary, currentLegIndex } = get();
+    const { itinerary, currentLegIndex, phase, riderTripId } = get();
     if (!itinerary) return;
 
     const nextIndex = currentLegIndex + 1;
@@ -110,7 +110,10 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
       return;
     }
 
+    const next = itinerary.legs[nextIndex];
+    const continuesRide = phase === "riderMode" && riderTripId === itinerary.legs[currentLegIndex]?.tripId && next.inSeat && next.tripId;
     set({
+      ...(continuesRide ? {riderTripId: next.tripId} : {}),
       currentLegIndex: nextIndex,
       legStatuses: computeLegStatuses(itinerary.legs.length, nextIndex),
       walkingProgress: null,
@@ -140,6 +143,10 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   },
 
   setTransitProgress: (progress: TransitProgress | null) => {
+    const previous = get().transitProgress;
+    if (previous?.currentStopName === progress?.currentStopName &&
+        previous?.stopsRemaining === progress?.stopsRemaining &&
+        previous?.delaySeconds === progress?.delaySeconds) return;
     set({ transitProgress: progress });
   },
 
@@ -147,7 +154,7 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
     const rtStore = useRtStore.getState();
     if (isNearTransfer) {
       rtStore.setMode("transfer");
-    } else if (get().phase === "navigating") {
+    } else if (get().phase !== "idle" && get().itinerary) {
       rtStore.setMode("navigating");
     }
   },

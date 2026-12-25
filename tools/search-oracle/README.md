@@ -1,0 +1,66 @@
+# Search oracle
+
+Checks the browser search engines against a second, deliberately simple planner
+that reads the published GTFS files itself. The two share no code, so a
+difference is a bug in one of them.
+
+The production engine is a round-based label search with dominance rules, target
+cutoffs and merged boardings. The oracle (`oracle.mjs`) walks every departure of
+the next 48 hours once, in time order. It is much slower, and short enough to
+check by eye.
+
+## What is compared
+
+| Search | Compared with the oracle |
+| --- | --- |
+| Leave now | Every best (arrival, transfers) pair, no more and no fewer |
+| Arrive by | Latest departure, shortest journey, fewest transfers and its latest departure, least walking, and closest arrival when the engine has it |
+
+Every leg of every journey is also replayed against the published rows: the trip
+runs that service day, boarding and alighting are allowed, each change leaves
+enough time, each walk is in the walking table, and the vehicle really does
+continue as the next trip when the rider is told to stay seated.
+
+Arrive by runs through the app's own `ArriveByWorkerOwner` with the stages the
+app requests. Not covered: address and stop search, walking directions on the
+street graph, realtime changes, and `frequencies.txt` or `transfers.txt` feeds,
+which the loader refuses.
+
+## Run it
+
+The committed scenario city takes a few seconds:
+
+```sh
+node --test tools/search-oracle/oracle.test.mjs
+```
+
+It needs `crates/pt-wasm/pkg-web`. The arrive-by cases also need
+`crates/pt-wasm/pkg-web-arrive-by` and are skipped without it. The same tests
+break the engine's answers on purpose and require the comparison to notice.
+
+For a real city, give the feed, the bundle built from exactly that feed, and the
+walking table served with it:
+
+```sh
+node tools/search-oracle/run.mjs --gtfs feed.zip --bundle bundle.ptb \
+  --transfers transfers.bin --timezone Europe/Vilnius --first-day 20261116 \
+  --day christmas=20261225 --forward 2000 --arrive-by 200 --out report.json
+```
+
+Searches run door to door between random street positions, cycling through five
+riders (default, hurried, slow, wheelchair, short walks), six times of day and
+every named service day. `--seed` repeats a run, and each difference is printed
+with its number. The command exits 1 when any answer differs. A search that the
+engine gives up on at its work limit is listed and counted as refused, not as a
+difference; so far only closest arrival does this, on some cross-city trips.
+
+Times in the report are for a loaded machine running many searches at once. Do
+not quote them as search latency. Keep feeds and reports out of the repository
+unless their licence allows it.
+
+## The scenario city
+
+`packages/frontend/e2e/fixtures/scenario-city.mjs` writes the small invented
+timetable that both this test and `e2e/core/search-scenarios.spec.ts` use. After
+changing it, run `packages/frontend/e2e/fixtures/regen-scenario-city.sh` and
+commit the new `scenario-city.ptb`.

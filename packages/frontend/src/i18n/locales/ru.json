@@ -193,6 +193,7 @@
   "settings.copy_from": "Копировать из",
   "settings.colors": "цветов",
   "guidance.arrive_by": "Прибытие",
+  "guidance.stay_on_board": "Оставайтесь в транспорте",
   "guidance.walk_direction": "Идти",
   "guidance.boarding_prompt": "Вы садитесь?",
   "guidance.rider_exit": "Выйти из режима поездки",

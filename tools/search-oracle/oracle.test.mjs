@@ -1,0 +1,169 @@
+// Compare both browser engines with the oracle on the committed scenario city,
+// and prove the comparison notices when an engine is wrong.
+//
+//   node --test tools/search-oracle/oracle.test.mjs
+//
+// Needs crates/pt-wasm/pkg-web. The arrive-by cases also need
+// crates/pt-wasm/pkg-web-arrive-by and installed frontend dependencies.
+
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { STOPS, TIMEZONE, transferTable, writeGtfs } from "../../packages/frontend/e2e/fixtures/scenario-city.mjs";
+import { arriveByEngine, DEFAULT_ARRIVE_BY, forwardEngine } from "./engines.mjs";
+import { loadGtfs, loadTransfers, parseCsv, serviceOrigin } from "./gtfs.mjs";
+import { arrival, Oracle } from "./oracle.mjs";
+import { compareArriveBy, compareForward } from "./run.mjs";
+
+const bundle = readFileSync(new URL("../../packages/frontend/e2e/fixtures/scenario-city.ptb", import.meta.url));
+const at = (hours, minutes = 0) => (hours * 60 + minutes) * 60;
+const trip = (from, to, date, departureSecs, extra = {}) => ({ entryStops: [{ stopId: from, walkSecs: 0 }],
+  exitStops: [{ stopId: to, walkSecs: 0 }], date, departureSecs, ...extra });
+
+let dir;
+let oracle;
+let plan;
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "search-oracle-"));
+  writeGtfs(dir);
+  oracle = new Oracle(loadGtfs(dir, TIMEZONE), loadTransfers(transferTable()));
+  plan = await forwardEngine(bundle, transferTable());
+});
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("oracle inputs", () => {
+  test("reads quoted fields, blank lines and a byte order mark", () => {
+    assert.deepEqual(parseCsv('\ufeffa,b\r\n"x, ""y""",2\n\n'), [["a", "b"], ['x, "y"', "2"]]);
+  });
+
+  test("counts service time from noon minus 12 hours across clock changes", () => {
+    assert.equal(serviceOrigin("20261222", TIMEZONE), Date.UTC(2026, 11, 21, 22) / 1000);
+    // 23-hour and 25-hour days: the origin is not local midnight.
+    assert.equal(serviceOrigin("20270328", TIMEZONE), Date.UTC(2027, 2, 27, 21) / 1000);
+    assert.equal(serviceOrigin("20271031", TIMEZONE), Date.UTC(2027, 9, 30, 22) / 1000);
+  });
+});
+
+describe("what the oracle expects of a rider's day", () => {
+  const cases = [
+    ["gets off before the loop and walks", trip("bridge", "gate", "20261222", at(8)), [[at(8, 10), 0]]],
+    ["stays on when the loop's far stop is the destination", trip("bridge", "station", "20261222", at(8)), [[at(8, 9), 0]]],
+    ["keeps the direct ride beside the quicker change", trip("university", "outlet", "20261222", at(8)), [[at(8, 16), 1], [at(8, 32), 0]]],
+    ["refuses a one-minute change", trip("university", "lake", "20261222", at(8)), [[at(8, 25), 1]]],
+    ["takes the one-minute change when the rider allows it", trip("university", "lake", "20261222", at(8), { minTransferSecs: 60 }), [[at(8, 15), 1]]],
+    ["counts no transfer when the vehicle continues as another line", trip("fort", "airport", "20261222", at(8)), [[at(8, 40), 0]]],
+    ["does not board where only alighting is allowed", trip("station", "university", "20261222", at(8, 40)), [[at(9, 10), 0]]],
+    ["finds last night's service after midnight", trip("station", "lake", "20261226", at(0, 5)), [[at(0, 35), 0]]],
+    ["runs the holiday timetable on Christmas Day", trip("fort", "airport", "20261225", at(8)), []],
+  ];
+  for (const [name, query, expected] of cases) {
+    test(name, () => {
+      assert.deepEqual(oracle.search(query), expected);
+      assert.deepEqual(compareForward(oracle, plan, query).problems, []);
+    });
+  }
+});
+
+/** Service days that differ: ordinary, eve and day of a holiday, weekend, both clock changes. */
+const DATES = ["20261222", "20261225", "20261226", "20261227", "20270327", "20270328", "20271030", "20271031"];
+const RIDERS = [{}, { walkSpeedMps: 0.8, minTransferSecs: 300 }, { minTransferSecs: 0 }, { maxRounds: 1 }, { maxRounds: 2, walkSpeedMps: 1.6 }];
+
+test("the leave-now engine matches for every pair of stops, all day", (t) => {
+  const stops = Object.keys(STOPS);
+  let compared = 0;
+  let journeys = 0;
+  for (const [d, date] of DATES.entries()) {
+    for (const from of stops) for (const to of stops) {
+      if (from === to) continue;
+      // An odd step lands on, just before and just after departures.
+      for (let secs = 0; secs < 86_400; secs += 4_337) {
+        const query = trip(from, to, date, secs, RIDERS[(compared + d) % RIDERS.length]);
+        const result = compareForward(oracle, plan, query);
+        assert.deepEqual(result.problems, [], JSON.stringify(query));
+        compared++;
+        journeys += result.answers;
+      }
+    }
+  }
+  t.diagnostic(`${compared} searches, ${journeys} journeys`);
+  assert.ok(journeys > compared / 3, "many searches should find a journey");
+});
+
+describe("the comparison notices a wrong engine", () => {
+  const query = trip("university", "lake", "20261222", at(8));
+  const broken = (change) => compareForward(oracle, (q) => change(plan(q), q), query).problems;
+  test("an impossible change", () => {
+    assert.match(broken((_, q) => plan({ ...q, minTransferSecs: 60 })).join(), /change needs 120 s, has 60 s/);
+  });
+  test("a missing journey", () => assert.match(broken(() => []).join(), /found \[\], expected/));
+  test("a later journey than the best one", () => {
+    assert.match(broken((_, q) => plan({ ...q, departureSecs: at(8, 1) })).join(), /expected/);
+  });
+  test("a shifted departure", () => {
+    assert.match(broken((js) => { js[0].legs[0].departSecs -= 60; return js; }).join(), /does not run/);
+  });
+  test("a wrong transfer count", () => {
+    assert.match(broken((js) => { js[0].transfers = 0; return js; }).join(), /says 0 transfers, takes 1/);
+  });
+  test("boarding where only alighting is allowed", () => {
+    const query = trip("station", "university", "20261222", at(8, 40));
+    const wrong = [{ transfers: 0, legs: [{ type: "transit", tripId: "88-weekday-510", routeId: "88", fromStopId: "station",
+      toStopId: "university", departSecs: at(8, 45), arriveSecs: at(8, 54) }] }];
+    assert.match(compareForward(oracle, () => wrong, query).problems.join(), /no boarding at station/);
+    assert.equal(arrival(query, wrong[0]), at(8, 54));
+  });
+});
+
+describe("arrive by", { skip: !existsSync(DEFAULT_ARRIVE_BY) && "build it with scripts/build-pt-wasm-arrive-by.mjs" }, () => {
+  let arriveBy;
+  before(async () => { arriveBy = await arriveByEngine(bundle, transferTable()); });
+
+  test("leaves as late as possible, and offers the direct ride", () => {
+    const query = trip("university", "outlet", "20261222", 0);
+    const best = oracle.arriveBy(query, at(5), at(9));
+    assert.deepEqual(best, { latestDeparture: at(8, 40), fastest: at(0, 16), transfers: 0, transfersDeparture: at(8, 10), walking: 0, closest: at(8, 56) });
+    assert.deepEqual(compareArriveBy(oracle, arriveBy, query, at(9)).problems, []);
+  });
+
+  test("matches for every pair of stops", (t) => {
+    const stops = Object.keys(STOPS);
+    let compared = 0;
+    let found = 0;
+    for (const date of DATES) for (const from of stops) for (const to of stops) {
+      if (from === to) continue;
+      const query = trip(from, to, date, 0, RIDERS[compared % RIDERS.length]);
+      const result = compareArriveBy(oracle, arriveBy, query, (compared * 4_337) % at(26));
+      assert.equal(result.failure, undefined, JSON.stringify({ query, failure: result.failure }));
+      assert.deepEqual(result.problems, [], JSON.stringify(query));
+      compared++;
+      found += result.answers;
+    }
+    t.diagnostic(`${compared} searches, ${found} with journeys`);
+    assert.ok(found > compared / 4);
+  });
+
+  test("a deadline just after midnight reaches back into the evening before", () => {
+    // The last line 7 leaves at 23:50 on Tuesday; the deadline is on Wednesday.
+    const query = trip("bridge", "station", "20261223", 0);
+    assert.equal(oracle.arriveBy(query, at(-3), at(1)).latestDeparture, -at(0, 10));
+    assert.deepEqual(compareArriveBy(oracle, arriveBy, query, at(1)).problems, []);
+  });
+
+  test("notices a ride that does not run", () => {
+    const query = trip("university", "outlet", "20261222", 0);
+    const wrong = (...args) => {
+      const winners = structuredClone(arriveBy(...args));
+      winners.fastest.rides[0].witness.boardSecs += 60;
+      return winners;
+    };
+    assert.match(compareArriveBy(oracle, wrong, query, at(9)).problems.join(), /fastest: leg 0: .* does not run/);
+  });
+
+  test("notices a winner that leaves too early", () => {
+    const query = trip("university", "outlet", "20261222", 0);
+    const early = (q, start, deadline) => arriveBy(q, start - 1800, deadline - 1800);
+    assert.match(compareArriveBy(oracle, early, query, at(9)).problems.join(), /latest departure/);
+  });
+});

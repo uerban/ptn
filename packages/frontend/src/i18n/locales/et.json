@@ -184,6 +184,7 @@
   "settings.copy_from": "Kopeeri siit",
   "settings.colors": "värvid",
   "guidance.arrive_by": "Saabumine",
+  "guidance.stay_on_board": "Jääge sõidukisse",
   "guidance.walk_direction": "Jalutamine",
   "guidance.boarding_prompt": "Kas te lähete peale?",
   "guidance.rider_exit": "Välju sõitja režiimist",

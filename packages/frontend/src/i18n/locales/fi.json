@@ -183,6 +183,7 @@
   "settings.copy_from": "Kopioi kohdasta",
   "settings.colors": "värit",
   "guidance.arrive_by": "Saapuminen",
+  "guidance.stay_on_board": "Pysy kyydissä",
   "guidance.walk_direction": "Kävely",
   "guidance.boarding_prompt": "Oletko nousemassa kyytiin?",
   "guidance.rider_exit": "Poistu matkustajatilasta",

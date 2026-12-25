@@ -5,6 +5,8 @@ import { mockApi } from "../helpers/mock-api";
 // presentation contract from timetable timing while exercising MapLibre and
 // the actual HTML-marker/feature-state integration.
 test("urban stop exit fades card and dot together without accepting clicks @mock-api", async ({ page }) => {
+  // This scenario mounts two maps and exercises several transitions before teardown.
+  test.setTimeout(60_000);
   const vite = await page.request.get("/@vite/client");
   test.skip(!vite.ok() || !(await vite.text()).includes("vite"), "Controlled component harness requires the Vite development server");
   const serviceTime = new Date("2026-05-05T12:00:00+03:00");
@@ -76,8 +78,18 @@ test("urban stop exit fades card and dot together without accepting clicks @mock
   // Advance virtual frames explicitly so slow rendering cannot skip a
   // 200 ms fade between the start and the opacity assertion.
   const pauseFrames = async () => {
-    const now = await page.evaluate(() => Date.now());
-    await page.clock.pauseAt(now + 1_000);
+    const pauseAtNextSecond = async () => {
+      const now = await page.evaluate(() => Date.now());
+      await page.clock.pauseAt(now + 1_000);
+    };
+    try {
+      await pauseAtNextSecond();
+    } catch (error) {
+      // A stalled browser can pass the target before Playwright pauses it.
+      // No fade has started yet, so resample the clock and retry the pause.
+      if (!(error instanceof Error) || !error.message.includes("Cannot fast-forward to the past")) throw error;
+      await pauseAtNextSecond();
+    }
   };
   await pauseFrames();
   await page.evaluate(() => {

@@ -109,6 +109,21 @@ describe("LegRow", () => {
     expect(screen.getByText(/Central Station/)).toBeInTheDocument();
   });
 
+  it("replaces the transfer alert with stay-on-board guidance for an in-seat continuation", () => {
+    const connectionStatus = { safety: "atRisk", message: "Tight connection" } as const;
+    const { rerender } = render(
+      <LegRow leg={transitLeg} status="upcoming" connectionStatus={connectionStatus} />,
+      { wrapper: Wrapper }
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Tight connection");
+    expect(screen.queryByText("Stay on board")).not.toBeInTheDocument();
+
+    rerender(<LegRow leg={{ ...transitLeg, inSeat: true }} status="upcoming" connectionStatus={connectionStatus} />);
+    expect(screen.getByText("Stay on board")).toBeInTheDocument();
+    expect(screen.getByText("Stop B")).toBeInTheDocument();
+    expect(screen.queryByText("Tight connection")).not.toBeInTheDocument();
+  });
+
   it("renders transit delay badge when delay > 60s", () => {
     const progress: TransitProgress = {
       currentStopName: null,

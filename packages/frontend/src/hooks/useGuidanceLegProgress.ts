@@ -306,6 +306,7 @@ export function useGuidanceLegProgress(
   const phase = useGuidanceStore((s) => s.phase);
   const itinerary = useGuidanceStore((s) => s.itinerary);
   const currentLegIndex = useGuidanceStore((s) => s.currentLegIndex);
+  const riderTripId = useGuidanceStore((s) => s.riderTripId);
   const currentLeg = itinerary?.legs[currentLegIndex];
   const rideStops = useRideStops(currentLeg);
   // Subscribed, not peeked: a route that resolves after guidance starts
@@ -317,13 +318,13 @@ export function useGuidanceLegProgress(
   const lastAlong = useRef<{ leg: Leg; route: WalkRoute; along: number } | null>(null);
 
   useEffect(() => {
-    if (!position || !itinerary || phase !== "navigating") return;
+    if (!position || !itinerary || phase === "idle") return;
 
     const leg = itinerary.legs[currentLegIndex];
-    if (!leg) return;
+    if (!leg || (phase === "riderMode" && (!leg.tripId || leg.tripId !== riderTripId))) return;
 
-    // Check if we should advance to next leg
-    if (shouldAdvanceLeg(leg, position)) {
+    // Rider mode tracks the selected ride until the rider exits it.
+    if (phase === "navigating" && shouldAdvanceLeg(leg, position)) {
       useGuidanceStore.getState().advanceLeg();
       return;
     }
@@ -375,14 +376,22 @@ export function useGuidanceLegProgress(
           : [leg.from.location, leg.to.location];
         transit = computeTransitProgress(leg, progressAlongLine(position, line), liveDelay);
       }
-      useGuidanceStore.getState().setTransitProgress(transit);
-
-      // Check transfer proximity: within 2 stops of next leg
-      if (transit.stopsRemaining <= 2) {
-        useGuidanceStore.getState().setTransferProximity(true);
-      } else {
-        useGuidanceStore.getState().setTransferProximity(false);
+      const next = itinerary.legs[currentLegIndex + 1];
+      // A certified same-platform continuation changes the scheduled trip
+      // while the rider stays aboard. Keep rider mode and switch the trip
+      // atomically when fresh progress reaches that shared boundary.
+      if (phase === "riderMode" && next?.inSeat && next.tripId && leg.to.stopId &&
+          next.from.stopId === leg.to.stopId && transit.stopsRemaining === 1 && shouldAdvanceLeg(leg, position)) {
+        // A chord cannot distinguish an early visit to the same stop on a
+        // loop. Without the served sequence, also require the adjusted arrival window.
+        const arrival = Date.parse(leg.arrivalTime) + (liveDelay - (leg.appliedDelaySeconds ?? 0)) * 1000;
+        if (rideStops || serverTime.now() >= arrival - BOARDING_GRACE_MS) {
+          useGuidanceStore.getState().advanceLeg();
+          return;
+        }
       }
+      useGuidanceStore.getState().setTransitProgress(transit);
+      useGuidanceStore.getState().setTransferProximity(transit.stopsRemaining <= 2 && !next?.inSeat);
     }
-  }, [position, speed, phase, itinerary, currentLegIndex, rideStops, walkRoute]);
+  }, [position, speed, phase, itinerary, currentLegIndex, riderTripId, rideStops, walkRoute]);
 }

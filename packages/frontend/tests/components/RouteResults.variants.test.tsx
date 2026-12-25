@@ -101,6 +101,27 @@ describe("RouteResults — variant dispatch", () => {
   }
 });
 
+describe("RouteResultsAccessible — in-seat continuations", () => {
+  it("says to stay on board at the continuation stop and get off at the destination", () => {
+    const continuationStop = place("Turnaround stop");
+    const trip = buildItinerary([
+      ride({ from: place("Origin"), to: continuationStop, depart: "2026-03-03T10:00:00Z", arrive: "2026-03-03T10:15:00Z", routeShortName: "13" }),
+      { ...ride({ from: continuationStop, to: place("Destination"), depart: "2026-03-03T10:17:00Z", arrive: "2026-03-03T10:30:00Z", routeShortName: "13" }), inSeat: true },
+    ]);
+    render(
+      <I18nProvider>
+        <RouteResultsAccessible itineraries={[trip]} onSelect={() => {}} referenceNowMs={ms("2026-03-03T09:55:00Z")} bufferSeconds={180} />
+      </I18nProvider>,
+    );
+
+    const card = screen.getByTestId("itinerary-card");
+    expect(card).toHaveTextContent("Stay on board · Turnaround stop");
+    expect(card).not.toHaveTextContent("Off at Turnaround stop");
+    expect(card).toHaveTextContent("Off at Destination");
+    expect(card).toHaveAccessibleName(/bus 13 to Turnaround stop.*Stay on board, bus 13 to Destination/i);
+  });
+});
+
 describe("RouteResultsPower — buffer + leading-wait tokens", () => {
   it("renders leading-wait token in LegStrip when leadingWait > 0", () => {
     const A = place("Home"), B = place("Stop A"), C = place("Office");
