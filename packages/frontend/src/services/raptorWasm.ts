@@ -113,7 +113,7 @@ export interface ResolvedServiceTime {
  * calls reject.
  */
 export interface PtRouterHandle {
-  plan(q: WasmQuery, assertCurrent?: () => void): Promise<WasmItinerary[]>;
+  plan(q: WasmQuery, assertCurrent?: () => void, signal?: AbortSignal): Promise<WasmItinerary[]>;
   resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime>;
   setTransfers(bytes: Uint8Array): Promise<void>;
   free(): void;
@@ -162,7 +162,8 @@ type WasmItinerary = RaptorItinerary;
 function wrapPtRouter(raw: RawPtRouter): PtRouterHandle {
   let alive = true;
   return {
-    async plan(q: WasmQuery, assertCurrent?: () => void): Promise<WasmItinerary[]> {
+    async plan(q: WasmQuery, assertCurrent?: () => void, signal?: AbortSignal): Promise<WasmItinerary[]> {
+      signal?.throwIfAborted();
       assertCurrent?.();
       if (!alive) throw new PtWasmQueryError(new Error("PtRouter has been freed"));
       return raw.plan(q);
@@ -290,6 +291,8 @@ function markAtEpoch(name: string, epochMs: number): void {
 
 type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 
+const WORKER_CANCEL_ACK_TIMEOUT_MS = 8_000;
+
 /**
  * Build the router inside a dedicated worker that owns it for life. Requests
  * are answered in order (the worker serialises them), so concurrent searches
@@ -347,10 +350,24 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
   };
   worker.onmessageerror = () => crash("pt-wasm router worker sent an unreadable reply");
 
-  const send = (req: WithoutId<PtRouterRequest>, transfer: Transferable[] = []): Promise<PtRouterReply> => {
+  const send = (req: WithoutId<PtRouterRequest>, transfer: Transferable[] = [], signal?: AbortSignal): Promise<PtRouterReply> => {
     if (crashed) return Promise.reject(crashed);
-    return new Promise((resolve, reject) => {
-      const id = nextId++;
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const id = nextId++;
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+      try {
+        worker.postMessage({ op: "cancel", id });
+      } catch {
+        crash("pt-wasm router worker could not receive cancellation");
+        return;
+      }
+      // A silent worker otherwise holds the FIFO and prevents free() from draining.
+      cancelTimer = setTimeout(() => {
+        if (pending.has(id)) crash("pt-wasm router worker did not acknowledge cancellation");
+      }, WORKER_CANCEL_ACK_TIMEOUT_MS);
+    };
+    const reply = new Promise<PtRouterReply>((resolve, reject) => {
       pending.set(id, { resolve, reject });
       try {
         worker.postMessage({ ...req, id }, transfer);
@@ -361,6 +378,12 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
         reject(err);
       }
     });
+    if (!signal) return reply;
+    signal.addEventListener("abort", cancel, { once: true });
+    return reply.finally(() => {
+      clearTimeout(cancelTimer);
+      signal.removeEventListener("abort", cancel);
+    });
   };
   // Keep the worker's FIFO order while giving queued searches one last
   // ownership check before they cross into synchronous WASM.
@@ -368,10 +391,11 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
     req: WithoutId<PtRouterRequest>,
     transfer: Transferable[] | undefined,
     assertCurrent?: () => void,
+    signal?: AbortSignal,
   ): Promise<PtRouterReply> => {
     const dispatch = (request: WithoutId<PtRouterRequest>): Promise<PtRouterReply> => {
       assertCurrent?.();
-      return send(request, transfer);
+      return send(request, transfer, signal);
     };
     const previous = queueTail;
     // postMessage normally snapshots the query immediately. Preserve that
@@ -418,11 +442,12 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
     wrap: (cause: unknown) => Error,
     transfer?: Transferable[],
     assertCurrent?: () => void,
+    signal?: AbortSignal,
   ): Promise<unknown> => {
     if (freed) throw wrap(new Error("PtRouter has been freed"));
     let reply: PtRouterReply;
     try {
-      reply = await enqueue(req, transfer, assertCurrent);
+      reply = await enqueue(req, transfer, assertCurrent, signal);
     } catch (err) {
       throw wrap(err);
     }
@@ -435,9 +460,9 @@ async function buildWorkerPtRouter(bytes: Uint8Array, city?: string): Promise<Pt
   const arriveBy = city ? createArriveByLink?.({ bytes, mode: PATTERN_MODE, city }) : undefined;
 
   return {
-    async plan(q: WasmQuery, assertCurrent?: () => void): Promise<WasmItinerary[]> {
+    async plan(q: WasmQuery, assertCurrent?: () => void, signal?: AbortSignal): Promise<WasmItinerary[]> {
       if (freed) throw new PtWasmQueryError(new Error("PtRouter has been freed"));
-      return await call({ op: "plan", query: q }, asError, undefined, assertCurrent) as WasmItinerary[];
+      return await call({ op: "plan", query: q, ...(signal ? { interruptible: true } : {}) }, asError, undefined, assertCurrent, signal) as WasmItinerary[];
     },
     async resolveTime(departureUnix: number, assertCurrent?: () => void): Promise<ResolvedServiceTime> {
       return await call(
@@ -479,6 +504,7 @@ export async function planWithWasm(
   query: RaptorQuery,
   date: string,
   assertCurrent?: () => void,
+  signal?: AbortSignal,
 ): Promise<RaptorItinerary[]> {
   // Panel qa HIGH: plan() after free() must throw a typed error.
   if (!router.isAlive()) {
@@ -502,7 +528,10 @@ export async function planWithWasm(
   const isFirst = !firstPlanMarked;
   if (isFirst) performance.mark("ptn:wasm:firstplan:start");
   try {
-    const result = await router.plan(wasmQuery, assertCurrent);
+    const result = signal
+      ? await router.plan(wasmQuery, assertCurrent, signal)
+      : await router.plan(wasmQuery, assertCurrent);
+    signal?.throwIfAborted();
     if (isFirst) {
       performance.mark("ptn:wasm:firstplan:end");
       firstPlanMarked = true;

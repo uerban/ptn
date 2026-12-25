@@ -81,13 +81,16 @@ interface RoutingState {
    * `opts.remote` opts this single search into the gated pt-serve remote
    * planner (the per-event "Search on the server" consent; ).
    */
-  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean }) => Promise<void>;
+  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; signal?: AbortSignal }) => Promise<void>;
   setRanking: (ranking: RankingCriteria) => void;
   setBackendAssist: (enabled: boolean) => void;
   setOrigin: (endpoint: BaseEndpoint) => void;
   setDestination: (endpoint: BaseEndpoint) => void;
   clear: () => void;
 }
+
+/** Only the newest search may write its outcome to the store. */
+let latestSearchToken = 0;
 
 export const useRoutingStore = create<RoutingState>()((set, get) => ({
   results: [],
@@ -100,7 +103,10 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
   origin: null,
   destination: null,
 
-  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean }) {
+  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; signal?: AbortSignal }) {
+    const token = ++latestSearchToken;
+    const signal = opts?.signal;
+    const isCurrent = () => token === latestSearchToken && !signal?.aborted;
     const data = captureCityData();
     const {raptorIndex, loadedCityId} = useGtfsDataStore.getState();
     if (!raptorIndex || (loadedCityId != null && loadedCityId !== useCityStore.getState().activeCity.id)) {
@@ -145,6 +151,10 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       }
 
       const config: SearchConfig = {
+        signal,
+        assertCurrent: () => {
+          if (!isCurrent()) throw new StaleWasmInitError();
+        },
         raptorIndex,
         cityId: useCityStore.getState().activeCity.id,
         allStops,
@@ -190,6 +200,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       });
 
       data.assertCurrent();
+      if (!isCurrent()) throw new StaleWasmInitError();
       set({ results: itineraries, loading: false });
     } catch (err) {
       // Staleness: a reset()/city-switch/refresh invalidated the wasm build
@@ -202,6 +213,11 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       // `.catch` recognises StaleWasmInitError and drops it silently. `loading`
       // is dropped here too so the store state can't hang on a bare reset().
       if (err instanceof StaleCityDataError) throw new StaleWasmInitError();
+      // The store now belongs to a newer search, or the page dropped this one.
+      if (!isCurrent()) {
+        if (token === latestSearchToken) set({ loading: false });
+        throw new StaleWasmInitError();
+      }
       if (err instanceof StaleWasmInitError) {
         set({ loading: false });
         throw err;

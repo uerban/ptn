@@ -97,7 +97,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
     // the engine error.
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
     // First (auto) search is local — no remote opt-in.
-    expect(searchSpy.mock.calls[0][3]).toBeUndefined();
+    expect(searchSpy.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal) });
 
     // Offered although nothing is allowed yet: the click is the request.
     const serverButton = await screen.findByTestId("engine-failure-search-server");

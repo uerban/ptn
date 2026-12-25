@@ -279,7 +279,7 @@ export const useGtfsDataStore = create<GtfsDataState>()((set, get) => ({
     const currentRouter = get().ptRouter;
     if (
       we.status === "ready" &&
-      currentRouter &&
+      currentRouter?.isAlive() &&
       we.cityId === cityId &&
       we.initGeneration === gen &&
       get().loadedCityId === cityId

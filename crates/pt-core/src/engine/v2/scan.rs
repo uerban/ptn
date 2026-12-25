@@ -298,11 +298,54 @@ pub(crate) fn plan_v2_with<B>(
 where
     B: AsRef<[u8]> + Send + Sync + 'static,
 {
-    plan_impl(reader, index, transfers, query, abort, cutoff, shortcuts)
+    complete_sync(plan_impl(
+        reader, index, transfers, query, abort, cutoff, shortcuts, None,
+    ))
+}
+
+fn complete_sync<F: core::future::Future>(future: F) -> F::Output {
+    let mut future = core::pin::pin!(future);
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        core::task::Poll::Ready(result) => result,
+        core::task::Poll::Pending => {
+            unreachable!("synchronous scan supplied a ready round callback")
+        }
+    }
+}
+
+type RoundCheck<'a> = core::pin::Pin<
+    alloc::boxed::Box<dyn core::future::Future<Output = Result<bool, EngineError>> + 'a>,
+>;
+
+/// Run the v2 scan with asynchronous cancellation checks at round boundaries
+/// and between batches of 256 frontier labels.
+pub async fn plan_v2_interruptible<'a, B>(
+    reader: &Reader<B>,
+    index: &Index,
+    transfers: Option<&Transfers>,
+    query: &Query,
+    mut check: impl FnMut() -> RoundCheck<'a>,
+) -> Result<Vec<Itinerary>, EngineError>
+where
+    B: AsRef<[u8]> + Send + Sync + 'static,
+{
+    plan_impl(
+        reader,
+        index,
+        transfers,
+        query,
+        None,
+        true,
+        true,
+        Some(&mut check),
+    )
+    .await
+    .map(|(out, _)| out)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_impl<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
+async fn plan_impl<'a, 'callback, B>(
     reader: &'a Reader<B>,
     index: &'a Index,
     transfers: Option<&'a Transfers>,
@@ -310,7 +353,11 @@ fn plan_impl<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
     abort: Option<&core::sync::atomic::AtomicBool>,
     cutoff: bool,
     shortcuts: bool,
-) -> Result<(Vec<Itinerary>, usize), EngineError> {
+    mut check: Option<&mut dyn FnMut() -> RoundCheck<'callback>>,
+) -> Result<(Vec<Itinerary>, usize), EngineError>
+where
+    B: AsRef<[u8]> + Send + Sync + 'static,
+{
     let v2 = index.v2.as_deref().ok_or(EngineError::UnsupportedVersion)?;
     let frame = time::query_frame(reader, query.date, query.departure_secs, v2.max_event_secs)?;
     let n = time::routable_dates(reader);
@@ -421,6 +468,11 @@ fn plan_impl<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
 
     let max_rounds = query.max_rounds.unwrap_or(RAPTOR_MAX_ROUNDS);
     for k in 1..=max_rounds {
+        if let Some(check) = check.as_mut() {
+            if check().await? {
+                return Err(EngineError::Aborted);
+            }
+        }
         if let Some(flag) = abort {
             if flag.load(core::sync::atomic::Ordering::Relaxed) {
                 return Err(EngineError::Aborted);
@@ -430,7 +482,15 @@ fn plan_impl<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
             break;
         }
         let mut created: Vec<u32> = Vec::new();
-        for &li in &frontier {
+        for (i, &li) in frontier.iter().enumerate() {
+            // Yield between batches without changing label order or restarting a round.
+            if i != 0 && i % 256 == 0 {
+                if let Some(check) = check.as_mut() {
+                    if check().await? {
+                        return Err(EngineError::Aborted);
+                    }
+                }
+            }
             let l = &cx.labels[li as usize];
             // Targets found at the end of the previous round may dominate a
             // frontier label inserted before they existed.

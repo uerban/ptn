@@ -45,6 +45,9 @@ export interface BackendAssistConfig {
 }
 
 export interface SearchConfig {
+  /** Stop scheduling stages once the caller no longer owns this search. */
+  assertCurrent?: () => void;
+  signal?: AbortSignal;
   raptorIndex: RaptorIndex;
   allStops: StopLocation[];
   getDelay: (tripId: string) => {
@@ -128,7 +131,7 @@ export interface EndpointStops {
  * 7. Rank and return top results
  */
 export class SearchOrchestrator {
-  private config: Required<Omit<SearchConfig, "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">> & Pick<SearchConfig, "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">;
+  private config: Required<Omit<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">> & Pick<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">;
 
   constructor(config: SearchConfig) {
     this.config = {
@@ -154,6 +157,8 @@ export class SearchOrchestrator {
       wasmEngine: s.wasmEngine,
       ensureWasmReady: s.ensureWasmReady,
       getInitGeneration: s.getInitGeneration,
+      assertCurrent: this.config.assertCurrent,
+      signal: this.config.signal,
     };
   }
 
