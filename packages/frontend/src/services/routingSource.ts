@@ -52,8 +52,9 @@ export async function gateRemoteRouting<T>(
  *  `walkSpeedMps` and `minTransferSecs` stay on the device: a walking speed
  *  such as the vision-impaired profile's 3.5 km/h start can single out the
  *  rider's profile, so the remote plan uses the engine profile's defaults.
- *  `excludedModes` is intentionally omitted (pt-serve wants route_type ints; the
- *  mapping is deferred — see PlanRequest docs). `activeServiceIds` is also dropped
+ *  `excludedModes` has no place on the wire (pt-serve wants route_type ints; the
+ *  mapping is deferred — see PlanRequest docs), so `makeRemoteStopPlanner`
+ *  refuses a query that carries any. `activeServiceIds` is also dropped
  *  intentionally: pt-serve derives service activity from `date`, so the
  *  client-resolved service set is redundant on the wire. */
 export function planRequestFromQuery(query: RaptorQuery, date: string): PlanRequest {
@@ -78,7 +79,7 @@ export function makeRemoteStopPlanner(
   isAllowed: () => boolean = isRemoteRoutingAllowed,
 ): StopPlanner {
   return (query, date) => {
-    if (query.excludedRouteIds?.length) {
+    if (query.excludedRouteIds?.length || query.excludedModes?.length) {
       return Promise.reject(new Error("Use on-device planning with route filters."));
     }
     return gateRemoteRouting(() => plan(planRequestFromQuery(query, date)), isAllowed);
