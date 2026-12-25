@@ -106,6 +106,56 @@ it("serves a cached city immediately while starting its online refresh independe
   expect(useCityDataStore.getState().active).toBe(a.context);
 });
 
+it("shares the cached router build with unchanged background revalidation", async () => {
+  const cached = {...prepared(), fromCache: true};
+  let finishRefresh!: (value: ReturnType<typeof prepared>) => void;
+  mocks.prepare.mockResolvedValueOnce(cached).mockImplementationOnce(() => new Promise(resolve => {
+    finishRefresh = resolve;
+  }));
+  const router = {free: vi.fn()};
+  let finishEngine!: () => void;
+  mocks.engine.mockImplementation(() => new Promise(resolve => {
+    finishEngine = () => {
+      useGtfsDataStore.getState().setPtRouter(router as never);
+      resolve(router);
+    };
+  }));
+
+  await useGtfsDataStore.getState().init(originalCity.id);
+  const searchEngine = useGtfsDataStore.getState().ensureWasmReady(originalCity.id);
+  await vi.waitFor(() => expect(mocks.prepare).toHaveBeenCalledTimes(2));
+  finishRefresh({...cached, unchanged: true});
+  await vi.waitFor(() => expect(useGtfsDataStore.getState().refreshing).toBe(false));
+  expect(mocks.engine).toHaveBeenCalledOnce();
+  finishEngine();
+  expect(await searchEngine).toBe(router);
+});
+
+it("builds a new router when background revalidation installs a changed timetable", async () => {
+  const cached = {...prepared(), fromCache: true};
+  const changed = prepared("b");
+  let finishRefresh!: (value: ReturnType<typeof prepared>) => void;
+  mocks.prepare.mockResolvedValueOnce(cached).mockImplementationOnce(() => new Promise(resolve => {
+    finishRefresh = resolve;
+  }));
+  const routers = Array.from({ length: 2 }, () => ({ free: vi.fn(), isAlive: () => true }));
+  let built = 0;
+  mocks.engine.mockImplementation(async () => {
+    const router = routers[built++]!;
+    useGtfsDataStore.getState().swapPtRouter(router as never);
+    return router;
+  });
+
+  await useGtfsDataStore.getState().init(originalCity.id);
+  expect(await useGtfsDataStore.getState().ensureWasmReady(originalCity.id)).toBe(routers[0]);
+  await vi.waitFor(() => expect(mocks.prepare).toHaveBeenCalledTimes(2));
+  finishRefresh(changed);
+  await vi.waitFor(() => expect(useGtfsDataStore.getState().refreshing).toBe(false));
+  expect(await useGtfsDataStore.getState().ensureWasmReady(originalCity.id)).toBe(routers[1]);
+  expect(mocks.engine).toHaveBeenCalledTimes(2);
+  expect(useCityDataStore.getState().active).toBe(changed.context);
+});
+
 it("discards a prepared activation completed after reset", async () => {
   const a = prepared();
   let finish!: (value: ReturnType<typeof prepared>) => void;
@@ -158,6 +208,26 @@ it("passes explicit download selection and required-network updates to acquisiti
   expect(mocks.prepare.mock.calls[1][1]).toMatchObject({requireNetwork: true});
   expect(useGtfsDataStore.getState().error).toContain("offline");
   expect(mocks.sync).not.toHaveBeenCalled();
+});
+
+it("removes the old router when the replacement timetable becomes active", async () => {
+  const initial = prepared("a");
+  const changed = prepared("b");
+  const oldRouter = {free: vi.fn()};
+  mocks.engine.mockImplementationOnce(async () => {
+    useGtfsDataStore.getState().setPtRouter(oldRouter as never);
+    return oldRouter;
+  });
+  mocks.prepare.mockResolvedValueOnce(initial).mockResolvedValueOnce(changed);
+
+  await useGtfsDataStore.getState().init(originalCity.id);
+  await vi.waitFor(() => expect(useGtfsDataStore.getState().wasmEngine.status).toBe("ready"));
+  await useGtfsDataStore.getState().refresh(originalCity.id);
+
+  expect(useCityDataStore.getState().active).toBe(changed.context);
+  expect(useGtfsDataStore.getState().wasmEngine.status).toBe("loading");
+  expect(useGtfsDataStore.getState().ptRouter).toBeNull();
+  expect(oldRouter.free).toHaveBeenCalledOnce();
 });
 
 it("preserves index, context, and ready engine on unchanged revalidation", async () => {

@@ -42,6 +42,11 @@ pub(super) fn prepare(error: DeadlineSessionPrepareError) -> JsValue {
 }
 
 pub(super) fn query(error: DeadlineError, movements: bool) -> JsValue {
+    if matches!(error, DeadlineError::Engine(pt_core::EngineError::Aborted)) {
+        let error = js_sys::Error::new("deadline winner cancelled");
+        let _ = js_sys::Reflect::set(error.as_ref(), &"ptnCancelled".into(), &true.into());
+        return error.into();
+    }
     let stage = if movements { "journey" } else { "query" };
     tagged(
         format!("deadline winner {stage}: {error:?}"),

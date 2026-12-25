@@ -57,22 +57,26 @@ function state(status: ArriveBySearchState["status"], options: readonly ArriveBy
     ownerMarks: { "latest-departure": null, fastest: null, "fewest-transfers": null, "least-walking": null } };
 }
 
-interface Run { input: ArriveBySearchInput; onUpdate: (s: ArriveBySearchState) => void; cancelled: boolean }
+interface Run { input: ArriveBySearchInput; onUpdate: (s: ArriveBySearchState) => void; cancelled: boolean; settle: (s: ArriveBySearchState) => void }
 let runs: Run[];
 let channel: ArriveByChannel & { warm: ReturnType<typeof vi.fn>; search: ReturnType<typeof vi.fn> };
 
 function installRouter(withChannel = true): void {
   runs = [];
   channel = {
+    isAlive: () => true,
     state: () => null,
     setEnabled: vi.fn(),
     observeTransfers: vi.fn(),
+    releaseIdle: vi.fn(() => true),
     warm: vi.fn(async () => "ran" as const),
     search: vi.fn((input: ArriveBySearchInput, onUpdate: (s: ArriveBySearchState) => void) => {
-      const run: Run = { input, onUpdate, cancelled: false };
+      let settle!: Run["settle"];
+      const done = new Promise<ArriveBySearchState>(resolve => { settle = resolve; });
+      const run: Run = { input, onUpdate, cancelled: false, settle };
       runs.push(run);
       onUpdate(state("pending"));
-      return { done: new Promise<ArriveBySearchState>(() => {}), cancel: () => { run.cancelled = true; } };
+      return { done, cancel: () => { run.cancelled = true; } };
     }),
   } as never;
   const router = { plan: vi.fn(), resolveTime: vi.fn(), setTransfers: vi.fn(), free: vi.fn(), isAlive: () => true,
@@ -84,11 +88,11 @@ const recommended = (arrival: string): Itinerary[] => [{
   legs: [], departureTime: arrival, arrivalTime: arrival, durationSeconds: 0, transfers: 0, walkingDistanceMeters: 0,
 }];
 
-function Page({ origin = ORIGIN, destination = DEST, page = [] as Itinerary[] }) {
+function Page({ origin = ORIGIN, destination = DEST, page = [] as Itinerary[], onSelect = () => {} }: { origin?: BaseEndpoint; destination?: BaseEndpoint; page?: Itinerary[]; onSelect?: (itinerary: Itinerary) => void }) {
   return (
     <MemoryRouter>
       <ArriveByToolbar origin={origin} destination={destination} recommended={page} recommendedInitial />
-      <ArriveByResults origin={origin} destination={destination} onSelect={() => {}}>
+      <ArriveByResults origin={origin} destination={destination} onSelect={onSelect}>
         <div data-testid="normal-results">normal</div>
       </ArriveByResults>
     </MemoryRouter>
@@ -125,16 +129,112 @@ beforeEach(() => {
   installRouter();
   performance.clearMarks();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+describe("Applied Arrive By elapsed budget", () => {
+  it("keeps the certified latest card if only the remaining alternatives time out", async () => {
+    let expire: (() => void) | undefined;
+    const timer = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 60_000) expire = fn;
+      return timer(fn, ms);
+    }) as typeof setTimeout);
+    try {
+      render(<Page />);
+      await applyDefault();
+      emit(state("latest", [LATEST]));
+      await waitFor(() => expect(cardTexts()).toHaveLength(1));
+      await act(async () => expire!());
+      expect(runs[0]!.cancelled).toBe(true);
+      expect(cardTexts()).toHaveLength(1);
+      expect(screen.getByTestId("arrive-by-results")).toHaveAttribute("data-status", "limited");
+      expect(screen.getByTestId("arrive-by-notice")).toHaveTextContent("Route search timed out.");
+      emit(state("complete", [LATEST, FAST]), runs[0]);
+      expect(cardTexts()).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("retires an unresolved applied request and allows retry", async () => {
+    let expire: (() => void) | undefined;
+    const timer = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 60_000) expire = fn;
+      return timer(fn, ms);
+    }) as typeof setTimeout);
+    try {
+      render(<Page />);
+      await applyDefault();
+      expect(expire).toBeDefined();
+      await act(async () => expire!());
+      expect(runs[0]!.cancelled).toBe(true);
+      expect(screen.getByTestId("arrive-by-notice")).toHaveTextContent("Route search timed out.");
+      fireEvent.click(screen.getByRole("button", {name:"Try again"}));
+      await waitFor(() => expect(runs).toHaveLength(2));
+      emit(state("complete", [LATEST]));
+      await waitFor(() => expect(cardTexts()).toHaveLength(1));
+      emit(state("failed"), runs[0]);
+      expect(cardTexts()).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+});
 
 describe("Arrive-by toolbar", () => {
+  it("does not prepare a speculative warm-up in a hidden page", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
+      await act(async () => {});
+      expect(prepareArriveBy).not.toHaveBeenCalled();
+      expect(channel.warm).not.toHaveBeenCalled();
+    } finally { visibility.mockRestore(); }
+  });
+
+  it("does not dispatch preparation that finishes after becoming hidden", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const prepare = vi.mocked(prepareArriveBy);
+    const normally = prepare.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    prepare.mockImplementationOnce(async (...args) => { await held; return normally(...args); });
+    try {
+      render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
+      await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      await act(async () => {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        release();
+      });
+      expect(channel.warm).not.toHaveBeenCalled();
+    } finally { visibility.mockRestore(); }
+  });
+
+  it("retires a posted speculative warm-up when the page is hidden", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    let release!: () => void;
+    channel.warm.mockImplementationOnce(async () => { await new Promise<void>(r => { release = r; }); return "dropped"; });
+    try {
+      render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
+      await waitFor(() => expect(channel.warm).toHaveBeenCalledOnce());
+      const signal = channel.warm.mock.calls[0]![1] as AbortSignal;
+      expect(signal?.aborted).toBe(false);
+      await act(async () => {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(signal.aborted).toBe(true);
+    } finally { release?.(); visibility.mockRestore(); }
+  });
+
   it("fills the default from the initial Recommended page and warms that query once, in Leave now (H75)", async () => {
     render(<Page page={recommended("2026-10-12T07:12:01Z")} />);
     const deadline = Date.parse("2026-10-12T07:13:00Z");
     await waitFor(() => expect(channel.warm).toHaveBeenCalledTimes(1));
     expect(useArriveByUi.getState().mode).toBe("leave");
-    expect(prepareArriveBy).toHaveBeenCalledWith(ORIGIN, DEST, deadline, useGtfsDataStore.getState().ptRouter, "results");
-    expect(channel.warm).toHaveBeenCalledWith(INPUT);
+    expect(prepareArriveBy).toHaveBeenCalledWith(ORIGIN, DEST, deadline, useGtfsDataStore.getState().ptRouter, "results", expect.any(Function), expect.any(AbortSignal));
+    expect(channel.warm).toHaveBeenCalledWith(INPUT, expect.any(AbortSignal));
     await waitFor(() => expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)).toHaveLength(1));
     expect(performance.getEntriesByName(ARRIVE_BY_MARKS.warm)[0]).toMatchObject({ detail: { result: "ran", deadlineMs: deadline, trigger: "results" } });
     // Choosing Arrive by fills that deadline and finds its query warm already.
@@ -170,6 +270,25 @@ describe("Arrive-by toolbar", () => {
     expect(channel.warm).toHaveBeenCalledTimes(2);
   });
 
+  it("does not post a warm-up when Apply retires its preparation", async () => {
+    render(<Page />);
+    const prepare = vi.mocked(prepareArriveBy);
+    const prepareNormally = prepare.getMockImplementation()!;
+    let releaseWarm!: () => void;
+    const held = new Promise<void>(resolve => { releaseWarm = resolve; });
+    prepare.mockImplementationOnce(async (...args) => {
+      await held;
+      return prepareNormally(...args);
+    });
+    chooseArriveBy();
+    await waitFor(() => expect(prepareArriveBy).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("arrive-by-apply"));
+    await waitFor(() => expect(runs).toHaveLength(1));
+
+    await act(async () => { releaseWarm(); });
+    expect(channel.warm).not.toHaveBeenCalled();
+  });
+
   it("choosing Arrive by warms when no shown list was warmed; back to Leave now posts nothing more", async () => {
     const { rerender } = render(<Page />);
     chooseArriveBy();
@@ -190,7 +309,7 @@ describe("Arrive-by toolbar", () => {
     fireEvent.click(screen.getByTestId("arrive-by-apply"));
     await waitFor(() => expect(runs).toHaveLength(1));
     expect(channel.warm).toHaveBeenCalledTimes(1);
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, Date.parse("2026-10-12T10:00:00+03:00"), expect.anything());
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, Date.parse("2026-10-12T10:00:00+03:00"), expect.anything(), "apply", expect.any(Function), expect.any(AbortSignal));
     // Applying folds the controls; reopened, the applied deadline cannot be applied again.
     expect(screen.queryByTestId("arrive-by-apply")).not.toBeInTheDocument();
     expect(screen.getByTestId("when-summary")).toHaveTextContent("Arrive by");
@@ -294,6 +413,14 @@ describe("Arrive-by toolbar", () => {
     expect(screen.getByTestId("when-status")).toHaveTextContent("When: Leave");
   });
 
+  it("labels the visible results with the applied time while a deadline is still a draft", () => {
+    render(<Page />);
+    chooseArriveBy();
+    expect(screen.getByTestId("normal-results")).toBeInTheDocument();
+    expect(screen.getByTestId("when-summary")).toHaveTextContent("When: Now (Leave now)");
+    expect(screen.getByTestId("arrive-by-apply")).toBeEnabled();
+  });
+
   it("never opens by itself: a restored unapplied Arrive by starts closed, as Leave", () => {
     useArriveByUi.setState({ mode: "arrive-by", draftMs: Date.parse("2026-10-12T07:13:00Z"), appliedMs: null });
     render(<Page />);
@@ -313,10 +440,26 @@ describe("Arrive-by toolbar", () => {
 });
 
 describe("Arrive-by results", () => {
+  it("switches the applied search to closest arrival and renders its result", async () => {
+    vi.stubEnv("VITE_PTN_CLOSEST_ARRIVAL", "1");
+    render(<Page />);
+    await applyDefault();
+    const control = screen.getByRole("button", { name: "Closest arrival" });
+    fireEvent.click(control);
+    expect(control).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[0]!.cancelled).toBe(true);
+    expect(runs[1]!.input.objective).toBe("closest-arrival");
+    emit(state("complete", [option("C5", 33000, 2400, [])]));
+    await waitFor(() => expect(cardTexts()).toEqual([expect.stringContaining("C5")]));
+    expect(screen.getByRole("status")).toHaveTextContent("Closest arrival by");
+  });
+
   it("shows loading, then the latest card, then every option latest first", async () => {
     render(<Page />);
     await applyDefault();
     expect(screen.queryByTestId("normal-results")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Closest arrival" })).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Finding the latest departure");
     expect(cardTexts()).toHaveLength(0);
     emit(state("latest", [LATEST]));
@@ -335,7 +478,7 @@ describe("Arrive-by results", () => {
   it("marks the applied search's page steps (H73) without changing what it shows", async () => {
     render(<Page />);
     await applyDefault();
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), expect.anything());
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function), expect.any(AbortSignal));
     emit(state("latest", [LATEST]));
     await waitFor(() => expect(order()).toEqual(["L1"]));
     const marks = (name: string) => performance.getEntriesByName(name) as PerformanceMark[];
@@ -405,6 +548,56 @@ describe("Arrive-by results", () => {
     expect(runs[0]!.cancelled).toBe(true);
   });
 
+  it("rebuilds the retired routing worker when Arrive By is retried", async () => {
+    const previous = useGtfsDataStore.getState().ptRouter!;
+    const live = { ...previous, isAlive: () => true };
+    const ensureOriginal = useGtfsDataStore.getState().ensureWasmReady;
+    const ensure = vi.fn(async () => {
+      useGtfsDataStore.setState({ ptRouter: live });
+      return live;
+    });
+    useGtfsDataStore.setState({ ensureWasmReady: ensure });
+    try {
+      render(<Page />);
+      await applyDefault();
+      previous.isAlive = () => false;
+      emit(state("failed", [], { stage: "search", code: "WorkExhausted", message: "lookup" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeVisible());
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(runs).toHaveLength(2));
+      expect(ensure).toHaveBeenCalledTimes(1);
+      expect(prepareArriveBy).toHaveBeenLastCalledWith(ORIGIN, DEST, expect.any(Number), live, "apply", expect.any(Function), expect.any(AbortSignal));
+      expect(runs[0]!.cancelled).toBe(true);
+    } finally {
+      useGtfsDataStore.setState({ ensureWasmReady: ensureOriginal });
+    }
+  });
+
+  it("rebuilds a retired Arrive By owner when the forward router remains alive", async () => {
+    const previous = useGtfsDataStore.getState().ptRouter!;
+    const live = { ...previous, arriveBy: { ...channel, isAlive: () => true } };
+    const ensureOriginal = useGtfsDataStore.getState().ensureWasmReady;
+    const ensure = vi.fn(async () => {
+      useGtfsDataStore.setState({ ptRouter: live });
+      return live;
+    });
+    useGtfsDataStore.setState({ ensureWasmReady: ensure });
+    try {
+      render(<Page />);
+      await applyDefault();
+      channel.isAlive = () => false;
+      emit(state("failed", [], { stage: "transport", code: "WorkerUnavailable", message: "owner retired" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeVisible());
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(runs).toHaveLength(2));
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(expect.any(String), { preferCache: true, requireArriveBy: true });
+      expect(previous.isAlive()).toBe(true);
+      expect(runs[0]!.cancelled).toBe(true);
+    } finally {
+      useGtfsDataStore.setState({ ensureWasmReady: ensureOriginal });
+    }
+  });
+
   it("keeps certified latest visible with an incomplete notice, then clears on invalidation", async () => {
     render(<Page />); await applyDefault();
     emit(state("latest", [LATEST]));
@@ -424,7 +617,20 @@ describe("Arrive-by results", () => {
     rerender(<Page origin={OTHER} />);
     await waitFor(() => expect(runs).toHaveLength(2));
     expect(runs[0]!.cancelled).toBe(true);
-    expect(prepareArriveBy).toHaveBeenLastCalledWith(OTHER, DEST, expect.any(Number), expect.anything());
+    expect(prepareArriveBy).toHaveBeenLastCalledWith(OTHER, DEST, expect.any(Number), expect.anything(), "apply", expect.any(Function), expect.any(AbortSignal));
+  });
+
+  it("retires applied preparation when the results unmount", async () => {
+    const { unmount } = render(<Page />);
+    await applyDefault();
+    const assertCurrent = vi.mocked(prepareArriveBy).mock.lastCall?.[5];
+    const signal = vi.mocked(prepareArriveBy).mock.lastCall?.[6];
+    expect(signal?.aborted).toBe(false);
+    expect(assertCurrent).toEqual(expect.any(Function));
+    expect(assertCurrent).not.toThrow();
+    unmount();
+    expect(assertCurrent).toThrow("Arrive By search retired");
+    expect(signal?.aborted).toBe(true);
   });
 
   it("ignores a superseded search's late update", async () => {

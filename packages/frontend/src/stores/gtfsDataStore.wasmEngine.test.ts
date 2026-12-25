@@ -136,6 +136,23 @@ describe("gtfsDataStore wasm engine lifecycle", () => {
     expect(useGtfsDataStore.getState().wasmEngine.status).toBe("ready");
   });
 
+  it("keeps the forward router usable and rebuilds on an explicit Arrive By requirement", async () => {
+    useGtfsDataStore.setState({ loadedCityId: "vilnius" });
+    const first = { ...makeRouter(), arriveBy: { isAlive: () => false } } as PtRouterHandle;
+    const replacement = { ...makeRouter(), arriveBy: { isAlive: () => true } } as PtRouterHandle;
+    initOrSwapPtRouterMock.mockImplementation(async () => {
+      const router = initOrSwapPtRouterMock.mock.calls.length === 1 ? first : replacement;
+      useGtfsDataStore.getState().setPtRouter(router);
+      return router;
+    });
+    await expect(useGtfsDataStore.getState().ensureWasmReady("vilnius")).resolves.toBe(first);
+    await expect(useGtfsDataStore.getState().ensureWasmReady("vilnius")).resolves.toBe(first);
+    expect(initOrSwapPtRouterMock).toHaveBeenCalledTimes(1);
+    await expect(useGtfsDataStore.getState().ensureWasmReady("vilnius", { preferCache: true, requireArriveBy: true }))
+      .resolves.toBe(replacement);
+    expect(initOrSwapPtRouterMock).toHaveBeenCalledTimes(2);
+  });
+
   it("transitions to failed (carrying the error message) when init rejects", async () => {
     initOrSwapPtRouterMock.mockRejectedValueOnce(new Error("bad bytes"));
 

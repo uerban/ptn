@@ -57,6 +57,29 @@ function fixture(resettable = false) {
 }
 
 describe("optional arrive-by worker owner", () => {
+  it("can stop after the reverse scan without rebuilding the owner or touching preparation", async () => {
+    const f = fixture();
+    f.owner.invalidateTransfers();
+    f.owner.replaceTransfers(f.transfers);
+    const generation = f.enable();
+    const req = { ...request(generation), goal: "latest-departure", latestStage: "reverse-scan" } as const;
+    const checkpoint = vi.fn(async () => true);
+    expect(await f.owner.runWithCheckpoints(req, checkpoint)).toMatchObject({
+      ok: false, failure: { code: "Cancelled" }, state: { constructions: 1, generation, ownerLive: true },
+    });
+    expect(checkpoint).toHaveBeenCalledOnce();
+    expect(f.scan).toHaveBeenCalledOnce();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.run).not.toHaveBeenCalled();
+    expect(f.free).not.toHaveBeenCalled();
+    const next = await f.owner.runWithCheckpoints(req, async () => false);
+    const stock = f.owner.run(req);
+    expect(next).toMatchObject({ ok: true, options: stock.ok ? stock.options : null,
+      state: { constructions: 1, generation } });
+    expect(f.factory).toHaveBeenCalledOnce();
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+  });
+
   it("constructs nothing until the first enabled request, then reuses one owner", () => {
     const f = fixture();
     expect(f.owner.snapshot()).toMatchObject({ enabled: false, generation: 1, ownerLive: false, retainedInputBytes: 3 });
@@ -134,6 +157,12 @@ describe("optional arrive-by worker owner", () => {
     ]);
     expect(f.run).toHaveBeenCalledWith("portfolio", "row-prefix");
     expect(f.prepare.mock.calls[0]![0]).not.toBe(req.scope);
+  });
+
+  it("gives only closest arrival the larger work limits", () => {
+    const f = fixture();
+    f.owner.run({ ...request(f.enable()), goal: "closest-arrival", latestStage: "full-window" });
+    expect(f.prepare.mock.calls[0]![1]).toMatchObject({ traversal: "latest-arrival", maxSegments: 1_000_000, maxLookupWork: 40_000_000 });
   });
 
   it.each(ARRIVE_BY_SELECTORS)("accepts a complete %s result", (goal) => {
@@ -327,6 +356,76 @@ describe("the owner worker host (H74)", () => {
   }
   const init = { id: 0, op: "init" as const, bytes: new Uint8Array([1, 2, 3]).buffer, mode: "covering-merge", city: "vilnius" };
 
+  it("delivers a posted cancellation between the reverse scan and prepare", async () => {
+    const f = host();
+    await f.handle(init);
+    await f.handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    const reverse = { ...request(), goal: "latest-departure", latestStage: "reverse-scan" } as const;
+    f.scan.mockImplementationOnce(() => {
+      setTimeout(() => f.handle.cancel(2), 0);
+      return scanWire();
+    });
+    const retired = f.handle({ id: 2, op: "arriveBy", request: reverse });
+    const next = f.handle({ id: 3, op: "arriveBy", request: reverse });
+    expect(await retired).toMatchObject({ ok: true, value: {
+      ok: false, failure: { code: "Cancelled" }, state: { constructions: 1, ownerLive: true },
+    } });
+    expect(await next).toMatchObject({ ok: true, value: {
+      ok: true, state: { generation: 2, constructions: 1, ownerLive: true },
+    } });
+    expect(f.scan).toHaveBeenCalledTimes(2);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.run).toHaveBeenCalledOnce();
+  });
+
+  it("cancels a request retired during preparation before running the winner", async () => {
+    const f = host(true);
+    await f.handle(init);
+    await f.handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    const prepare = f.prepare.getMockImplementation()!;
+    f.prepare.mockImplementationOnce((query, options) => {
+      prepare(query, options);
+      setTimeout(() => f.handle.cancel(2), 0);
+    });
+    const retired = await f.handle({ id: 2, op: "arriveBy", request: request(2) });
+    expect(retired).toMatchObject({ ok: true, value: {
+      ok: false, failure: { code: "Cancelled" }, state: { constructions: 1, ownerLive: true },
+    } });
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.run).not.toHaveBeenCalled();
+    expect(f.clear).toHaveBeenCalledOnce();
+    expect(f.free).not.toHaveBeenCalled();
+    expect(await f.handle({ id: 3, op: "arriveBy", request: request(2) })).toMatchObject({ ok: true, value: { ok: true, state: { constructions: 1 } } });
+    expect(f.run).toHaveBeenCalledOnce();
+  });
+
+  it("cancels inside an interruptible winner and reuses the owner", async () => {
+    const f = host(true);
+    const create = f.factory.getMockImplementation()!;
+    const interruptible = vi.fn(async (goal: string, _suffix: string, checkpoint: () => boolean | Promise<boolean>) => {
+      if (await checkpoint()) throw Object.assign(new Error("cancelled"), { ptnCancelled: true });
+      return f.run(goal);
+    });
+    f.factory.mockImplementation((...args) => ({ ...create(...args), run_winner_journeys_interruptible: interruptible }));
+    await f.handle(init);
+    await f.handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    interruptible.mockImplementationOnce(async (_goal, _suffix, checkpoint) => {
+      setTimeout(() => f.handle.cancel(2), 0);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(await checkpoint()).toBe(true);
+      throw Object.assign(new Error("cancelled"), { ptnCancelled: true });
+    });
+    const req = { ...request(2), goal: "latest-departure" } as const;
+    expect(await f.handle({ id: 2, op: "arriveBy", request: req })).toMatchObject({ ok: true, value: {
+      ok: false, failure: { code: "Cancelled" }, state: { constructions: 1, ownerLive: true },
+    } });
+    expect(f.clear).toHaveBeenCalledOnce();
+    expect(f.free).not.toHaveBeenCalled();
+    expect(await f.handle({ id: 3, op: "arriveBy", request: req })).toMatchObject({ ok: true, value: { ok: true, state: { constructions: 1 } } });
+    expect(interruptible).toHaveBeenCalledTimes(2);
+    expect(f.run).toHaveBeenCalledOnce();
+  });
+
   it("returns a typed failure with a live reset owner, then processes the next request", async () => {
     const f = host(true), handle = f.handle;
     await handle(init); await handle({ id: 1, op: "setArriveByEnabled", enabled: true });
@@ -406,6 +505,44 @@ describe("the owner worker host (H74)", () => {
     expect(await handle({ id: 2, op: "arriveByWarm", request: body })).toStrictEqual({ id: 2, ok: true, value: { dropped: true, constructed: true } });
     expect(await behind).toMatchObject({ ok: true, value: { ok: true, state: { constructions: 1 } } });
     expect(f.factory).toHaveBeenCalledTimes(1); expect(f.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the speculative warm query after its scan when an applied request arrives", async () => {
+    const f = host(), handle = f.handle;
+    await handle(init);
+    await handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    const reverse = { ...request(), goal: "latest-departure", latestStage: "reverse-scan" } as const;
+    const { generation: _generation, ...body } = reverse;
+    let behind: Promise<unknown> | undefined;
+    f.scan.mockImplementationOnce(() => {
+      behind = handle({ id: 3, op: "arriveBy", request: reverse });
+      return scanWire();
+    });
+    expect(await handle({ id: 2, op: "arriveByWarm", request: body }))
+      .toStrictEqual({ id: 2, ok: true, value: { dropped: true, constructed: true } });
+    expect(await behind).toMatchObject({ ok: true, value: { ok: true, state: { constructions: 1 } } });
+    expect(f.scan).toHaveBeenCalledTimes(2);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.run).toHaveBeenCalledOnce();
+  });
+
+  it("drops a speculative warm query after preparation when an applied request arrives", async () => {
+    const f = host(true), handle = f.handle;
+    await handle(init);
+    await handle({ id: 1, op: "setArriveByEnabled", enabled: true });
+    const { generation: _generation, ...body } = request();
+    let behind: Promise<unknown> | undefined;
+    const prepare = f.prepare.getMockImplementation()!;
+    f.prepare.mockImplementationOnce((query, options) => {
+      prepare(query, options);
+      setTimeout(() => { behind = handle({ id: 3, op: "arriveBy", request: request(2) }); }, 0);
+    });
+    expect(await handle({ id: 2, op: "arriveByWarm", request: body }))
+      .toStrictEqual({ id: 2, ok: true, value: { dropped: true, constructed: true } });
+    expect(await behind).toMatchObject({ ok: true, value: { ok: true, state: { constructions: 1 } } });
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+    expect(f.clear).toHaveBeenCalledOnce();
+    expect(f.run).toHaveBeenCalledOnce();
   });
 
   it("a warm-up with nothing behind it runs its query, with the construction in its marks", async () => {
