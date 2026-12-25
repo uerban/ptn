@@ -45,6 +45,9 @@ export function TransitousPanel({
   const lastStartedRef = useRef<string | null>(null);
   const lastFallbackRef = useRef<string | null>(null);
 
+  // Unmounting cancels the request, so a remount has to send it again.
+  useEffect(() => () => { lastStartedRef.current = null; }, []);
+
   useEffect(() => {
     if (lastStartedRef.current === requestKey) return;
     lastStartedRef.current = requestKey;

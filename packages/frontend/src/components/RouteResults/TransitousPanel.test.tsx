@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom";
+import { StrictMode } from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 const runMock = vi.fn();
@@ -34,6 +35,11 @@ describe("TransitousPanel", () => {
     expect(runMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ to: { lat: 5, lon: 6 } }),
     );
+  });
+
+  it("sends the request again when it is remounted, which cancelled the first one", () => {
+    render(<StrictMode><TransitousPanel {...props} /></StrictMode>);
+    expect(runMock).toHaveBeenCalledTimes(2);
   });
 
   it("renders the empty / failure / offline states", () => {
