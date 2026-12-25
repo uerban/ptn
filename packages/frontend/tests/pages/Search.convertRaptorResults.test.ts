@@ -1,3 +1,4 @@
+import { directWalkItinerary } from "../../src/services/directWalk.ts";
 import { describe, it, expect, beforeEach } from "vitest";
 import { convertRaptorResults } from "../../src/pages/Search.tsx";
 import { db } from "../../src/db/index.ts";
@@ -119,5 +120,20 @@ describe("convertRaptorResults — walking distance", () => {
   it("falls back to the seconds when no distance is known", async () => {
     const [it] = await convert([composed({})]);
     expect(it.walkingDistanceMeters).toBe(375);
+  });
+});
+
+describe("walking the whole way", () => {
+  const origin = { lat: 54.68, lon: 25.28 };
+  const destination = { lat: 54.68, lon: 25.29 };
+  const route = { distanceMeters: 750.4, coords: [[25.28, 54.68], [25.29, 54.68]] as [number, number][], steps: [] };
+
+  it("becomes one walking leg between the two ends", async () => {
+    const walk = directWalkItinerary({ origin, destination, route }, 28800, 1.25);
+    const [it] = await convertRaptorResults([walk], new Date(2026, 2, 30, 8), origin, destination, "Europe/Vilnius", 20260330, labels);
+    expect(it.legs).toHaveLength(1);
+    expect(it.legs[0]).toMatchObject({ mode: "WALK", from: { location: origin }, to: { location: destination }, durationSeconds: 601 });
+    expect(it).toMatchObject({ transfers: 0, walkingDistanceMeters: 750, durationSeconds: 601 });
+    expect(Date.parse(it.arrivalTime) - Date.parse(it.departureTime)).toBe(601_000);
   });
 });

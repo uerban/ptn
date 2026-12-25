@@ -24,6 +24,8 @@ type DelayLookup = (tripId: string) => {
  */
 
 export interface RtComposedItinerary extends ComposedItinerary {
+  /** Set when the journey is walking the whole way; `legs` is then empty. */
+  directWalk?: import("./directWalk.ts").DirectWalk;
   cancelled?: boolean;
   timingUnreliable?: boolean;
 }

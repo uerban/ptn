@@ -293,7 +293,13 @@ function useRideStops(leg: Leg | undefined): RideStop[] | null | "loading" {
 
 export function shouldAdvanceLeg(leg: Leg, position: LatLon): boolean {
   const distToEnd = haversineDistance(position, leg.to.location);
-  return distToEnd < LEG_ARRIVAL_RADIUS_M;
+  // Walking the whole way can start inside the usual arrival radius, which
+  // would end the trip at once.
+  const wholeWay = leg.mode === "WALK" && !leg.from.stopId && !leg.to.stopId;
+  const radius = wholeWay
+    ? Math.min(LEG_ARRIVAL_RADIUS_M, haversineDistance(leg.from.location, leg.to.location) / 2)
+    : LEG_ARRIVAL_RADIUS_M;
+  return distToEnd <= radius;
 }
 
 /**

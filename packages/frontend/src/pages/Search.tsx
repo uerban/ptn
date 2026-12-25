@@ -200,6 +200,26 @@ export async function convertRaptorResults(
     // results carry the engine's -86400-rewritten secs and project correctly against the query date
     // (CUT — the previous-day projection is algebraically identical). No per-result branch.
     const iso = (secs: number) => projectToIso(secs, queryServiceDateYmd, feedTz);
+    if (itin.directWalk) {
+      const { route } = itin.directWalk;
+      const times = {
+        departureTime: iso(itin.departureSecs),
+        arrivalTime: iso(itin.arrivalSecs),
+        durationSeconds: itin.totalSecs,
+      };
+      return {
+        ...times,
+        legs: [{
+          ...times,
+          mode: "WALK" as TransportMode,
+          from: { name: endpointLabels.origin, location: itin.directWalk.origin },
+          to: { name: endpointLabels.destination, location: itin.directWalk.destination },
+          distanceMeters: route.distanceMeters,
+        }],
+        transfers: 0,
+        walkingDistanceMeters: Math.round(route.distanceMeters),
+      };
+    }
     const transitLegs: Leg[] = itin.legs.map((leg) => {
       const fromStop = stopMap.get(leg.fromStopId);
       const toStop = stopMap.get(leg.toStopId);
@@ -512,12 +532,16 @@ export function SearchPage() {
   // recovery affordance; the standing modes are NOT gated on it.
   const remoteRoutingAvailable = useRemoteRoutingAvailable(cityId);
   const raptorReady = useGtfsDataStore((s) => s.raptorIndex !== null);
-  // A street-walk search needs the walking graph. Load it beside the timetable
-  // once the rider has named one end; a stop link names it before stops load.
-  const tripStarted = fromEndpoint !== null || toEndpoint !== null || searchParams.has("fromStopId") || searchParams.has("toStopId");
+  // Walking the whole way needs the walking graph. Load it while the rider,
+  // with one end named, still chooses the other. A search that starts with both
+  // ends loads it only if the trip is short enough to walk.
+  const choosingOtherEnd = (fromEndpoint === null) !== (toEndpoint === null);
+  // A street-walk search always needs it; a stop link names an end before stops load.
+  const tripStarted = import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" &&
+    (fromEndpoint !== null || toEndpoint !== null || searchParams.has("fromStopId") || searchParams.has("toStopId"));
   useEffect(() => {
-    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && tripStarted && !remoteAllowed) void walkGraphClient.ensureCity(cityId);
-  }, [tripStarted, remoteAllowed, cityId]);
+    if ((choosingOtherEnd || tripStarted) && !remoteAllowed) void walkGraphClient.ensureCity(cityId);
+  }, [choosingOtherEnd, tripStarted, remoteAllowed, cityId]);
   const gtfsSyncing = useGtfsDataStore((s) => s.syncing);
   // Subscribe to ptRouter so the auto-search effect re-fires when the
   // wasm engine's PtRouter lands. A search that already settled with an
@@ -913,8 +937,8 @@ export function SearchPage() {
         .then(() => {
           if (run.controller.signal.aborted) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
-          // Auto-re-runs on the server when the ON-DEVICE attempt fails or is
-          // empty (the setting is the standing choice).
+          // Auto-re-runs on the server when the ON-DEVICE attempt fails or has
+          // no rides (the setting is the standing choice).
           // A *remote*-empty result must NOT loop back ( reachable-but-empty);
           // that non-loop holds because `handleSearchOnServer` settles itineraries
           // to `[]` and this effect doesn't re-fire on an unchanged query.
@@ -922,7 +946,7 @@ export function SearchPage() {
             routingMode === "provider-fallback" &&
             routingProvider === "operator" &&
             remoteAllowed &&
-            (engineErr != null || error != null || results.length === 0)
+            (engineErr != null || error != null || results.every((r) => r.directWalk))
           ) {
             delegatedToRemote = true;
             handleSearchOnServer();
