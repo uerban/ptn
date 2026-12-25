@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "pt-artifacts"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "brotli",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "pt-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "hashbrown 0.15.5",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "pt-core-emit"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pt-core",
  "serde",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "pt-geocode"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fst",
  "serde",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "pt-producer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "brotli",
  "clap",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "pt-serve"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arc-swap",
  "base64",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "pt-shared"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "jiff",
@@ -1179,14 +1179,14 @@ dependencies = [
 
 [[package]]
 name = "pt-walk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "pt-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "pt-core",
