@@ -22,6 +22,7 @@ import { minTransferSecsFor, riderWalkSpeedMps } from "@pt/shared/routing";
 import { unixToGtfsSecs, unixToServiceDate } from "@pt/shared/time";
 import type { RaptorIndex } from "./raptorIndex.ts";
 import { makeOsmTransferLookup } from "./raptorIndex.ts";
+import { effectiveTransferFloor } from "./effectiveTransferRule.ts";
 import { graphEndpointReach } from "./graphEndpointReach.ts";
 import type { OsrmWasmClient } from "./osrmWasm.ts";
 import { resolveActiveServices } from "./serviceDay.ts";
@@ -336,7 +337,8 @@ export class SearchOrchestrator {
     const composed = composeItineraries(raptorResults, entryWalks, exitWalks, departureSecs);
 
     // 6. Apply RT overlay
-    const withRt = applyRtOverlay(composed, getDelay, minTransferSecs);
+    const withRt = applyRtOverlay(composed, getDelay, minTransferSecs,
+      (from, to) => effectiveTransferFloor(raptorIndex, from, to, minTransferSecs));
 
     // 7. Rank and limit
     const ranked = rankResults(withRt, query.ranking);

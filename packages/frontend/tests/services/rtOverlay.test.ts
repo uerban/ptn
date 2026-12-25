@@ -145,6 +145,18 @@ describe("applyRtOverlay — consistency under RT delay", () => {
     expect(result.legs.every((l) => l.type !== "transit" || l.appliedDelaySeconds === undefined)).toBe(true);
   });
 
+  it("uses the feed's own rule for a change instead of the rider's minimum", () => {
+    // The change at B is three minutes: one ride 120 s late leaves 60 s.
+    const late = (tripId: string) => (tripId === "tripA" ? { delaySeconds: 120, cancelled: false } : null);
+    const unreliable = (floor?: number | null) =>
+      applyRtOverlay([twoLegItinerary()], late, 120, floor === undefined ? undefined : () => floor)[0].timingUnreliable;
+    expect(unreliable()).toBe(true);
+    expect(unreliable(0)).toBeUndefined();
+    expect(unreliable(60)).toBeUndefined();
+    expect(unreliable(61)).toBe(true);
+    expect(unreliable(null)).toBe(true);
+  });
+
   describe("a change with a walk between the rides", () => {
     /** tripA to B 05:34, five minutes on foot to B2, tripB 05:42 to C 05:57, three minutes on foot. */
     const withWalks = (): ComposedItinerary => {
@@ -169,6 +181,17 @@ describe("applyRtOverlay — consistency under RT delay", () => {
       const [result] = applyRtOverlay([withWalks()], late("tripA", 180));
       expect(result.timingUnreliable).toBeUndefined();
       expect(result.legs[1]).toMatchObject({ departSecs: 5 * 3600 + 37 * 60, arriveSecs: 5 * 3600 + 42 * 60 });
+    });
+
+    it("lets a wait before the walk absorb the delay", () => {
+      const base = withWalks();
+      const walk = base.legs[1];
+      const waited = { ...base, legs: base.legs.map(leg => leg === walk
+        ? { ...walk, departSecs: walk.departSecs + 120, arriveSecs: walk.arriveSecs + 120 } : leg) };
+      const [result] = applyRtOverlay([waited], late("tripA", 90));
+      expect(result.legs[1]).toEqual(waited.legs[1]);
+      const [later] = applyRtOverlay([waited], late("tripA", 150));
+      expect(later.legs[1].departSecs).toBe(waited.legs[1].departSecs + 30);
     });
 
     it("reports the change as missed once the walk no longer fits", () => {

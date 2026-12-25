@@ -1,4 +1,4 @@
-import type { ComposedItinerary, RaptorLeg } from "@pt/shared";
+import type { ComposedItinerary, RaptorLeg, RaptorTransitLeg } from "@pt/shared";
 import { RAPTOR_MIN_TRANSFER_SECS } from "@pt/shared/constants";
 // Single source of truth for the freshness window — shared with the
 // dashboard's `getNextDeparture` so the two paths agree about staleness.
@@ -61,6 +61,8 @@ export function applyRtOverlay(
   getDelay: DelayLookup,
   /** The rider's minimum transfer (`minTransferSecsFor`), as the engine used. */
   minTransferSecs: number = RAPTOR_MIN_TRANSFER_SECS,
+  /** The feed's rule for this change: seconds needed, or null when it is not allowed. */
+  transferFloor?: (from: RaptorTransitLeg, to: RaptorTransitLeg) => number | null,
 ): RtComposedItinerary[] {
   // Cache once per overlay invocation; per-leg recomputation in the loop
   // would issue a syscall on every leg of every itinerary.
@@ -74,13 +76,16 @@ export function applyRtOverlay(
 
   return itineraries.filter(rides).flatMap((itin): RtComposedItinerary[] => {
     let anyCancelled = false;
-    // A walk starts when the ride before it arrives, so it moves with it.
+    // An early ride brings the walk after it forward. A late one pushes the
+    // walk back only as far as it eats the wait before that walk.
     let rideDelay = 0;
+    let rideArrival = 0;
     const shiftedLegs: RaptorLeg[] = itin.legs.map((leg) => {
       if (leg.type !== "transit") {
-        return rideDelay
-          ? { ...leg, departSecs: leg.departSecs + rideDelay, arriveSecs: leg.arriveSecs + rideDelay }
-          : leg;
+        const shift = rideDelay > 0 ? Math.max(0, rideArrival - leg.departSecs) : rideDelay;
+        if (!shift) return leg;
+        rideArrival = leg.arriveSecs + shift;
+        return { ...leg, departSecs: leg.departSecs + shift, arriveSecs: leg.arriveSecs + shift };
       }
       rideDelay = 0;
       if (!leg.tripId) return leg;
@@ -103,6 +108,7 @@ export function applyRtOverlay(
 
       if (rt.cancelled) anyCancelled = true;
       rideDelay = rt.delaySeconds;
+      rideArrival = leg.arriveSecs + rt.delaySeconds;
 
       return {
         ...leg,
@@ -123,15 +129,17 @@ export function applyRtOverlay(
     // minimum transfer buffer, the itinerary is no longer viable. A walk
     // between the two rides counts towards that buffer, as in the engine.
     let brokenByDelay = false;
-    let previousRide: RaptorLeg | undefined;
+    let previousRide: RaptorTransitLeg | undefined;
     let walkSecs = 0;
     for (const leg of shiftedLegs) {
       if (leg.type !== "transit") {
         walkSecs += leg.arriveSecs - leg.departSecs;
         continue;
       }
-      const floor = leg.inSeat ? 0 : Math.max(minTransferSecs, walkSecs);
-      if (previousRide && leg.departSecs < previousRide.arriveSecs + floor) {
+      const minimum = !previousRide || leg.inSeat ? 0
+        : transferFloor ? transferFloor(previousRide, leg) : minTransferSecs;
+      const floor = leg.inSeat ? 0 : Math.max(minimum ?? 0, walkSecs);
+      if (previousRide && (minimum === null || leg.departSecs < previousRide.arriveSecs + floor)) {
         brokenByDelay = true;
         break;
       }
