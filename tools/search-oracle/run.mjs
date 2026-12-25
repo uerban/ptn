@@ -3,7 +3,7 @@
 //
 //   node tools/search-oracle/run.mjs --gtfs feed.zip --bundle bundle.ptb \
 //     --transfers transfers.bin --timezone Europe/Vilnius --first-day 20261116 \
-//     [--forward 2000] [--arrive-by 200] [--day name=YYYYMMDD]... \
+//     [--forward 2000] [--arrive-by 200] [--realtime 0] [--day name=YYYYMMDD]... \
 //     [--seed 1] [--jobs 8] [--out report.json]
 //
 // Exits 1 when any answer differs. See README.md for what is compared.
@@ -13,8 +13,9 @@ import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { parseArgs } from "node:util";
-import { arriveByEngine, forwardEngine } from "./engines.mjs";
+import { arriveByEngine, forwardEngine, liveOverlay } from "./engines.mjs";
 import { loadGtfs, loadTransfers } from "./gtfs.mjs";
+import { liveJourney, randomUpdates } from "./live.mjs";
 import { arrival, Oracle } from "./oracle.mjs";
 import { scenarios, serviceDays } from "./scenarios.mjs";
 
@@ -82,6 +83,23 @@ export function compareArriveBy(oracle, arriveBy, query, deadline) {
     legs: found ? Object.values(found).reduce((n, j) => n + j.rides.length, 0) : 0, problems };
 }
 
+/** Plan a journey, invent live times for its trips, and compare what the app shows. */
+export function compareLive(plan, overlay, query, updatesFor, now = 1_800_000_000_000) {
+  const journeys = plan(query);
+  const updates = updatesFor(journeys, now);
+  const began = performance.now();
+  const shown = journeys.map((j) => overlay(query, j, updates, now));
+  const ms = performance.now() - began;
+  const problems = journeys.flatMap((journey, i) => {
+    const expected = liveJourney(query, journey, updates, now);
+    const found = shown[i] && { cancelled: shown[i].cancelled === true, missed: shown[i].timingUnreliable === true,
+      times: shown[i].legs.map((l) => [l.departSecs, l.arriveSecs]), arrival: shown[i].arrivalSecs };
+    return JSON.stringify(found) === JSON.stringify(expected) ? []
+      : [`journey ${i}: shows ${JSON.stringify(found)}, expected ${JSON.stringify(expected)}`];
+  });
+  return { ms, answers: journeys.length, legs: journeys.reduce((n, j) => n + j.legs.length, 0), problems };
+}
+
 async function work({ options, days, seed, jobs, shard }) {
   const bundle = readFileSync(options.bundle);
   const transfers = readFileSync(options.transfers);
@@ -100,6 +118,12 @@ async function work({ options, days, seed, jobs, shard }) {
   if (options.forward > 0) {
     const plan = await forwardEngine(bundle, transfers, options.engine);
     await run("forward", options.forward, (q) => compareForward(oracle, plan, q));
+  }
+  if (options.realtime > 0) {
+    const plan = await forwardEngine(bundle, transfers, options.engine);
+    const overlay = await liveOverlay();
+    let n = seed * 1_000_003 + Math.floor(options.realtime * shard / jobs);
+    await run("realtime", options.realtime, (q) => compareLive(plan, overlay, q, (js, now) => randomUpdates(js, n++, now)));
   }
   if (options["arrive-by"] > 0) {
     const arriveBy = await arriveByEngine(bundle, transfers, options["arrive-by-engine"]);
@@ -124,13 +148,13 @@ async function main() {
   const { values } = parseArgs({ options: {
     gtfs: { type: "string" }, bundle: { type: "string" }, transfers: { type: "string" },
     timezone: { type: "string" }, "first-day": { type: "string" }, day: { type: "string", multiple: true, default: [] },
-    forward: { type: "string", default: "2000" }, "arrive-by": { type: "string", default: "200" },
+    forward: { type: "string", default: "2000" }, "arrive-by": { type: "string", default: "200" }, realtime: { type: "string", default: "0" },
     engine: { type: "string" }, "arrive-by-engine": { type: "string" },
     seed: { type: "string", default: "1" }, jobs: { type: "string" }, out: { type: "string" } } });
   for (const name of ["gtfs", "bundle", "transfers", "timezone", "first-day"]) {
     if (!values[name]) throw new Error(`--${name} is required`);
   }
-  const options = { ...values, forward: Number(values.forward), "arrive-by": Number(values["arrive-by"]) };
+  const options = { ...values, forward: Number(values.forward), realtime: Number(values.realtime), "arrive-by": Number(values["arrive-by"]) };
   const days = { ...serviceDays(values["first-day"]), ...Object.fromEntries(values.day.map((d) => d.split("="))) };
   const jobs = Number(values.jobs ?? Math.max(1, availableParallelism() - 2));
   const seed = Number(values.seed);

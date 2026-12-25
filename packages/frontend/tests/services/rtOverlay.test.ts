@@ -145,6 +145,43 @@ describe("applyRtOverlay — consistency under RT delay", () => {
     expect(result.legs.every((l) => l.type !== "transit" || l.appliedDelaySeconds === undefined)).toBe(true);
   });
 
+  describe("a change with a walk between the rides", () => {
+    /** tripA to B 05:34, five minutes on foot to B2, tripB 05:42 to C 05:57, three minutes on foot. */
+    const withWalks = (): ComposedItinerary => {
+      const base = twoLegItinerary();
+      const walk = (fromStopId: string, toStopId: string, departSecs: number, walkSecs: number) =>
+        ({ type: "walk" as const, fromStopId, toStopId, departSecs, arriveSecs: departSecs + walkSecs, walkSecs });
+      return {
+        ...base,
+        destWalkSecs: 0,
+        legs: [
+          base.legs[0],
+          walk("B", "B2", base.legs[0].arriveSecs, 300),
+          { ...base.legs[1], fromStopId: "B2", departSecs: 5 * 3600 + 42 * 60 },
+          walk("C", "D", base.legs[1].arriveSecs, 180),
+        ],
+      };
+    };
+    const late = (trip: string, delaySeconds: number) => (tripId: string) =>
+      tripId === trip ? { delaySeconds, cancelled: false } : null;
+
+    it("moves the walk with the late ride while the change still works", () => {
+      const [result] = applyRtOverlay([withWalks()], late("tripA", 180));
+      expect(result.timingUnreliable).toBeUndefined();
+      expect(result.legs[1]).toMatchObject({ departSecs: 5 * 3600 + 37 * 60, arriveSecs: 5 * 3600 + 42 * 60 });
+    });
+
+    it("reports the change as missed once the walk no longer fits", () => {
+      expect(applyRtOverlay([withWalks()], late("tripA", 181))[0].timingUnreliable).toBe(true);
+    });
+
+    it("adds the last ride's delay to an arrival on foot", () => {
+      const [result] = applyRtOverlay([withWalks()], late("tripB", 240));
+      expect(result.arrivalSecs).toBe(6 * 3600 + 4 * 60);
+      expect(result.totalSecs).toBe(64 * 60);
+    });
+  });
+
   it("detects broken chains beyond the immediately-delayed hop", () => {
     // Three-leg case. A delay on the middle leg must still propagate
     // detection through to the next transfer.
