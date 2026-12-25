@@ -100,6 +100,7 @@
   "settings.version_copy_failed": "Не вдалося скопіювати",
   "settings.force_update": "Перезавантажити й очистити кеш",
   "settings.force_update_running": "Перезавантаження…",
+  "search.address_badge": "Адреса",
   "search.from": "Звідки",
   "search.to": "Куди?",
   "search.my_location": "Моє місцезнаходження",

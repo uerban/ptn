@@ -14,6 +14,10 @@ import * as poiLoader from "./poiLoader.ts";
 import type { LatLon } from "@pt/shared";
 import { readFileSync } from "node:fs";
 
+const addressHits = vi.hoisted(() => ({current: null as null | Array<{
+  label:string;lat:number;lon:number;rowId:number;matchedKey:string;exact:boolean;
+}>}));
+
 // The local address index is Rust behind wasm (`pt_geocode` via pt-wasm), and
 // this suite is about SUGGESTION assembly, not about the FST. Mock the wasm
 // boundary so the fixture record can carry placeholder bytes; index behaviour
@@ -21,7 +25,7 @@ import { readFileSync } from "node:fs";
 vi.mock("./addressIndexWasm.ts", () => ({
   buildAddressIndex: () =>
     Promise.resolve({
-      search: () => [
+      search: () => addressHits.current ?? [
         {
           label: "V. Kudirkos aikštė 1",
           lat: 54.6872,
@@ -121,6 +125,7 @@ function makeStop(id: string, name: string, lat = 54.35, lon = 18.65): Stop {
 
 describe("searchSuggestions", () => {
   beforeEach(async () => {
+    addressHits.current = null;
     await db.poiIndex.clear();
     await db.poiSyncMeta.clear();
     await clearPersonal("personalUsage");
@@ -163,6 +168,43 @@ describe("searchSuggestions", () => {
     const stops = results.filter((r) => r.kind === "stop");
     expect(stops.length).toBe(1);
     expect(stops[0].kind === "stop" && stops[0].name).toBe("Gerosios vilties");
+  });
+
+  it("preserves native address preference through the final suggestion merge", async () => {
+    await db.addressSearchArtifacts.put(addressRecord());
+    addressHits.current = [
+      {label:"Central Square 1",lat:54.68,lon:25.28,rowId:50,matchedKey:"central square 1",exact:false},
+      {label:"Central Avenue 100",lat:54.68,lon:25.28,rowId:0,matchedKey:"central avenue 100",exact:false},
+    ];
+    const frames: import("./searchSuggestions.ts").SearchSuggestion[][] = [];
+    await searchSuggestionsStream("centr 1", "vilnius", null, new AbortController().signal, "local", {
+      onResults: rows => {frames.push(rows);},
+      driver: async landed => {await landed([]);},
+    });
+    expect(frames.length).toBeGreaterThan(1);
+    for (const out of frames) {
+      expect(out.filter(s=>s.kind==="geocoded").map(s=>s.label)).toEqual(["Central Square 1","Central Avenue 100"]);
+      expect(out[0]).toMatchObject({poiIdentity:"addr:vilnius:50"});
+      expect(out[1]).toMatchObject({poiIdentity:"addr:vilnius:0"});
+    }
+  });
+
+  it.each([
+    {query: "giedraiciu st.", label: "Giedraičių g. 41", exact: false, first: "stop"},
+    {query: "giedraiciu", label: "Giedraičių g. 41", exact: false, first: "geocoded"},
+    {query: "giedraiciu st.", label: "Giedraičių st.", exact: true, first: "geocoded"},
+  ])("ranks $first first for $query with address $label across emissions", async ({query, label, exact, first}) => {
+    await db.gtfsStops.put(gtfsStop("stop-g", "Giedraičių st.", 54.7, 25.3));
+    await db.addressSearchArtifacts.put(addressRecord());
+    addressHits.current = [{label, lat: 54.68, lon: 25.28, rowId: 50, matchedKey: query, exact}];
+    const kinds: string[] = [];
+    await searchSuggestionsStream(query, "vilnius", null, new AbortController().signal, "local", {
+      onResults: rows => {kinds.push(rows[0]?.kind ?? "empty");},
+      driver: async landed => {await landed([]);},
+      isListboxFocused: () => true,
+    });
+    expect(kinds.length).toBeGreaterThan(1);
+    expect(kinds.every(kind => kind === first)).toBe(true);
   });
 
   it("returns local address-bundle results offline", async () => {
@@ -1822,27 +1864,13 @@ describe("address augmentation gate + two-emit flow", () => {
     expect(fwd).not.toHaveBeenCalled(); // settled set is rich → no augment
   });
 
-  // IMPLEMENTER PRECONDITION (Must-fix — trace before trusting this test):
-  // `finalize(..., preserveTailOrder=true)` builds `head = [merged[0]]` (the single
-  // ABSOLUTE strongest row by score), then `priorTail` (prior rows 2..N that survive,
-  // in their prior order), then `appended` (genuinely-new rows) at the tail. So the
-  // 0.99 address lands at the TAIL **only if it is NOT merged[0]** — i.e. at least one
-  // local POI must score >= the address's score (candidateToSuggestion maps
-  // confidence 0.99 → score 0.99). Before relying on the tail assertion, trace
-  // candidateToSuggestion (score = confidence) AND scorePoiRecord for these seeded
-  // rows under the "gedimino" query, and confirm BOTH local POI score >= 0.99 (so the
-  // address cannot become the head). If scorePoiRecord cannot produce a >= 0.99 local
-  // score for a plausible fixture, change the address confidence to a mid value (e.g.
-  // 0.4) that is provably below the locals — the invariant under test is "prior rows
-  // keep their order; the new row appends", NOT a specific numeric ranking.
   it("No reshuffle: a second-emit address appends at the tail AND the prior rows keep identity+order when the listbox is focused", async () => {
-    // Two local POI so there is a tail to preserve. Names chosen for an exact
-    // token-match on "gedimino" so scorePoiRecord ranks them at/above the address.
+    // The address scores between the exact POI and the weaker prefix POI.
     await db.poiIndex.bulkPut([
       poiRow({ id: "gdansk:a", name: "Gedimino", osmId: "node/a", rankBoost: 3 }),
-      poiRow({ id: "gdansk:b", name: "Gedimino Bar", osmId: "node/b", rankBoost: 2 }),
+      poiRow({ id: "gdansk:b", name: "Gedimino Bar", osmId: "node/b", rankBoost: 0.8 }),
     ]);
-    const addrConfidence = 0.4; // provably below an exact-name-match local POI score
+    const addrConfidence = 0.99;
     vi.spyOn(geocoderRegistry, "forwardSelfHosted").mockResolvedValue([
       { label: "Gedimino g. 9", lat: 54.4, lon: 18.7, confidence: addrConfidence, provider: "self-hosted", privacyTier: "self-hosted" },
     ]);
@@ -1867,7 +1895,7 @@ describe("address augmentation gate + two-emit flow", () => {
   it("No reshuffle negative control: when the listbox is NOT focused, the address interleaves to its score-sorted position (the focus gate is what suppresses the reshuffle)", async () => {
     await db.poiIndex.bulkPut([
       poiRow({ id: "gdansk:a", name: "Gedimino", osmId: "node/a", rankBoost: 3 }),
-      poiRow({ id: "gdansk:b", name: "Gedimino Bar", osmId: "node/b", rankBoost: 2 }),
+      poiRow({ id: "gdansk:b", name: "Gedimino Bar", osmId: "node/b", rankBoost: 0.8 }),
     ]);
     // A HIGH-confidence address: unfocused, finalize score-sorts it, so a 0.99 address
     // is NOT pinned to the tail — it takes its sorted position. This proves the tail
@@ -1882,12 +1910,8 @@ describe("address augmentation gate + two-emit flow", () => {
     });
     const last = emits.at(-1)!;
     const addrIdx = last.findIndex((s) => s.kind === "geocoded" && (s as { label: string }).label === "Gedimino g. 9");
-    expect(addrIdx).toBeGreaterThanOrEqual(0);
-    // Unfocused: a 0.99 address is interleaved by score, NOT forced to the last slot.
-    // (If scorePoiRecord makes a local row score above 0.99, addrIdx may be > 0; the
-    // point is only that it is score-positioned, not tail-pinned — assert it is not
-    // the trailing element when a lower-scored local exists after it.)
-    expect(last.length).toBeGreaterThan(1);
+    expect(last).toHaveLength(3);
+    expect(addrIdx).toBe(1);
   });
 
   it("Identity: a server batch is mapped once with srv: identities and merged exactly once", async () => {

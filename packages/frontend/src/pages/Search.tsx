@@ -1356,6 +1356,9 @@ export function SearchPage() {
       }
     } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
+      // Retained rows can belong to the previous query during the debounce.
+      // Only implicitly commit a result once the current query is ready.
+      if (suggestionStatus !== "ready") return;
       if (shownSuggestions[0]) selectSuggestion(shownSuggestions[0]);
       else dismissKeyboard();
     } else if (e.key === "Escape") {
@@ -1692,20 +1695,23 @@ export function SearchPage() {
                     suggestion.kind === "geocoded" ? suggestion.label :
                     suggestion.name;
                   const context = searchResultSubtext(suggestion, locale);
+                  const isLocalAddress = suggestion.kind === "geocoded" && suggestion.poiIdentity.startsWith("addr:");
                   const defaultSubtitle = (
-                    suggestion.kind === "stopGroup"
-                      ? pluralize(
-                          locale,
-                          suggestion.stopCount,
-                          t("search.stop_count_one", "{n} stop"),
-                          t("search.stop_count_few", "{n} stops"),
-                          t("search.stop_count_many", "{n} stops"),
-                        ).replace("{n}", String(suggestion.stopCount))
-                      : suggestion.kind === "geocoded" && suggestion.source === "osm"
-                        ? t("search.poi_badge", "POI")
-                        : suggestion.kind === "geocoded"
-                          ? t("search.landmark_badge", "Landmark")
-                          : undefined);
+                    isLocalAddress
+                      ? t("search.address_badge", "Address")
+                      : suggestion.kind === "stopGroup"
+                        ? pluralize(
+                            locale,
+                            suggestion.stopCount,
+                            t("search.stop_count_one", "{n} stop"),
+                            t("search.stop_count_few", "{n} stops"),
+                            t("search.stop_count_many", "{n} stops"),
+                          ).replace("{n}", String(suggestion.stopCount))
+                        : suggestion.kind === "geocoded" && suggestion.source === "osm"
+                          ? t("search.poi_badge", "POI")
+                          : suggestion.kind === "geocoded"
+                            ? t("search.landmark_badge", "Landmark")
+                            : undefined);
                   const subtitle = context && suggestion.kind === "stopGroup"
                     ? `${context} · ${defaultSubtitle}`
                     : context ?? defaultSubtitle;

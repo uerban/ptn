@@ -96,6 +96,7 @@
   "settings.version_copy_failed": "Kopieringen misslyckades",
   "settings.force_update": "Uppdatera & rensa cache",
   "settings.force_update_running": "Laddar om…",
+  "search.address_badge": "Adress",
   "search.from": "Från",
   "search.to": "Vart ska du?",
   "search.my_location": "Min plats",
