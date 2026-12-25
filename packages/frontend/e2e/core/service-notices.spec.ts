@@ -124,7 +124,7 @@ test.describe("Service notices @mock-api", () => {
     await expect(list).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem("ptn-hidden-notices"))).toBe('{"vilnius":["vilnius-free-day"]}');
     await page.reload();
-    await expect(page.getByRole("link", { name: "Map" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("link", { name: "Map", exact: true })).toBeVisible({ timeout: 20_000 });
     // Notices load from cache or network after the shell; give them time to show.
     await page.waitForTimeout(2_000);
     await expect(page.getByTestId("special-services")).toHaveCount(0);
