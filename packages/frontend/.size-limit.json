@@ -51,7 +51,7 @@
       "dist/assets/pt_wasm*-*.wasm",
       "dist/assets/pt_wasm*-*.js"
     ],
-    "limit": "270 kB",
+    "limit": "295 kB",
     "gzip": true
   },
   {

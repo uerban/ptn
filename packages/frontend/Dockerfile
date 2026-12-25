@@ -52,9 +52,9 @@ COPY crates/ ./crates/
 # layer and surfaces errors at this step rather than mid-build).
 RUN rustup show
 WORKDIR /src/crates/pt-wasm
-# Profile env matches pt-wasm-gate.yml exactly (panic=abort + opt-level=z + LTO).
+# Profile env matches pt-wasm-gate.yml exactly (panic=abort + opt-level=s + LTO).
 ENV CARGO_PROFILE_RELEASE_PANIC=abort \
-    CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
+    CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
     CARGO_PROFILE_RELEASE_LTO=true \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
     CARGO_PROFILE_RELEASE_STRIP=true

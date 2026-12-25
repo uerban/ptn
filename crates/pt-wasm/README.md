@@ -27,11 +27,11 @@ wasm-pack build --release --target nodejs --out-dir pkg-node   # for tests
 wasm-pack build --release --target web    --out-dir pkg-web    # for the frontend
 ```
 
-Both outputs are gitignored. The release build sets size-optimisation profile knobs as STEP-LEVEL env vars (`CARGO_PROFILE_RELEASE_PANIC=abort`, `OPT_LEVEL=z`, `LTO=true`, `CODEGEN_UNITS=1`, `STRIP=true`); a local `wasm-pack build --release` WITHOUT those envs produces a ~3-5× larger artifact and may exceed the 250 KB gzip ceiling. To match the CI build locally:
+Both outputs are gitignored. The release build sets size-optimisation profile knobs as STEP-LEVEL env vars (`CARGO_PROFILE_RELEASE_PANIC=abort`, `OPT_LEVEL=s`, `LTO=true`, `CODEGEN_UNITS=1`, `STRIP=true`); a local `wasm-pack build --release` WITHOUT those envs produces a ~3-5× larger artifact and may exceed the 275 KB gzip ceiling. To match the CI build locally:
 
 ```bash
 CARGO_PROFILE_RELEASE_PANIC=abort \
-CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
 CARGO_PROFILE_RELEASE_LTO=true \
 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 CARGO_PROFILE_RELEASE_STRIP=true \

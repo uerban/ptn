@@ -25,8 +25,9 @@ rust-version = "1.88"
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-bundle-always"] }
 jiff-tzdb = "=0.1.9"
 
-# NOTE on the wasm release profile: P5 wants `panic = "abort"` + size-opts (opt-level=z, lto,
+# NOTE on the wasm release profile: P5 wants `panic = "abort"` + size-opts (opt-level=s, lto,
 # codegen-units=1, strip) for the pt-wasm cdylib to hit the byte budget. Cargo silently ignores
 # `[profile.*]` blocks in non-root workspace members, so a wasm-only profile here would also force
 # those settings on the host crates (pt-core/pt-core-emit/pt-serve) — including panic=abort, which
 # changes test runner semantics. Host profiles stay at Cargo defaults.
+# `s` rather than `z`: the same answers in less than half the time for 29 KB more gzip.
