@@ -138,6 +138,18 @@ describe("shouldAdvanceLeg", () => {
     expect(shouldAdvanceLeg(walkLeg, pos)).toBe(false);
   });
 
+  it("keeps a short walk of the whole way going until its second half", () => {
+    const short: Leg = {
+      ...walkLeg,
+      from: { name: "Origin", location: { lat: 54.68, lon: 25.28 } },
+      to: { name: "Destination", location: { lat: 54.68, lon: 25.2806 } }, // 39 m
+    };
+    expect(shouldAdvanceLeg(short, short.from.location)).toBe(false);
+    expect(shouldAdvanceLeg(short, { lat: 54.68, lon: 25.2804 })).toBe(true);
+    // A short walk to a stop still ends inside the usual radius.
+    expect(shouldAdvanceLeg({ ...short, to: { ...short.to, stopId: "s1" } }, short.from.location)).toBe(true);
+  });
+
   it("returns true when near transit leg destination", () => {
     const pos = { lat: 54.3699, lon: 18.6699 };
     expect(shouldAdvanceLeg(transitLeg, pos)).toBe(true);
