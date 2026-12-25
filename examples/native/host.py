@@ -14,6 +14,7 @@ from gtfs import prepare
 from catalog import publish_catalog, descriptor
 import pin
 import published
+import search_check
 
 
 def data_root_environment(config, data, binary_dir):
@@ -182,6 +183,7 @@ def main():
                 f"{change.get('changePercent')}% against the published feed",
                 flush=True,
             )
+        checked = search_check.options(config, prepared["feeds"])
         held = pin.read(pin_path)
         if held:
             # The candidate stays validated and recorded; publication waits.
@@ -206,29 +208,40 @@ def main():
                 raise RuntimeError(
                     f"reader bootstrap failed: {seed.stdout}\n{seed.stderr}"
                 )
-        subprocess.run(
-            [
-                str(binary_dir / "pt-producer"),
-                "republish",
-                "--data-root",
-                str(data),
-                "--city",
-                city,
-                "--city-tz-iana",
-                timezone,
-                *feed_args,
-                "--derive-inseat",
-                prepared["deriveInseat"],
-                "--osm-artifact-root",
-                str(state / "artifacts"),
-                "--osm-lease-root",
-                str(state / "leases"),
-                "--max-retained-generations",
-                "3",
-            ],
-            check=True,
-            env={**environment, "PT_COLOR_BUILD": "rust", "PT_TILE_BUILD": "rust"},
-        )
+        def republish(root, root_environment):
+            subprocess.run(
+                [
+                    str(binary_dir / "pt-producer"),
+                    "republish",
+                    "--data-root",
+                    str(root),
+                    "--city",
+                    city,
+                    "--city-tz-iana",
+                    timezone,
+                    *feed_args,
+                    "--derive-inseat",
+                    prepared["deriveInseat"],
+                    "--osm-artifact-root",
+                    str(state / "artifacts"),
+                    "--osm-lease-root",
+                    str(state / "leases"),
+                    "--max-retained-generations",
+                    "3",
+                ],
+                check=True,
+                env={**root_environment, "PT_COLOR_BUILD": "rust", "PT_TILE_BUILD": "rust"},
+            )
+
+        def republish_scratch(root):
+            scratch_environment = data_root_environment(config, root, binary_dir)
+            # The producer builds only for a reader version that is present.
+            (root / "pt-serve.version").write_bytes((data / "pt-serve.version").read_bytes())
+            republish(root, scratch_environment)
+
+        if checked:
+            search_check.run(checked, prepared["feeds"][0]["path"], timezone, state, republish_scratch)
+        republish(data, environment)
         try:
             published.record(state / "feeds", prepared, change_records)
         except Exception as error:  # Publication already succeeded.
