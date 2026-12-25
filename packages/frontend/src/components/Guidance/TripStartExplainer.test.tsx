@@ -114,7 +114,8 @@ describe("useTripStart", () => {
     // Nothing is requested before the user's choice.
     expect(calls.request).not.toHaveBeenCalled();
     expect(calls.notify).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(screen.getByTestId("trip-start-confirm"));
+    // Finding the dialog does not wait for its passive focus effect.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("trip-start-confirm")));
 
     fireEvent.click(screen.getByTestId("trip-start-confirm"));
     expect(calls.request).toHaveBeenCalledWith("navigation");
@@ -137,7 +138,8 @@ describe("useTripStart", () => {
     const opener = screen.getByText("choose");
     opener.focus();
     fireEvent.click(opener);
-    await screen.findByTestId("trip-start-explainer");
+    // The effect that focuses Start also attaches the Escape listener.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("trip-start-confirm")));
     const originalFocus = opener.focus.bind(opener);
     const dialogPresentAtRestore: boolean[] = [];
     const focus = vi.spyOn(opener, "focus").mockImplementation(() => {
