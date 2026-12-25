@@ -10,6 +10,7 @@ import {
 
 type RtMode = "idle" | "navigating" | "transfer";
 type RtCallback = (update: RtRouteUpdate) => void;
+type RtSubscription = { callback: RtCallback };
 
 const INTERVALS: Record<RtMode, number> = {
   idle: RT_CLIENT_IDLE_INTERVAL_MS,
@@ -30,13 +31,17 @@ function pollingAllowed(): boolean {
 }
 
 export class RtPoller {
-  private subscriptions = new Map<string, RtCallback>();
+  private subscriptions = new Map<string, RtSubscription>();
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private starting = false;
+  private running = false;
+  private generation = 0;
   private mode: RtMode = "idle";
 
   subscribe(routeId: string, callback: RtCallback): void {
-    this.subscriptions.set(routeId, callback);
+    // Reconciliation may repeat a still-active hold. Preserve that identity,
+    // but a replacement or remove/re-add gets a new subscription lifetime.
+    if (this.subscriptions.get(routeId)?.callback === callback) return;
+    this.subscriptions.set(routeId, { callback });
   }
 
   unsubscribe(routeId: string): void {
@@ -57,47 +62,54 @@ export class RtPoller {
   }
 
   start(): void {
-    // `starting` covers the window where the first poll is in flight but no
-    // timer exists yet — without it, two rapid `subscribeRoutes` calls (each
-    // calls `start()`) launch two concurrent poll loops.
-    if (this.timer || this.starting) return;
-    this.starting = true;
-    this.poll().then(() => {
-      if (!this.starting) return; // stop() arrived mid-first-poll
-      this.starting = false;
-      this.scheduleNext();
-    });
+    // A running loop includes its in-flight request, not only its timer.
+    if (this.running) return;
+    this.running = true;
+    const generation = ++this.generation;
+    void this.poll(generation).then(() => this.scheduleNext(generation));
   }
 
   stop(): void {
-    this.starting = false;
+    this.running = false;
+    this.generation++;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
   }
 
-  private scheduleNext(): void {
+  private isCurrent(generation: number): boolean {
+    return this.running && generation === this.generation;
+  }
+
+  private scheduleNext(generation: number): void {
+    if (!this.isCurrent(generation)) return;
     const base = this.getIntervalMs();
     const jitter = base * 0.3 * (Math.random() * 2 - 1);
     this.timer = setTimeout(async () => {
-      await this.poll();
-      this.scheduleNext();
+      this.timer = null;
+      await this.poll(generation);
+      this.scheduleNext(generation);
     }, Math.round(base + jitter));
   }
 
-  private async poll(): Promise<void> {
-    if (!pollingAllowed()) return;
+  private async poll(generation: number): Promise<void> {
+    if (!this.isCurrent(generation) || !pollingAllowed()) return;
     const entries = [...this.subscriptions.entries()];
     const results = await Promise.allSettled(
-      entries.map(async ([routeId, callback]) => {
+      entries.map(async ([routeId, subscription]) => {
         const update = await api.fetchRouteRt(routeId);
-        // A revocation during the request drops its late result.
-        if (pollingAllowed()) callback(update);
+        // Neither a stopped loop, released hold nor revoked permission owns
+        // this late response. A re-added identical callback is a new hold.
+        if (this.isCurrent(generation)
+            && this.subscriptions.get(routeId) === subscription
+            && pollingAllowed()) subscription.callback(update);
       }),
     );
     for (let i = 0; i < results.length; i++) {
-      if (results[i].status === "rejected") {
+      const [routeId, subscription] = entries[i];
+      if (this.isCurrent(generation) && this.subscriptions.get(routeId) === subscription
+          && results[i].status === "rejected") {
         console.warn(`RT poll failed for route ${entries[i][0]}:`, (results[i] as PromiseRejectedResult).reason);
       }
     }
