@@ -334,7 +334,12 @@ export class SearchOrchestrator {
     if (raptorResults.length === 0) return [];
 
     // 5. Compose with walk times
-    const composed = composeItineraries(raptorResults, entryWalks, exitWalks, departureSecs);
+    // The footpath table holds seconds at the default pace, whichever planner ran.
+    const footpaths = makeOsmTransferLookup(raptorIndex.footTransfers);
+    const composed = composeItineraries(raptorResults, entryWalks, exitWalks, departureSecs, (from, to) => {
+      const secs = footpaths?.getWalkSecs(from, to);
+      return secs === undefined ? undefined : secs * DEFAULT_WALK_SPEED_MPS;
+    });
 
     // 6. Apply RT overlay
     const withRt = applyRtOverlay(composed, getDelay, minTransferSecs,

@@ -9,12 +9,17 @@ import type {
  *
  * For each RAPTOR itinerary, finds the matching entry and exit walk times
  * and computes the total trip time including walking.
+ *
+ * Walks between stops count towards the walking totals like the walks at both
+ * ends. `transferMeters` gives the length of one; without it, or when it does
+ * not know a walk, the total distance is left out rather than given too short.
  */
 export function composeItineraries(
   itineraries: RaptorItinerary[],
   entryStops: { stopId: string; walkSecs: number; distanceMeters?: number; runToCatch?: boolean }[],
   exitStops: { stopId: string; walkSecs: number; distanceMeters?: number }[],
   departureSecs: number,
+  transferMeters?: (fromStopId: string, toStopId: string) => number | undefined,
 ): ComposedItinerary[] {
   const entryMap = new Map(entryStops.map((s) => [s.stopId, s.walkSecs]));
   const runEntries = new Set(entryStops.filter((s) => s.runToCatch).map((s) => s.stopId));
@@ -35,9 +40,13 @@ export function composeItineraries(
 
     const arrivalSecs = itin.alightSecs + destWalkSecs;
     const totalSecs = arrivalSecs - departureSecs;
-    const totalWalkSecs = sourceWalkSecs + destWalkSecs;
-    const sourceMeters = entryMeters.get(firstLeg.fromStopId);
-    const destMeters = exitMeters.get(lastLeg.toStopId);
+    const transferWalks = itin.legs.filter((leg) => leg.type === "walk");
+    const totalWalkSecs = transferWalks.reduce((sum, leg) => sum + leg.arriveSecs - leg.departSecs, sourceWalkSecs + destWalkSecs);
+    const meters = [
+      entryMeters.get(firstLeg.fromStopId),
+      ...transferWalks.map((leg) => transferMeters?.(leg.fromStopId, leg.toStopId)),
+      exitMeters.get(lastLeg.toStopId),
+    ];
 
     composed.push({
       sourceWalkSecs,
@@ -49,9 +58,7 @@ export function composeItineraries(
       arrivalSecs,
       transfers: itin.transfers,
       totalWalkSecs,
-      ...(sourceMeters !== undefined && destMeters !== undefined
-        ? { totalWalkMeters: sourceMeters + destMeters }
-        : {}),
+      ...(meters.every((m) => m !== undefined) ? { totalWalkMeters: meters.reduce((sum, m) => sum + m, 0) } : {}),
     });
   }
 
