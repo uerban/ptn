@@ -50,7 +50,10 @@ impl Projection {
 }
 
 pub fn dist(a: Xy, b: Xy) -> f64 {
-    (b.0 - a.0).hypot(b.1 - a.1)
+    // Not `hypot`: browsers get a software version of it, several times
+    // slower, and its extra care is for values far outside a projected city.
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    (dx * dx + dy * dy).sqrt()
 }
 
 /// Compass bearing a → b in degrees, 0 = north, clockwise, in [0, 360).

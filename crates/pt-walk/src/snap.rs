@@ -236,10 +236,17 @@ fn attach_within(
     }
     seen.sort_unstable();
     seen.dedup();
+    // Ids rise along a chain, so most segments sit on the one just looked up.
+    let mut last = (0, 0..0);
     let mut cands: Vec<Attachment> = seen
         .into_iter()
         .filter_map(|seg| {
-            let (chain, k) = g.segment_chain(seg);
+            if !last.1.contains(&seg) {
+                let (chain, k) = g.segment_chain(seg);
+                let base = seg - k;
+                last = (chain, base..base + g.chain_segments(chain));
+            }
+            let (chain, k) = (last.0, seg - last.1.start);
             if !allow(g.chain_attr(chain)) {
                 return None;
             }
@@ -260,11 +267,11 @@ fn attach_within(
         })
         .filter(|a| a.dist <= MAX_SNAP_M)
         .collect();
-    cands.sort_by(|a, b| a.dist.total_cmp(&b.dist).then(a.seg.cmp(&b.seg)));
-    if let Some(best) = cands.first().map(|a| a.dist) {
-        cands.retain(|a| a.dist <= best + ATTACH_SLACK_M);
-        cands.truncate(MAX_ATTACHMENTS);
-    }
+    // Sort only the few worth keeping.
+    let best = cands.iter().map(|a| a.dist).fold(f64::INFINITY, f64::min);
+    cands.retain(|a| a.dist <= best + ATTACH_SLACK_M);
+    cands.sort_unstable_by(|a, b| a.dist.total_cmp(&b.dist).then(a.seg.cmp(&b.seg)));
+    cands.truncate(MAX_ATTACHMENTS);
     cands
 }
 

@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::format::{attr_class, decode, FormatError, WayClass};
 use crate::geo::{dist, Projection, Xy};
@@ -119,8 +120,32 @@ impl Ord for Item {
     }
 }
 
+/// Junction ids are small and not chosen by a query, so one multiplication
+/// spreads them well enough; the default hasher took a large part of a search.
+#[derive(Default)]
+struct JunctionHasher(u64);
+
+impl Hasher for JunctionHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(u32::from(b));
+        }
+    }
+    fn write_u32(&mut self, v: u32) {
+        // The table reads both the lowest and the highest bits.
+        self.0 = (self.0 ^ u64::from(v))
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .rotate_left(32);
+    }
+}
+
+type ByJunction<T> = HashMap<u32, T, BuildHasherDefault<JunctionHasher>>;
+
 fn relax(
-    state: &mut HashMap<u32, (f64, Pred)>,
+    state: &mut ByJunction<(f64, Pred)>,
     heap: &mut BinaryHeap<Item>,
     node: u32,
     g: f64,
@@ -260,7 +285,7 @@ impl WalkIndex {
         let finish = self.costs(&dst);
 
         let mut best = self.without_junctions(&src, &seeds, &dst, &finish);
-        let mut targets: HashMap<u32, Vec<(usize, bool)>> = HashMap::new();
+        let mut targets: ByJunction<Vec<(usize, bool)>> = HashMap::default();
         for (di, d) in dst.iter().enumerate() {
             let (a, b) = self.graph.chain_ends(d.chain);
             targets.entry(a).or_default().push((di, false));
@@ -268,7 +293,7 @@ impl WalkIndex {
         }
 
         let h = |x: u32| dist(self.jxy(x), pt);
-        let mut state: HashMap<u32, (f64, Pred)> = HashMap::new();
+        let mut state: ByJunction<(f64, Pred)> = HashMap::default();
         let mut heap = BinaryHeap::new();
         self.start(&src, &seeds, &h, &mut state, &mut heap);
         while let Some(Item { f, g, node }) = heap.pop() {
@@ -322,7 +347,7 @@ impl WalkIndex {
         }
         let seeds = self.costs(&src);
         let mut targets: Vec<Target> = Vec::new();
-        let mut at: HashMap<u32, Vec<(usize, usize, bool)>> = HashMap::new();
+        let mut at: ByJunction<Vec<(usize, usize, bool)>> = HashMap::default();
         for (index, &to) in points.iter().enumerate() {
             if !valid_lat_lon(to) {
                 continue;
@@ -357,14 +382,10 @@ impl WalkIndex {
         // No heuristic: junctions come out in order of their distance, so
         // once the search is past every point's best path or detour limit,
         // no point can improve.
-        let radius = |targets: &[Target]| {
-            targets
-                .iter()
-                .map(|t| t.best.map_or(t.limit, |(b, _)| b.min(t.limit)))
-                .fold(0.0, f64::max)
-        };
+        let bound = |t: &Target| t.best.map_or(t.limit, |(b, _)| b.min(t.limit));
+        let radius = |targets: &[Target]| targets.iter().map(bound).fold(0.0, f64::max);
         let h = |_: u32| 0.0;
-        let mut state: HashMap<u32, (f64, Pred)> = HashMap::new();
+        let mut state: ByJunction<(f64, Pred)> = HashMap::default();
         let mut heap = BinaryHeap::new();
         let mut reach = radius(&targets);
         self.start(&src, &seeds, &h, &mut state, &mut heap);
@@ -375,11 +396,14 @@ impl WalkIndex {
             if g > reach {
                 break;
             }
-            if let Some(ends) = at.get(&node) {
-                for &(ti, di, from_end) in ends {
-                    let t = &mut targets[ti];
-                    self.arrive(node, g, &t.dst, &t.finish, di, from_end, &mut t.best);
-                }
+            let mut farthest_moved = false;
+            for &(ti, di, from_end) in at.get(&node).into_iter().flatten() {
+                let t = &mut targets[ti];
+                let was_farthest = bound(t) >= reach;
+                self.arrive(node, g, &t.dst, &t.finish, di, from_end, &mut t.best);
+                farthest_moved |= was_farthest && bound(t) < reach;
+            }
+            if farthest_moved {
                 reach = radius(&targets);
             }
             self.expand(node, g, profile, &h, &mut state, &mut heap);
@@ -452,7 +476,7 @@ impl WalkIndex {
         src: &[Attachment],
         seeds: &[(f64, f64)],
         h: &impl Fn(u32) -> f64,
-        state: &mut HashMap<u32, (f64, Pred)>,
+        state: &mut ByJunction<(f64, Pred)>,
         heap: &mut BinaryHeap<Item>,
     ) {
         for (si, s) in src.iter().enumerate() {
@@ -519,7 +543,7 @@ impl WalkIndex {
         g: f64,
         profile: Profile,
         h: &impl Fn(u32) -> f64,
-        state: &mut HashMap<u32, (f64, Pred)>,
+        state: &mut ByJunction<(f64, Pred)>,
         heap: &mut BinaryHeap<Item>,
     ) {
         for hc in self.graph.half_chains(node) {
@@ -528,11 +552,17 @@ impl WalkIndex {
                 continue;
             }
             let (a, b) = self.graph.chain_ends(c);
+            let w = if hc.reversed { a } else { b };
+            // A chain cannot improve a junction that is already as close as
+            // this one; most chains lead back to such a junction.
+            if state.get(&w).is_some_and(|&(old, _)| old <= g) {
+                continue;
+            }
             let n = self.graph.chain_segments(c);
-            let (w, ng) = if hc.reversed {
-                (a, self.fold(c, n, 0, g))
+            let ng = if hc.reversed {
+                self.fold(c, n, 0, g)
             } else {
-                (b, self.fold(c, 0, n, g))
+                self.fold(c, 0, n, g)
             };
             let pred = Pred::Chain {
                 prev: node,
@@ -548,7 +578,7 @@ impl WalkIndex {
         &self,
         (from, pf, src): ((f64, f64), Xy, &[Attachment]),
         (to, pt, dst): ((f64, f64), Xy, &[Attachment]),
-        state: &HashMap<u32, (f64, Pred)>,
+        state: &ByJunction<(f64, Pred)>,
         end: End,
         profile: Profile,
     ) -> WalkPath {
