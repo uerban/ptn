@@ -35,6 +35,10 @@ attributes. These checks use cached Rust dependencies and pinned Linux compilers
 The required **CI** aggregate rejects any failed/cancelled platform check; a
 prose-only change deliberately skips both source and platform builds.
 
+Source CI also compares the leave-now engine with the independent
+[search oracle](../tools/search-oracle/README.md) on a small committed timetable.
+The browser job repeats it with the arrive-by engine.
+
 Also in parallel, **Browser tests (Chromium)** run the core Playwright suite
 (`e2e/core/`, without the `@coldstart` timing budgets that the regression gates
 measure) against a dev server built with both browser engines, including
