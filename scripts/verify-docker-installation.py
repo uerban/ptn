@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import socket
 import ssl
@@ -75,6 +76,20 @@ def main():
             time.sleep(1)
         raise RuntimeError(f"Docker readiness/generation check timed out: {last_error}")
 
+    def first_refresh_finished():
+        # The refresh service publishes the original feed soon after it starts.
+        # If that lands after the changed feed, the server never serves the change.
+        for _ in range(300):
+            output = subprocess.run(command + ["logs", "--no-color", "refresh"], cwd=ROOT, env=environment,
+                text=True, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+            finished = re.search(r"PTN refresh exit=(-?\d+)", output)
+            if finished:
+                if finished[1] != "0":
+                    raise RuntimeError(f"The first background refresh failed with exit code {finished[1]}")
+                return
+            time.sleep(1)
+        raise RuntimeError("The first background refresh did not finish in time")
+
     def browser(url, name, local_ca=False):
         log_path = evidence / f"{name}.log"
         try:
@@ -101,6 +116,7 @@ def main():
                     cwd=ROOT, env=environment, text=True, check=True, stdout=output,
                     input=(ROOT / "scripts/hosting-probe.py").read_text())
         browser(http, "browser-http")
+        first_refresh_finished()
         fixture = (ROOT / "scripts/hosting_fixture.py").read_text()
         run(["exec", "-T", "transit", "python3", "-"], "changed-feed",
             input=fixture + "\nchange_stop_label('/var/lib/ptn/vilnius.zip', '/var/lib/ptn/changed.zip')\n")
