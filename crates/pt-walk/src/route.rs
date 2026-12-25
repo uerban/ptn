@@ -133,6 +133,12 @@ fn relax(
     }
 }
 
+fn offer(best: &mut Option<(f64, End)>, c: f64, end: End) {
+    if best.is_none_or(|(b, _)| c < b) {
+        *best = Some((c, end));
+    }
+}
+
 /// Chain point indices `from` → `to` inclusive, either direction.
 fn steps(from: u32, to: u32) -> impl Iterator<Item = u32> {
     (0..=from.abs_diff(to)).map(move |i| if from <= to { from + i } else { from - i })
@@ -250,29 +256,164 @@ impl WalkIndex {
             return Some(Self::straight(from, to, straight));
         }
         let limit = straight * DETOUR_FACTOR + DETOUR_SLACK_M;
+        let seeds = self.costs(&src);
+        let finish = self.costs(&dst);
 
-        // Foot → segment end costs: (near end at point k, far end at k + 1).
-        let seeds: Vec<(f64, f64)> = src
-            .iter()
-            .map(|s| {
-                let (near, far) = s.parts(self.seg_len(s));
-                (s.dist + near, s.dist + far)
-            })
-            .collect();
-        let finish: Vec<(f64, f64)> = dst
-            .iter()
-            .map(|d| {
-                let (near, far) = d.parts(self.seg_len(d));
-                (near + d.dist, far + d.dist)
-            })
-            .collect();
+        let mut best = self.without_junctions(&src, &seeds, &dst, &finish);
+        let mut targets: HashMap<u32, Vec<(usize, bool)>> = HashMap::new();
+        for (di, d) in dst.iter().enumerate() {
+            let (a, b) = self.graph.chain_ends(d.chain);
+            targets.entry(a).or_default().push((di, false));
+            targets.entry(b).or_default().push((di, true));
+        }
 
-        let mut best: Option<(f64, End)> = None;
-        let offer = |best: &mut Option<(f64, End)>, c: f64, end: End| {
-            if best.is_none_or(|(b, _)| c < b) {
-                *best = Some((c, end));
+        let h = |x: u32| dist(self.jxy(x), pt);
+        let mut state: HashMap<u32, (f64, Pred)> = HashMap::new();
+        let mut heap = BinaryHeap::new();
+        self.start(&src, &seeds, &h, &mut state, &mut heap);
+        while let Some(Item { f, g, node }) = heap.pop() {
+            if state.get(&node).is_none_or(|&(gs, _)| g > gs) {
+                continue;
             }
+            if best.is_some_and(|(b, _)| f >= b) || f > limit {
+                break;
+            }
+            for &(di, from_end) in targets.get(&node).into_iter().flatten() {
+                self.arrive(node, g, &dst, &finish, di, from_end, &mut best);
+            }
+            self.expand(node, g, profile, &h, &mut state, &mut heap);
+        }
+
+        let (total, end) = best?;
+        if total > limit {
+            return None;
+        }
+        Some(self.path((from, pf, &src), (to, pt, &dst), &state, end, profile))
+    }
+
+    /// Walking distance in metres from `from` to each of `points`, `None`
+    /// where [`Self::route`] finds no path. One search outward from `from`
+    /// serves every point, so a hundred stops cost about as much as one.
+    /// Each distance is measured along the same path `route` returns.
+    pub fn distances(
+        &self,
+        from: (f64, f64),
+        points: &[(f64, f64)],
+        profile: Profile,
+    ) -> Vec<Option<f64>> {
+        struct Target {
+            index: usize,
+            to: (f64, f64),
+            pt: Xy,
+            dst: Vec<Attachment>,
+            finish: Vec<(f64, f64)>,
+            limit: f64,
+            best: Option<(f64, End)>,
+        }
+        let mut out = vec![None; points.len()];
+        if !valid_lat_lon(from) {
+            return out;
+        }
+        let pf = self.proj.project(from.0, from.1);
+        let allow = |a: u32| profile.allows(a);
+        let src = attach(&self.graph, &self.proj, &self.grid, pf, allow);
+        if src.is_empty() {
+            return out;
+        }
+        let seeds = self.costs(&src);
+        let mut targets: Vec<Target> = Vec::new();
+        let mut at: HashMap<u32, Vec<(usize, usize, bool)>> = HashMap::new();
+        for (index, &to) in points.iter().enumerate() {
+            if !valid_lat_lon(to) {
+                continue;
+            }
+            let pt = self.proj.project(to.0, to.1);
+            let dst = attach(&self.graph, &self.proj, &self.grid, pt, allow);
+            if dst.is_empty() {
+                continue;
+            }
+            let straight = dist(pf, pt);
+            if straight <= src[0].dist + dst[0].dist && straight <= DIRECT_MAX_M {
+                out[index] = Some(straight);
+                continue;
+            }
+            for (di, d) in dst.iter().enumerate() {
+                let (a, b) = self.graph.chain_ends(d.chain);
+                at.entry(a).or_default().push((targets.len(), di, false));
+                at.entry(b).or_default().push((targets.len(), di, true));
+            }
+            let finish = self.costs(&dst);
+            targets.push(Target {
+                index,
+                to,
+                pt,
+                best: self.without_junctions(&src, &seeds, &dst, &finish),
+                limit: straight * DETOUR_FACTOR + DETOUR_SLACK_M,
+                dst,
+                finish,
+            });
+        }
+
+        // No heuristic: junctions come out in order of their distance, so
+        // once the search is past every point's best path or detour limit,
+        // no point can improve.
+        let radius = |targets: &[Target]| {
+            targets
+                .iter()
+                .map(|t| t.best.map_or(t.limit, |(b, _)| b.min(t.limit)))
+                .fold(0.0, f64::max)
         };
+        let h = |_: u32| 0.0;
+        let mut state: HashMap<u32, (f64, Pred)> = HashMap::new();
+        let mut heap = BinaryHeap::new();
+        let mut reach = radius(&targets);
+        self.start(&src, &seeds, &h, &mut state, &mut heap);
+        while let Some(Item { g, node, .. }) = heap.pop() {
+            if state.get(&node).is_none_or(|&(gs, _)| g > gs) {
+                continue;
+            }
+            if g > reach {
+                break;
+            }
+            if let Some(ends) = at.get(&node) {
+                for &(ti, di, from_end) in ends {
+                    let t = &mut targets[ti];
+                    self.arrive(node, g, &t.dst, &t.finish, di, from_end, &mut t.best);
+                }
+                reach = radius(&targets);
+            }
+            self.expand(node, g, profile, &h, &mut state, &mut heap);
+        }
+
+        for t in targets {
+            if let Some((_, end)) = t.best.filter(|&(total, _)| total <= t.limit) {
+                let path = self.path((from, pf, &src), (t.to, t.pt, &t.dst), &state, end, profile);
+                out[t.index] = Some(path.distance_m);
+            }
+        }
+        out
+    }
+
+    /// Per attachment: query point → foot → segment end at chain point `k`,
+    /// and at `k + 1`.
+    fn costs(&self, ends: &[Attachment]) -> Vec<(f64, f64)> {
+        ends.iter()
+            .map(|a| {
+                let (near, far) = a.parts(self.seg_len(a));
+                (a.dist + near, a.dist + far)
+            })
+            .collect()
+    }
+
+    /// Best path that stays on one segment or one chain.
+    fn without_junctions(
+        &self,
+        src: &[Attachment],
+        seeds: &[(f64, f64)],
+        dst: &[Attachment],
+        finish: &[(f64, f64)],
+    ) -> Option<(f64, End)> {
+        let mut best = None;
         for (si, s) in src.iter().enumerate() {
             for (di, d) in dst.iter().enumerate() {
                 if s.seg == d.seg {
@@ -302,17 +443,18 @@ impl WalkIndex {
                 }
             }
         }
+        best
+    }
 
-        let mut targets: HashMap<u32, Vec<(usize, bool)>> = HashMap::new();
-        for (di, d) in dst.iter().enumerate() {
-            let (a, b) = self.graph.chain_ends(d.chain);
-            targets.entry(a).or_default().push((di, false));
-            targets.entry(b).or_default().push((di, true));
-        }
-
-        let h = |x: u32| dist(self.jxy(x), pt);
-        let mut state: HashMap<u32, (f64, Pred)> = HashMap::new();
-        let mut heap = BinaryHeap::new();
+    /// Put the junctions at both ends of every source chain on the heap.
+    fn start(
+        &self,
+        src: &[Attachment],
+        seeds: &[(f64, f64)],
+        h: &impl Fn(u32) -> f64,
+        state: &mut HashMap<u32, (f64, Pred)>,
+        heap: &mut BinaryHeap<Item>,
+    ) {
         for (si, s) in src.iter().enumerate() {
             let (a, b) = self.graph.chain_ends(s.chain);
             let n = self.graph.chain_segments(s.chain);
@@ -331,67 +473,85 @@ impl WalkIndex {
                         far: is_far,
                         at_end,
                     };
-                    relax(&mut state, &mut heap, j, g, h(j), pred);
+                    relax(state, heap, j, g, h(j), pred);
                 }
             }
         }
+    }
 
-        while let Some(Item { f, g, node }) = heap.pop() {
-            if state.get(&node).is_none_or(|&(gs, _)| g > gs) {
+    /// Offer the paths that enter destination chain `dst[di]` at `node`.
+    #[allow(clippy::too_many_arguments)]
+    fn arrive(
+        &self,
+        node: u32,
+        g: f64,
+        dst: &[Attachment],
+        finish: &[(f64, f64)],
+        di: usize,
+        from_end: bool,
+        best: &mut Option<(f64, End)>,
+    ) {
+        let d = &dst[di];
+        let n = self.graph.chain_segments(d.chain);
+        // The segment end on this side, then on through the segment to the
+        // other one.
+        let (start, order) = if from_end {
+            (n, [(true, finish[di].1), (false, finish[di].0)])
+        } else {
+            (0, [(false, finish[di].0), (true, finish[di].1)])
+        };
+        for (d_far, fin) in order {
+            let at = self.fold(d.chain, start, d.k + u32::from(d_far), g);
+            let end = End::Node {
+                node,
+                d: di,
+                from_end,
+                d_far,
+            };
+            offer(best, at + fin, end);
+        }
+    }
+
+    /// Relax every chain `profile` may take from `node`.
+    fn expand(
+        &self,
+        node: u32,
+        g: f64,
+        profile: Profile,
+        h: &impl Fn(u32) -> f64,
+        state: &mut HashMap<u32, (f64, Pred)>,
+        heap: &mut BinaryHeap<Item>,
+    ) {
+        for hc in self.graph.half_chains(node) {
+            let c = hc.chain;
+            if !profile.allows_class(self.graph.chain_class(c)) {
                 continue;
             }
-            if best.is_some_and(|(b, _)| f >= b) || f > limit {
-                break;
-            }
-            if let Some(ends) = targets.get(&node) {
-                for &(di, from_end) in ends {
-                    let d = &dst[di];
-                    let n = self.graph.chain_segments(d.chain);
-                    // The segment end on this side, then on through the
-                    // segment to the other one.
-                    let (start, order) = if from_end {
-                        (n, [(true, finish[di].1), (false, finish[di].0)])
-                    } else {
-                        (0, [(false, finish[di].0), (true, finish[di].1)])
-                    };
-                    for (d_far, fin) in order {
-                        let at = self.fold(d.chain, start, d.k + u32::from(d_far), g);
-                        let end = End::Node {
-                            node,
-                            d: di,
-                            from_end,
-                            d_far,
-                        };
-                        offer(&mut best, at + fin, end);
-                    }
-                }
-            }
-            for hc in self.graph.half_chains(node) {
-                let c = hc.chain;
-                if !profile.allows_class(self.graph.chain_class(c)) {
-                    continue;
-                }
-                let (a, b) = self.graph.chain_ends(c);
-                let n = self.graph.chain_segments(c);
-                let (w, ng) = if hc.reversed {
-                    (a, self.fold(c, n, 0, g))
-                } else {
-                    (b, self.fold(c, 0, n, g))
-                };
-                let pred = Pred::Chain {
-                    prev: node,
-                    chain: c,
-                    reversed: hc.reversed,
-                };
-                relax(&mut state, &mut heap, w, ng, h(w), pred);
-            }
+            let (a, b) = self.graph.chain_ends(c);
+            let n = self.graph.chain_segments(c);
+            let (w, ng) = if hc.reversed {
+                (a, self.fold(c, n, 0, g))
+            } else {
+                (b, self.fold(c, 0, n, g))
+            };
+            let pred = Pred::Chain {
+                prev: node,
+                chain: c,
+                reversed: hc.reversed,
+            };
+            relax(state, heap, w, ng, h(w), pred);
         }
+    }
 
-        let (total, end) = best?;
-        if total > limit {
-            return None;
-        }
-
+    /// The path that `end` closes, walked back through `state`.
+    fn path(
+        &self,
+        (from, pf, src): ((f64, f64), Xy, &[Attachment]),
+        (to, pt, dst): ((f64, f64), Xy, &[Attachment]),
+        state: &HashMap<u32, (f64, Pred)>,
+        end: End,
+        profile: Profile,
+    ) -> WalkPath {
         // Path as (point, attr of the segment that ends there, choices).
         let mut walk: Vec<(Xy, Option<u32>, u8)> = Vec::new();
         let along =
@@ -467,18 +627,18 @@ impl WalkIndex {
         points[0] = from;
         let last = points.len() - 1;
         if last == 0 {
-            return Some(Self::straight(from, to, straight));
+            return Self::straight(from, to, dist(pf, pt));
         }
         points[last] = to;
         let seg_len: Vec<f64> = xy.windows(2).map(|w| dist(w[0], w[1])).collect();
         let distance_m = seg_len.iter().sum();
-        Some(WalkPath {
+        WalkPath {
             points,
             segments: segs,
             seg_len,
             distance_m,
             choices,
-        })
+        }
     }
 }
 
@@ -1112,6 +1272,16 @@ mod tests {
             let index = WalkIndex::new(crate::graph::WalkGraph::from_graph(&g).unwrap()).unwrap();
             let proj = *index.projection();
             assert!(index.graph().interior_count() > 0);
+            let ends: Vec<_> = (0..40)
+                .map(|_| ll(rnd(520) as f64 - 30.0, rnd(520) as f64 - 30.0))
+                .collect();
+            for profile in [Profile::Default, Profile::Wheelchair] {
+                let together = index.distances(ends[0], &ends, profile);
+                for (&to, got) in ends.iter().zip(together) {
+                    let want = index.route(ends[0], to, profile).map(|p| p.distance_m);
+                    assert_eq!(want.map(f64::to_bits), got.map(f64::to_bits), "{to:?}");
+                }
+            }
             for _ in 0..40 {
                 let p =
                     |r: &mut dyn FnMut(u64) -> u64| ll(r(520) as f64 - 30.0, r(520) as f64 - 30.0);

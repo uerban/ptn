@@ -1,3 +1,5 @@
+import { clearGraphEndpointReach, openGraphEndpointReach } from "../services/graphEndpointReach.ts";
+import { walkGraphClient } from "../services/walkGraphClient.ts";
 import { captureCityData, StaleCityDataError } from "../services/cityData.ts";
 import { useEffectiveExcludedModes } from "../hooks/useEffectiveExcludedModes.ts";
 import { liveLocation } from "../services/liveLocation.ts";
@@ -483,6 +485,12 @@ export function SearchPage() {
 
   // Ensure GTFS data is initialized when Search is accessed directly (cold load)
   const cityId = useCityStore((s) => s.activeCity.id);
+  useEffect(() => {
+    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1") return openGraphEndpointReach();
+  }, [cityId]);
+  useEffect(() => {
+    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && (!fromEndpoint || !toEndpoint)) clearGraphEndpointReach();
+  }, [fromEndpoint, toEndpoint]);
   const routeGroupCity = useCityStore((s) => s.activeCity);
   const enabledRouteGroupsByCity = useSettingsStore((s) => s.enabledRouteGroupsByCity);
   const cityRouteGroups = useMemo(() => deriveRouteGroups(raptorIndex, routeGroupCity), [raptorIndex, routeGroupCity]);
@@ -504,6 +512,12 @@ export function SearchPage() {
   // recovery affordance; the standing modes are NOT gated on it.
   const remoteRoutingAvailable = useRemoteRoutingAvailable(cityId);
   const raptorReady = useGtfsDataStore((s) => s.raptorIndex !== null);
+  // A street-walk search needs the walking graph. Load it beside the timetable
+  // once the rider has named one end; a stop link names it before stops load.
+  const tripStarted = fromEndpoint !== null || toEndpoint !== null || searchParams.has("fromStopId") || searchParams.has("toStopId");
+  useEffect(() => {
+    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && tripStarted && !remoteAllowed) void walkGraphClient.ensureCity(cityId);
+  }, [tripStarted, remoteAllowed, cityId]);
   const gtfsSyncing = useGtfsDataStore((s) => s.syncing);
   // Subscribe to ptRouter so the auto-search effect re-fires when the
   // wasm engine's PtRouter lands. A search that already settled with an
