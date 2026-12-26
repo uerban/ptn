@@ -1,4 +1,5 @@
 import type { WalkingProgress } from "@pt/shared";
+import { secondsDuration } from "../../utils/formatDuration.ts";
 import { cardinalDirection } from "../../utils/geo.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { WALK_STEP_SEPARATOR, walkStepParts } from "../../utils/walkStepText.ts";
@@ -8,7 +9,7 @@ interface WalkingLegInfoProps {
 }
 
 export function WalkingLegInfo({ progress }: WalkingLegInfoProps) {
-  const { t } = useTranslation();
+  const { t, formattingLocale } = useTranslation();
   // "NW" is an abbreviation of a word, so it is translated like one — a
   // Cyrillic UI writes "ПнЗ", not "NW".
   const cardinal = progress.bearingDegrees !== null
@@ -17,7 +18,10 @@ export function WalkingLegInfo({ progress }: WalkingLegInfoProps) {
   const direction = cardinal
     ? t(`cardinal.${cardinal.toLowerCase()}`, cardinal)
     : null;
-  const minutes = Math.ceil(progress.estimatedSecondsRemaining / 60);
+  const remainingSeconds = progress.estimatedSecondsRemaining;
+  const duration = remainingSeconds > 0 && remainingSeconds < 60
+    ? secondsDuration(remainingSeconds, formattingLocale)
+    : { value: Math.ceil(remainingSeconds / 60), unit: t("time.min", "min") };
   const step = progress.nextStep ? walkStepParts(t, progress.nextStep) : null;
 
   return (
@@ -50,7 +54,7 @@ export function WalkingLegInfo({ progress }: WalkingLegInfoProps) {
           )}
         </span>
         <span data-countdown className="text-fg-muted" style={{ fontSize: "var(--variant-meta-text-size)" }}>
-          ~{minutes} {t("time.min", "min")}
+          ~{duration.value} {duration.unit}
         </span>
       </div>
     </div>

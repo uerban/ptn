@@ -308,6 +308,7 @@ export async function convertRaptorResults(
       // The walked metres themselves; seconds × 1.25 m/s overstated it for
       // anyone slower and understated a run to catch.
       walkingDistanceMeters: Math.round(itin.totalWalkMeters ?? itin.totalWalkSecs * DEFAULT_WALK_SPEED_MPS),
+      ...(itin.totalWalkMeters === undefined && itin.totalWalkSecs > 0 ? { walkingDistanceEstimated: true } : {}),
       ...(itin.cancelled ? { cancelled: true } : {}),
       ...(itin.timingUnreliable ? { timingUnreliable: true } : {}),
     };

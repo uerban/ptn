@@ -168,6 +168,8 @@ export interface Itinerary {
   transfers: number;
   /** Total walking distance across all WALK legs, in meters. */
   walkingDistanceMeters: number;
+  /** The total is inferred from walking time because a complete distance is not known. */
+  walkingDistanceEstimated?: boolean;
   /** Opaque pagination cursor — pass to planTrip to retrieve subsequent itineraries. */
   paginationCursor?: string;
   /**

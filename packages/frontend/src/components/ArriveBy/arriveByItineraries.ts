@@ -93,6 +93,7 @@ export function arriveByItinerary(option: ArriveByJourneyOption, ctx: ArriveByDi
     durationSeconds: p.arrivalSecs - p.departureSecs,
     transfers: p.actualTransfers,
     walkingDistanceMeters: Math.round(p.totalWalkSecs * DEFAULT_WALK_SPEED_MPS),
+    ...(p.totalWalkSecs > 0 ? { walkingDistanceEstimated: true } : {}),
   };
 }
 

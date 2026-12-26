@@ -69,7 +69,7 @@ describe("arriveByItinerary", () => {
     expect(it.legs[3]).toMatchObject({ routeColor: "abcdef" });
     expect(it.legs[3]).not.toHaveProperty("headsign");
     expect(it).toMatchObject({ departureTime: at(30000), arrivalTime: at(32550), durationSeconds: 2550, transfers: 1,
-      walkingDistanceMeters: Math.round(570 * DEFAULT_WALK_SPEED_MPS) });
+      walkingDistanceMeters: Math.round(570 * DEFAULT_WALK_SPEED_MPS), walkingDistanceEstimated: true });
   });
 
   it("draws no walk for an in-seat continuation and counts no transfer", () => {
