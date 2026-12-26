@@ -57,7 +57,8 @@ installed frontend dependencies, the arrive-by cases also
 break the engine's answers on purpose and require the comparison to notice.
 
 For a real city, give the feed, the bundle built from exactly that feed, and the
-walking table served with it:
+walking table served with it. Repeat `--gtfs` for a city with several feeds, as
+`gtfs.py` prepares them: every ID starts with its source, so none is shared.
 
 ```sh
 node tools/search-oracle/run.mjs --gtfs feed.zip --bundle bundle.ptb \

@@ -37,7 +37,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("oracle inputs", () => {
   test("reads quoted fields, blank lines and a byte order mark", () => {
-    assert.deepEqual(parseCsv('\ufeffa,b\r\n"x, ""y""",2\n\n'), [["a", "b"], ['x, "y"', "2"]]);
+    assert.deepEqual([...parseCsv('\ufeffa,b\r\n"x, ""y""",2\n\n')], [["a", "b"], ['x, "y"', "2"]]);
   });
 
   test("ignores recommended transfer points and refuses rules that change a transfer", () => {
@@ -57,6 +57,33 @@ describe("oracle inputs", () => {
       }
     } finally {
       rmSync(feed, { recursive: true, force: true });
+    }
+  });
+
+  test("reads several feeds as one city and refuses a shared ID", () => {
+    const other = mkdtempSync(join(tmpdir(), "search-oracle-"));
+    const write = (prefix) => {
+      const p = (id) => prefix + id;
+      const files = {
+        "stops.txt": `stop_id,stop_name,stop_lat,stop_lon\n${p("a")},A,54.7,25.2\n${p("b")},B,54.71,25.21\n`,
+        "routes.txt": `route_id,route_short_name,route_type\n${p("r")},1,3\n`,
+        "trips.txt": `route_id,service_id,trip_id\n${p("r")},${p("s")},${p("t")}\n`,
+        "stop_times.txt": `trip_id,arrival_time,departure_time,stop_id,stop_sequence\n${p("t")},08:00:00,08:00:00,${p("a")},1\n${p("t")},08:05:00,08:05:00,${p("b")},2\n`,
+        "calendar_dates.txt": `service_id,date,exception_type\n${p("s")},20261222,1\n`,
+      };
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(other, name), text);
+    };
+    try {
+      write("metro:");
+      const alone = loadGtfs(dir, TIMEZONE);
+      const both = loadGtfs([dir, other], TIMEZONE);
+      assert.equal(both.stops.size, alone.stops.size + 2);
+      assert.equal(both.trips.size, alone.trips.size + 1);
+      assert.equal(both.trips.get("metro:t").rows.length, 2);
+      assert.equal(both.active("metro:s", "20261222"), true);
+      assert.throws(() => loadGtfs([other, other], TIMEZONE), /stop metro:a is listed twice/);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
     }
   });
 

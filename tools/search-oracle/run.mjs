@@ -7,6 +7,7 @@
 //     [--seed 1] [--jobs 8] [--out report.json]
 //
 //   node tools/search-oracle/run.mjs --gtfs feed.zip --can-read
+// A city with several feeds: repeat --gtfs.
 //
 // Exits 1 when any answer differs, or when the feed cannot be read. See README.md for what is compared.
 
@@ -148,7 +149,7 @@ function summarize(rows) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    gtfs: { type: "string" }, bundle: { type: "string" }, transfers: { type: "string" },
+    gtfs: { type: "string", multiple: true }, bundle: { type: "string" }, transfers: { type: "string" },
     timezone: { type: "string" }, "first-day": { type: "string" }, day: { type: "string", multiple: true, default: [] },
     forward: { type: "string", default: "2000" }, "arrive-by": { type: "string", default: "200" }, realtime: { type: "string", default: "0" },
     engine: { type: "string" }, "arrive-by-engine": { type: "string" },
