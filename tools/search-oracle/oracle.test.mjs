@@ -7,7 +7,7 @@
 // crates/pt-wasm/pkg-web-arrive-by and installed frontend dependencies.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -38,6 +38,26 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 describe("oracle inputs", () => {
   test("reads quoted fields, blank lines and a byte order mark", () => {
     assert.deepEqual(parseCsv('\ufeffa,b\r\n"x, ""y""",2\n\n'), [["a", "b"], ['x, "y"', "2"]]);
+  });
+
+  test("ignores recommended transfer points and refuses rules that change a transfer", () => {
+    const feed = mkdtempSync(join(tmpdir(), "search-oracle-"));
+    const header = "from_stop_id,to_stop_id,from_route_id,to_route_id,from_trip_id,to_trip_id,transfer_type,min_transfer_time\n";
+    const load = (row) => {
+      writeFileSync(join(feed, "transfers.txt"), header + row + "\n");
+      return () => loadGtfs(feed, TIMEZONE);
+    };
+    try {
+      writeGtfs(feed);
+      assert.doesNotThrow(load("bridge,gate,,,,,0,"));
+      assert.doesNotThrow(load("bridge,gate,,,,,,"));
+      for (const row of ["bridge,gate,,,,,1,", "bridge,gate,,,,,2,300", "bridge,gate,,,,,3,", "bridge,gate,,,a,b,4,",
+        "bridge,gate,,,,,0,300", "bridge,gate,r,,,,0,", "bridge,gate,,,,t,0,"]) {
+        assert.throws(load(row), /does not model transfers.txt rules/, row);
+      }
+    } finally {
+      rmSync(feed, { recursive: true, force: true });
+    }
   });
 
   test("counts service time from noon minus 12 hours across clock changes", () => {

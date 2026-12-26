@@ -25,6 +25,7 @@ class SearchCheckCase(unittest.TestCase):
         self.commands = []
         self.exit_code = 0
         self.reports = True
+        self.readable = True
         self.transfers = True
         for mock in (patch("builtins.print"), patch.object(search_check.shutil, "which", side_effect=self.which)):
             mock.start()
@@ -46,6 +47,8 @@ class SearchCheckCase(unittest.TestCase):
         (root / "current.json").write_text(json.dumps({"generationId": "g1"}))
 
     def command(self, command):
+        if "--can-read" in command:
+            return SimpleNamespace(returncode=0 if self.readable else 1)
         self.commands.append(command)
         if self.reports:
             Path(command[command.index("--out") + 1]).write_text("{}")
@@ -81,6 +84,13 @@ class SearchCheckCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "could not run"):
             self.check()
         self.assertFalse((self.state / "search-check.json").exists())
+
+    def test_a_feed_the_oracle_cannot_read_is_not_built_twice(self):
+        self.readable = False
+        self.republish = lambda root: self.fail("built a scratch timetable")
+        self.check(required=False)
+        with self.assertRaisesRegex(ValueError, "cannot read"):
+            self.check()
 
     def test_a_difference_stops_the_default_check_too(self):
         self.exit_code = 1

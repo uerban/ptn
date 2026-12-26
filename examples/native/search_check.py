@@ -69,6 +69,11 @@ def run(checked, feed, timezone, state, republish, run_command=subprocess.run):
             raise ValueError(f"{reason}; the timetable was not published")
         print(f"PTN search check skipped: {reason}", flush=True)
 
+    oracle = str(ROOT / "tools/search-oracle/run.mjs")
+    # Ask before the scratch build, which takes minutes for a large city.
+    if run_command(["node", oracle, "--gtfs", str(feed), "--can-read"]).returncode:
+        unable("the second planner cannot read this timetable, see its error above")
+        return
     root = state / "search-check"
     report = state / "search-check-report.json"
     passed = state / "search-check.json"
@@ -97,7 +102,7 @@ def run(checked, feed, timezone, state, republish, run_command=subprocess.run):
         jobs = max(1, min(4, (os.cpu_count() or 1) - 1)) if checked["required"] else 1
         limit = [] if checked["required"] else [f"--max-old-space-size={DEFAULT_HEAP_MB}"]
         result = run_command([
-            "node", *limit, str(ROOT / "tools/search-oracle/run.mjs"),
+            "node", *limit, oracle,
             "--gtfs", str(feed), "--bundle", str(directory / "bundle.ptb"),
             "--transfers", str(transfers), "--timezone", timezone, "--first-day", today,
             "--engine", str(checked["engine"]),

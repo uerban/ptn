@@ -24,8 +24,9 @@ continue as the next trip when the rider is told to stay seated.
 
 Arrive by runs through the app's own `ArriveByWorkerOwner` with the stages the
 app requests. Not covered: address and stop search, walking directions on the
-street graph, and `frequencies.txt` or `transfers.txt` feeds,
-which the loader refuses.
+street graph, and feeds with `frequencies.txt` or with `transfers.txt` rules
+that change a transfer, which the loader refuses. Rows that only recommend a
+transfer point (type 0, no minimum time, no trip or route) are read and ignored.
 
 For live times the tool invents updates for the trips of each journey and
 applies these rules (`live.mjs`):
@@ -63,6 +64,9 @@ node tools/search-oracle/run.mjs --gtfs feed.zip --bundle bundle.ptb \
   --transfers transfers.bin --timezone Europe/Vilnius --first-day 20261116 \
   --day christmas=20261225 --forward 2000 --arrive-by 200 --realtime 2000 --out report.json
 ```
+
+`run.mjs --gtfs feed.zip --can-read` only answers whether the oracle can read a
+feed, without a bundle; it exits 1 and names the reason when it cannot.
 
 Searches run door to door between random street positions, cycling through five
 riders (default, hurried, slow, wheelchair, short walks), six times of day and
