@@ -89,11 +89,9 @@ fn reference_latest<B: AsRef<[u8]> + Send + Sync + 'static>(
         .max()
 }
 
-/// `net` without explicit transfer rows or frequencies, the scan's scope.
+/// `net` with only the transfer rows that change nothing, the scan's scope.
 pub(super) fn in_scope(mut net: Net) -> Net {
-    net.transfers.clear();
-    net.freqs.clear();
-    net.quarantine.clear();
+    net.transfers.retain(|r| r.7 == 0 && r.6 == ABSENT);
     net
 }
 
@@ -301,6 +299,17 @@ fn latest_scan_is_unsupported_outside_its_scope() {
         scan(&net, 900..1_001, 900 + 172_801),
         Err(LatestScanError::Unsupported("deadline beyond the horizon"))
     );
+    // A recommended transfer point without a minimum time changes nothing.
+    let mut recommended = net.clone();
+    recommended
+        .transfers
+        .push((1, 1, ABSENT, ABSENT, ABSENT, ABSENT, ABSENT, 0));
+    assert_eq!(scan(&recommended, 900..1_001, 1_200), Ok(Some(1_000)));
+    recommended.transfers[0].6 = 60;
+    assert_eq!(
+        scan(&recommended, 900..1_001, 1_200),
+        Err(LatestScanError::Unsupported("explicit transfer rules"))
+    );
     let mut ruled = Net::new(3, 1);
     ruled.trip(0, &[(0, 1000), (1, 1100), (2, 1200)]);
     ruled
@@ -310,13 +319,34 @@ fn latest_scan_is_unsupported_outside_its_scope() {
         scan(&ruled, 900..1_001, 1_200),
         Err(LatestScanError::Unsupported("explicit transfer rules"))
     );
-    let mut frequent = Net::new(3, 1);
-    frequent.trip(0, &[(0, 1000), (1, 1100), (2, 1200)]);
-    frequent.freqs.push((0, 1000, 1600, 300, 1));
-    assert_eq!(
-        scan(&frequent, 900..1_001, 1_200),
-        Err(LatestScanError::Unsupported("frequencies"))
-    );
+}
+
+#[test]
+fn latest_scan_takes_every_departure_of_a_frequency_window() {
+    // The template leaves at 1000; the trip leaves at 5000, 5300 and 5600, not 5900.
+    let mut net = Net::new(3, 1);
+    net.trip(0, &[(0, 1000), (1, 1100), (2, 1200)]);
+    net.freqs.push((0, 5_000, 5_900, 300, 1));
+    let q = query(0, 2, 900, 2);
+    for (window, deadline, latest) in [
+        (900..1_201, 1_400, None),
+        (4_000..6_001, 6_200, Some(5_600)),
+        (4_000..5_801, 5_800, Some(5_600)),
+        (4_000..5_800, 5_799, Some(5_300)),
+        (4_000..5_300, 6_200, Some(5_000)),
+        (5_001..5_300, 6_200, None),
+        (5_601..6_001, 6_200, None),
+    ] {
+        for mode in MODES {
+            let mut owner = DeadlineSession::new_with_immutable_binding(
+                Reader::from_bytes(net.bytes()).unwrap(),
+                mode,
+                None,
+            )
+            .unwrap();
+            assert_scan_certifies(&mut owner, &q, window.clone(), deadline, latest);
+        }
+    }
 }
 
 #[derive(Default, Debug)]
