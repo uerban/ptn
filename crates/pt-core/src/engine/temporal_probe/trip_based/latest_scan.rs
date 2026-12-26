@@ -692,29 +692,41 @@ impl Scan<'_> {
         }
     }
 
-    /// H81: the smallest total walk of any journey and the latest origin
-    /// departure achieving it. Labels are Pareto sets of (latest alight time,
-    /// remaining walk); walk counts caller access/egress, the egress PTFT walk
-    /// and each walking change, rescaled as the search does.
-    fn least_walking(self) -> SelectorScanResult {
+    /// H81: the smallest total walk, or the shortest duration, of any journey
+    /// and the latest origin departure achieving it. Labels are Pareto sets of
+    /// (latest time, cost). For walking the cost is the remaining walk; walk
+    /// counts caller access/egress, the egress PTFT walk and each walking
+    /// change, rescaled as the search does. For duration the cost is the
+    /// arrival at the destination, in seconds after the window's start.
+    fn least_cost(self, fastest: bool) -> SelectorScanResult {
         let mut diagnostics = self.diagnostics;
         let n = self.egress_walk.len();
         let rounds = self.rounds;
+        let start = self.window.start;
+        let walked = |secs: i64| if fastest { 0 } else { secs as u64 };
         let mut alight: Vec<Bag> = vec![Bag::default(); n];
-        for (s, bag) in alight.iter_mut().enumerate() {
-            let w = self.egress_walk[s];
-            if w != u32::MAX {
-                bag.insert(self.deadline - w as i64, u64::from(w));
-            }
-            for &(to, raw) in self.scan.walks_from(s) {
-                let w = self.egress_walk[to as usize];
+        // Fastest: the latest alight time per stop that meets the deadline.
+        let egress = if fastest {
+            self.egress_times()
+        } else {
+            Vec::new()
+        };
+        if !fastest {
+            for (s, bag) in alight.iter_mut().enumerate() {
+                let w = self.egress_walk[s];
                 if w != u32::MAX {
-                    let walk = rescale_walk_secs(raw, self.walk_speed);
-                    bag.insert(self.deadline - w as i64 - walk, u64::from(w) + walk as u64);
+                    bag.insert(self.deadline - w as i64, u64::from(w));
+                }
+                for &(to, raw) in self.scan.walks_from(s) {
+                    let w = self.egress_walk[to as usize];
+                    if w != u32::MAX {
+                        let walk = rescale_walk_secs(raw, self.walk_speed);
+                        bag.insert(self.deadline - w as i64 - walk, u64::from(w) + walk as u64);
+                    }
                 }
             }
         }
-        // (total walk, origin departure): smallest walk, then latest departure.
+        // (total cost, origin departure): smallest cost, then latest departure.
         let mut best: Option<(u64, i64)> = None;
         let m = self.instances.len();
         let mut ride_from_first: Vec<Option<u64>> = vec![None; m];
@@ -725,22 +737,32 @@ impl Scan<'_> {
             for (i, inst) in self.instances.iter().enumerate() {
                 let template = self.template(inst);
                 let last = template.len() - 1;
-                // Smallest remaining walk over the feasible later alightings.
+                // Smallest remaining cost over the feasible later alightings.
                 let mut remaining: Option<u64> = None;
+                let least = |r: Option<u64>, c: u64| Some(r.map_or(c, |r| r.min(c)));
                 for (idx, &(_, stop, arrival, departure, flags)) in
                     template.iter().enumerate().rev()
                 {
                     diagnostics.position_scans += 1;
-                    if let (Some(w), true) = (remaining, flags & BOARD != 0) {
+                    if let (Some(c), true) = (remaining, flags & BOARD != 0) {
                         let b = inst.base + departure;
-                        board[stop as usize].insert(b, w);
-                        if let Some(walks) = self.entries.get(&stop) {
-                            for &access in walks {
+                        // Leaving the origin no later than `b` takes at least
+                        // this long, so a slower ride can never win.
+                        let hopeless =
+                            fastest && best.is_some_and(|(d, _)| c as i64 + start - b > d as i64);
+                        if !hopeless {
+                            board[stop as usize].insert(b, c);
+                            for &access in self.entries.get(&stop).into_iter().flatten() {
                                 let origin = b - access;
-                                let total = w + access as u64;
-                                if self.window.contains(&origin)
-                                    && best.is_none_or(|(bw, bd)| (total, -origin) < (bw, -bd))
-                                {
+                                if !self.window.contains(&origin) {
+                                    continue;
+                                }
+                                let total = if fastest {
+                                    (c as i64 + start - origin) as u64
+                                } else {
+                                    c + access as u64
+                                };
+                                if best.is_none_or(|(bc, bd)| (total, -origin) < (bc, -bd)) {
                                     best = Some((total, origin));
                                 }
                             }
@@ -752,14 +774,18 @@ impl Scan<'_> {
                     }
                     let a = inst.base + arrival;
                     if flags & ALIGHT != 0 {
-                        if let Some(w) = alight[stop as usize].least_walk_by(a) {
-                            remaining = Some(remaining.map_or(w, |r| r.min(w)));
+                        if let Some(c) = alight[stop as usize].least_cost_by(a) {
+                            remaining = least(remaining, c);
+                        }
+                        if fastest && a <= egress[stop as usize] {
+                            let walk = self.deadline - egress[stop as usize];
+                            remaining = least(remaining, (a + walk - start) as u64);
                         }
                     }
                     if idx == last && k >= 2 {
                         for (j, first) in self.derived_targets(inst) {
-                            if let (Some(w), true) = (ride_from_first[j], first >= a) {
-                                remaining = Some(remaining.map_or(w, |r| r.min(w)));
+                            if let (Some(c), true) = (ride_from_first[j], first >= a) {
+                                remaining = least(remaining, c);
                             }
                         }
                     }
@@ -770,15 +796,15 @@ impl Scan<'_> {
                 break;
             }
             for s in 0..n {
-                for &(b, w) in board[s].entries() {
-                    alight[s].insert(b - self.min_transfer, w);
+                for &(b, c) in board[s].entries() {
+                    alight[s].insert(b - self.min_transfer, c);
                 }
                 for &(to, raw) in self.scan.walks_from(s) {
                     diagnostics.label_relaxations += 1;
                     let walk = rescale_walk_secs(raw, self.walk_speed);
                     let elapsed = self.min_transfer.max(walk);
-                    for &(b, w) in board[to as usize].entries() {
-                        alight[s].insert(b - elapsed, w + walk as u64);
+                    for &(b, c) in board[to as usize].entries() {
+                        alight[s].insert(b - elapsed, c + walked(walk));
                     }
                 }
             }
@@ -792,14 +818,14 @@ impl Scan<'_> {
 }
 
 impl DeadlinePreference {
-    /// H81: fewest transfers and least walking rank departure second, so a
-    /// scan for their optimum and its latest departure reduces them.
+    /// H81: every other selector ranks departure second, so a scan for its
+    /// optimum and the latest departure achieving it reduces it.
     pub fn has_selector_scan(self) -> bool {
-        matches!(self, Self::FewestTransfers | Self::LeastWalking)
+        self != Self::LatestDeparture
     }
 }
 
-/// Pareto set of (latest time, walk): sorted by walk ascending, so times are
+/// Pareto set of (latest time, cost): sorted by cost ascending, so times are
 /// strictly ascending too.
 #[derive(Clone, Default)]
 struct Bag(Vec<(i64, u64)>);
@@ -813,23 +839,23 @@ impl Bag {
         &self.0
     }
 
-    fn insert(&mut self, time: i64, walk: u64) {
-        // First entry with walk >= `walk`: everything before walks less.
-        let at = self.0.partition_point(|e| e.1 < walk);
-        // Dominated by a cheaper-or-equal walk that is at least as late.
+    fn insert(&mut self, time: i64, cost: u64) {
+        // First entry with cost >= `cost`: everything before costs less.
+        let at = self.0.partition_point(|e| e.1 < cost);
+        // Dominated by a cheaper-or-equal cost that is at least as late.
         if at > 0 && self.0[at - 1].0 >= time {
             return;
         }
-        if self.0.get(at).is_some_and(|e| e.1 == walk && e.0 >= time) {
+        if self.0.get(at).is_some_and(|e| e.1 == cost && e.0 >= time) {
             return;
         }
-        // Remove entries with walk >= `walk` that are not later.
+        // Remove entries with cost >= `cost` that are not later.
         let end = at + self.0[at..].partition_point(|e| e.0 <= time);
-        self.0.splice(at..end, [(time, walk)]);
+        self.0.splice(at..end, [(time, cost)]);
     }
 
-    /// The smallest walk among entries reachable by alighting at `time`.
-    fn least_walk_by(&self, time: i64) -> Option<u64> {
+    /// The smallest cost among entries reachable by alighting at `time`.
+    fn least_cost_by(&self, time: i64) -> Option<u64> {
         let at = self.0.partition_point(|e| e.0 < time);
         self.0.get(at).map(|e| e.1)
     }
@@ -866,7 +892,7 @@ pub(super) fn latest_departure<B: AsRef<[u8]> + Send + Sync + 'static>(
     )
 }
 
-/// H81 phase A for fewest transfers or least walking.
+/// H81 phase A for fewest transfers, least walking or fastest.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn selector_departure<B: AsRef<[u8]> + Send + Sync + 'static>(
     reader: &Reader<B>,
@@ -903,7 +929,7 @@ pub(super) fn selector_departure<B: AsRef<[u8]> + Send + Sync + 'static>(
             Setup::Ready(s) if preference == DeadlinePreference::FewestTransfers => {
                 s.fewest_transfers()
             }
-            Setup::Ready(s) => s.least_walking(),
+            Setup::Ready(s) => s.least_cost(preference == DeadlinePreference::Fastest),
         },
     )
 }

@@ -42,7 +42,7 @@ export interface ArriveByOwnerRequest {
   readonly prefixPolicy: "duration-rebuild" | "timetable-prepared";
   /** The H78 walking and H79 transfer profiles as exact search bounds. */
   readonly walkingTransferBounds: boolean;
-  /** H86, `fastest` on the full window only: the certified latest winner's
+  /** H86, `fastest` only, where it searches the full window: the certified latest winner's
    * arrival minus its departure. That winner is a fastest candidate, so the
    * fastest winner arrives by `windowEnd - 1` plus this; the search stops
    * there when that is before the deadline. Null everywhere else. */
@@ -136,7 +136,7 @@ function validate(req: ArriveByOwnerRequest): void {
   check(req.prefixPolicy === "duration-rebuild" || req.prefixPolicy === "timetable-prepared", "invalid prefix policy");
   check(typeof req.walkingTransferBounds === "boolean", "invalid bound flag");
   if (req.durationBound !== null) {
-    check(req.goal === "fastest" && req.latestStage === "full-window", "duration bound outside the fastest stage");
+    check(req.goal === "fastest", "duration bound outside the fastest stage");
     integer(req.durationBound, 0);
   }
   check(["default", "wheelchair", "bicycle"].includes(req.mobilityProfile), "invalid mobility profile");
@@ -161,9 +161,9 @@ function validate(req: ArriveByOwnerRequest): void {
   }
 }
 
-/** Selectors with a reverse first stage: H58 latest, H81 the two whose
+/** Selectors with a reverse first stage: H58 latest, H81 the others, whose
  * second key is the latest departure. */
-const SCAN_GOALS: readonly (ArriveBySelector | "portfolio")[] = ["latest-departure", "fewest-transfers", "least-walking"];
+const SCAN_GOALS: readonly (ArriveBySelector | "portfolio")[] = ["latest-departure", "fastest", "fewest-transfers", "least-walking"];
 
 /** The scan's wire is a departure time (and, for H81, the selector's
  * optimum) for this exact window and deadline, never a journey. A malformed
@@ -355,24 +355,28 @@ export class ArriveByWorkerOwner {
           : decodeScan(wire, s, goal);
         if (latestScan.outcome === "narrowed") {
           const d = latestScan.departure as number;
-          window = { ...s, windowStart: d, windowEnd: d + 1 };
+          // The fastest winner leaves at `d` and takes exactly the optimum.
+          window = { ...s, windowStart: d, windowEnd: d + 1,
+            ...(goal === "fastest" ? { arrivalDeadline: Math.min(s.arrivalDeadline, d + latestScan.optimum!) } : {}) };
         }
       }
       // H86: every journey as fast as the latest winner arrives by
       // windowEnd - 1 + its duration, so a fastest search to there (or to the
       // deadline, if sooner) keeps the winner and all its ties. Window and
       // prefix policy stay; the selector still certifies the winner.
-      if (req.durationBound !== null) {
+      if (req.durationBound !== null && window === s) {
         const bounded = Math.min(s.arrivalDeadline, s.windowEnd - 1 + req.durationBound);
         if (bounded < s.arrivalDeadline) window = { ...s, arrivalDeadline: bounded };
       }
-      const boundedFastest = window.arrivalDeadline !== s.arrivalDeadline;
+      const narrowed = latestScan?.outcome === "narrowed";
+      const boundedFastest = !narrowed && window.arrivalDeadline !== s.arrivalDeadline;
       // H76: on the certified one-second origin window, the duration prefix
       // avoids the timetable profile's setup. The exact selector still proves
       // the complete canonical winner; fallback/portfolio keep their policy.
       const prepared = window === s ? options
         : boundedFastest ? { ...options, arrivalDeadline: window.arrivalDeadline }
-        : { ...options, windowStart: window.windowStart, windowEnd: window.windowEnd, prefixCertificate: "duration" };
+        : { ...options, windowStart: window.windowStart, windowEnd: window.windowEnd,
+          arrivalDeadline: window.arrivalDeadline, prefixCertificate: "duration" };
       // The reverse scan may populate reusable indexes. It has not prepared
       // the winner query yet, so cancellation can safely keep the owner.
       if (yield) {
@@ -430,9 +434,11 @@ export class ArriveByWorkerOwner {
       code = boundedFastest ? "FastestBoundMismatch" : selectorScan ? "SelectorScanMismatch" : "LatestScanMismatch";
       check(window === s || decoded.length === 1,
         boundedFastest ? "fastest bound and selector disagree" : "latest scan and selector disagree");
-      if (selectorScan && window !== s) {
+      if (selectorScan && narrowed) {
         const point = decoded[0]!.journey.point;
-        check((goal === "fewest-transfers" ? point.actualTransfers : point.totalWalkSecs) === latestScan?.optimum,
+        const reached = goal === "fewest-transfers" ? point.actualTransfers
+          : goal === "fastest" ? point.arrivalSecs - point.departureSecs : point.totalWalkSecs;
+        check(reached === latestScan?.optimum,
           "selector scan optimum and winner disagree");
       }
       marks.end = now();
