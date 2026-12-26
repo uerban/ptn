@@ -788,12 +788,12 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static, const WINNERS: bool> Search<'_, B, 
         }
         let mut exits: BTreeMap<u32, u32> = BTreeMap::new();
         for exit in &self.request.query.exit_stops {
-            if !inaccessible(self.reader, self.request.query, exit.stop)? {
-                exits
-                    .entry(exit.stop)
-                    .and_modify(|w| *w = (*w).min(exit.walk_secs))
-                    .or_insert(exit.walk_secs);
-            }
+            // A stop without wheelchair boarding can still be passed on foot;
+            // alighting there is refused by the ride itself.
+            exits
+                .entry(exit.stop)
+                .and_modify(|w| *w = (*w).min(exit.walk_secs))
+                .or_insert(exit.walk_secs);
         }
         let mut movements: BTreeMap<u32, Vec<(u32, i64)>> = BTreeMap::new();
         let mut prefix_rides = u8::MAX;

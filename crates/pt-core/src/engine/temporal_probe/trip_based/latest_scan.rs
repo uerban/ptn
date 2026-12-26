@@ -299,7 +299,7 @@ fn setup<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
     };
     let mut egress_walk = vec![u32::MAX; n];
     for e in &query.exit_stops {
-        if (e.stop as usize) < n && accessible(e.stop)? {
+        if (e.stop as usize) < n {
             let at = &mut egress_walk[e.stop as usize];
             *at = (*at).min(e.walk_secs);
         }

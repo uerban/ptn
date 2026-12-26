@@ -212,6 +212,7 @@ fn check_corpus(seed: u64, iterations: usize, stops: u64, dense: bool) -> Corpus
         q.exit_stops[0].walk_secs = rng.below(60) as u32;
         if rng.chance(30) {
             q.mobility = Mobility::Wheelchair;
+            net.closed = (0..rng.below(3)).map(|_| rng.below(stops) as u32).collect();
         }
         vary_walk_settings(&mut rng, &mut q);
         let window = 68_000..(70_000 + rng.below(4_000) as i64);

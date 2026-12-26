@@ -319,12 +319,10 @@ impl Projector<'_> {
         let mut exits: BTreeMap<u32, u32> = BTreeMap::new();
         for exit in &self.query.exit_stops {
             self.meter.stop()?;
-            if !inaccessible(self.reader, self.query, exit.stop)? {
-                exits
-                    .entry(exit.stop)
-                    .and_modify(|w| *w = (*w).min(exit.walk_secs))
-                    .or_insert(exit.walk_secs);
-            }
+            exits
+                .entry(exit.stop)
+                .and_modify(|w| *w = (*w).min(exit.walk_secs))
+                .or_insert(exit.walk_secs);
         }
         let mut movements = physical_walks_metered(
             self.reader,
