@@ -198,7 +198,7 @@
   "guidance.walk_direction": "Йти",
   "guidance.boarding_prompt": "Ви сідаєте?",
   "guidance.rider_exit": "Вийти з режиму поїздки",
-  "dashboard.no_upcoming_connections": "Найближчих рейсів немає",
+  "dashboard.departures_from_now": "Час до відправлення від поточного моменту",
   "status.backend_loading": "Дані транспорту завантажуються — відправлення та маршрути з'являться незабаром",
   "status.backend_unreachable": "Сервер недоступний — відображається збережений розклад. Час відправлення може бути застарілим.",
   "geocoder.fallback.selfHostedUnreachable": "Власний геокодер недоступний — використовується лише пошук на пристрої.",

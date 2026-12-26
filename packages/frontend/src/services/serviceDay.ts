@@ -56,6 +56,10 @@ export function resolveActiveServicesForYmd(
       continue;
     }
 
+    if (exception !== undefined && import.meta.env.DEV) {
+      console.warn(`[serviceDay] unknown exception_type for service=${serviceId} on ${dateStr}: ${exception}`);
+    }
+
     // Normal calendar check: date range + day of week
     if (dateStr < svc.startDate || dateStr > svc.endDate) continue;
     if (!svc.days[daysIdx]) continue;
@@ -87,4 +91,11 @@ export function resolveActiveServices(
     ? String(unixToServiceDay(Math.floor(date.getTime() / 1000), feedTz).serviceDateYmd)
     : formatDateYMD(date);
   return resolveActiveServicesForYmd(services, dateStr);
+}
+
+/** First non-sentinel departure of a trip — the frequency template's anchor
+ *  (tolerant of covering-merge folded members whose leading columns are
+ *  `-1`). Mirrors `hasUpcomingDeparture.ts`. */
+export function firstServedDeparture(departureSecs: readonly number[]): number | undefined {
+  return departureSecs.find(d => d >= 0);
 }

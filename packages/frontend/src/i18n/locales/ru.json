@@ -198,7 +198,7 @@
   "guidance.walk_direction": "Идти",
   "guidance.boarding_prompt": "Вы садитесь?",
   "guidance.rider_exit": "Выйти из режима поездки",
-  "dashboard.no_upcoming_connections": "Ближайших рейсов нет",
+  "dashboard.departures_from_now": "Время до отправления с текущего момента",
   "status.backend_loading": "Данные транспорта загружаются — отправления и маршруты появятся в ближайшее время",
   "status.backend_unreachable": "Сервер недоступен — отображается сохраненное расписание. Время отправления может быть устаревшим.",
   "geocoder.fallback.selfHostedUnreachable": "Собственный геокодер недоступен — используется только поиск на устройстве.",

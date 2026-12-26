@@ -190,7 +190,7 @@
   "guidance.walk_direction": "Gå",
   "guidance.boarding_prompt": "Ska du stiga på?",
   "guidance.rider_exit": "Avsluta passagerarläge",
-  "dashboard.no_upcoming_connections": "Inga kommande anslutningar",
+  "dashboard.departures_from_now": "Avgångstider från nu",
   "status.backend_loading": "Transitdata laddas — avgångar och rutter visas inom kort",
   "status.backend_unreachable": "Servern kan inte nås — visar den sparade tidtabellen. Avgångstiderna kan vara inaktuella.",
   "geocoder.fallback.selfHostedUnreachable": "Den egenhostade geokodaren går inte att nå — endast sökning på enheten används.",

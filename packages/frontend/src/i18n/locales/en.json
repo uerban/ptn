@@ -209,7 +209,7 @@
   "walk.turn.u_turn": "Turn around",
   "guidance.boarding_prompt": "Are you boarding?",
   "guidance.rider_exit": "Exit rider mode",
-  "dashboard.no_upcoming_connections": "No upcoming connections",
+  "dashboard.departures_from_now": "Departure times from now",
   "status.backend_loading": "Transit data is loading — departures and routes will appear shortly",
   "status.backend_unreachable": "Server unreachable — showing the saved schedule. Departure times may be out of date.",
   "geocoder.fallback.selfHostedUnreachable": "Self-hosted geocoder unreachable — using on-device search only.",

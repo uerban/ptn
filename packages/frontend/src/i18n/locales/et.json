@@ -189,7 +189,7 @@
   "guidance.walk_direction": "Jalutamine",
   "guidance.boarding_prompt": "Kas te lähete peale?",
   "guidance.rider_exit": "Välju sõitja režiimist",
-  "dashboard.no_upcoming_connections": "Puuduvad eelseisvad ühendused",
+  "dashboard.departures_from_now": "Väljumisajad praegusest hetkest",
   "status.backend_loading": "Ühistranspordi andmeid laaditakse — väljumised ja marsruudid kuvatakse varsti",
   "status.backend_unreachable": "Serveriga ei ole ühendust — kuvatakse salvestatud sõiduplaan. Väljumisajad võivad olla aegunud.",
   "geocoder.fallback.selfHostedUnreachable": "Isehostitud geokodeerija on kättesaamatu — kasutatakse ainult seadmesisest otsingut.",

@@ -189,7 +189,7 @@
   "guidance.walk_direction": "Gå",
   "guidance.boarding_prompt": "Skal du ombord?",
   "guidance.rider_exit": "Avslutt passasjermodus",
-  "dashboard.no_upcoming_connections": "Ingen kommende forbindelser",
+  "dashboard.departures_from_now": "Avgangstider fra nå",
   "status.backend_loading": "Transportdata lastes inn — avgangstider og ruter vises snart",
   "status.backend_unreachable": "Serveren kan ikke nås — viser den lagrede rutetabellen. Avgangstidene kan være utdaterte.",
   "geocoder.fallback.selfHostedUnreachable": "Selvhostet geokoder utilgjengelig — bruker kun søk på enheten.",
