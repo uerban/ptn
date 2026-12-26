@@ -445,6 +445,7 @@
   "search.earlier": "Tidigare",
   "search.landmark_badge": "Landmärke",
   "search.later": "Senare",
+  "search.branch_departure_warning": "Ta {line} mot {planned} kl. {time}. Avgången kl. {otherTime} mot {other} stannar inte vid {stop}.",
   "search.results": "Ruttresultat",
   "search.save_pair": "Spara det här paret",
   "search.save_pair_error": "Kunde inte spara — försök igen",

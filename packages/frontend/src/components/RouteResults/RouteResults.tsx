@@ -17,6 +17,7 @@ import { TransitousPanel, type TransitousPanelProps } from "./TransitousPanel.ts
 import { RouteResultsConsumer } from "./RouteResultsConsumer.tsx";
 import { RouteResultsPower } from "./RouteResultsPower.tsx";
 import { RouteResultsAccessible } from "./RouteResultsAccessible.tsx";
+import { BranchDepartureWarning } from "./shared/BranchDepartureWarning.tsx";
 import { LeaveFloorContext } from "./shared/leaveFloor.ts";
 import { ServiceAlertsPanel } from "../ServiceAlerts/ServiceAlertsPanel.tsx";
 import { legTargets } from "../../hooks/useServiceAlertSelection.ts";
@@ -297,6 +298,7 @@ export function RouteResults({
         surface="route-results"
         listAlerts={false}
       />
+      <BranchDepartureWarning itinerary={itineraries[0]} nowMs={referenceNowMs} feedTz={feedTz} />
       <LeaveFloorContext.Provider value={departAt?.getTime()}>
       {variant === "power" ? (
         <RouteResultsPower

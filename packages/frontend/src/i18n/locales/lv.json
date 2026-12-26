@@ -445,6 +445,7 @@
   "search.earlier": "Agrāk",
   "search.landmark_badge": "Orientieris",
   "search.later": "Vēlāk",
+  "search.branch_departure_warning": "Brauciet ar {line} plkst. {time}, virziens: {planned}. Reiss plkst. {otherTime}, virziens: {other}, nepietur pieturā {stop}.",
   "search.results": "Maršrutu rezultāti",
   "search.save_pair": "Saglabāt šo pāri",
   "search.save_pair_error": "Neizdevās saglabāt — mēģiniet vēlreiz",

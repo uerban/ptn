@@ -444,6 +444,7 @@
   "search.earlier": "Aiemmin",
   "search.landmark_badge": "Maamerkki",
   "search.later": "Myöhemmin",
+  "search.branch_departure_warning": "Nouse linjalle {line} klo {time}, suunta {planned}. Klo {otherTime} lähtevä, suunta {other}, ei pysähdy pysäkillä {stop}.",
   "search.results": "Reittitulokset",
   "search.save_pair": "Tallenna tämä pari",
   "search.save_pair_error": "Tallennus epäonnistui — yritä uudelleen",

@@ -445,6 +445,7 @@
   "search.earlier": "Tidligere",
   "search.landmark_badge": "Landemerke",
   "search.later": "Senere",
+  "search.branch_departure_warning": "Ta {line} mot {planned} kl. {time}. Avgangen kl. {otherTime} mot {other} stopper ikke på {stop}.",
   "search.results": "Ruteresultater",
   "search.save_pair": "Lagre dette paret",
   "search.save_pair_error": "Kunne ikke lagre — prøv igjen",
