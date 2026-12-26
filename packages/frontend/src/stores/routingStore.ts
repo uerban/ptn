@@ -119,6 +119,8 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
     set({ loading: true, error: null, engineError: null, engineFailureKind: null, results: [] });
 
     const releaseWalkGraph = walkGraphClient.retainForSearch();
+    // A search given up on may never settle; do not keep the graph for it.
+    signal?.addEventListener("abort", releaseWalkGraph, { once: true });
     try {
       const allStops = await data.gtfsStops.toArray();
       const backendAssist = get().backendAssist;
@@ -248,6 +250,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         set({ error: err instanceof Error ? err.message : String(err), loading: false });
       }
     } finally {
+      signal?.removeEventListener("abort", releaseWalkGraph);
       releaseWalkGraph();
     }
   },

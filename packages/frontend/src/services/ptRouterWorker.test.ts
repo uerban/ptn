@@ -245,6 +245,8 @@ describe("buildPtRouter on the worker path", () => {
     const original = planWithWasm(router, QUERY, "20260523", undefined, owner.signal);
     const replacement = planWithWasm(router, QUERY, "20260523");
     const settlement = vi.fn();
+    const idle = vi.fn();
+    void router.waitForIdle?.().then(idle);
     void original.then(settlement, settlement);
     void replacement.then(settlement, settlement);
     vi.useFakeTimers();
@@ -253,9 +255,11 @@ describe("buildPtRouter on the worker path", () => {
       await vi.advanceTimersByTimeAsync(7999);
       expect(worker.received.map(({ op }) => op)).toEqual(["init", "plan", "cancel"]);
       expect(settlement).not.toHaveBeenCalled();
+      expect(idle).not.toHaveBeenCalled();
       expect(router.isAlive()).toBe(true);
       await vi.advanceTimersByTimeAsync(1);
       expect(settlement).toHaveBeenCalledTimes(2);
+      expect(idle).toHaveBeenCalledOnce();
       expect(router.isAlive()).toBe(false);
       expect(worker.terminated).toBe(true);
     } finally {

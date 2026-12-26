@@ -329,6 +329,11 @@ interface OnDeviceSearchRun {
   controller: AbortController;
 }
 
+/** Longest a search may run before the rider is offered to try again. */
+const SEARCH_TIME_LIMIT_MS = 60_000;
+/** Marks `searchError` as the time limit; shown translated, with a retry. */
+const SEARCH_TIMED_OUT = "search-timed-out";
+
 function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 }
@@ -449,6 +454,8 @@ export function SearchPage() {
   const [suggestionStatus, setSuggestionStatus] = useState<"idle" | "searching" | "ready" | "error">("idle");
   const [itineraries, setItineraries] = useState<Itinerary[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
+  // Bumped to run the same search again after it timed out.
+  const [retryVersion, setRetryVersion] = useState(0);
   // Distinct from `searchError`: engine-class failures (the wasm engine
   // could not load / decode / plan, or no router could be built for the
   // city) flow here so the UI's `engine-error` testid surfaces only on
@@ -566,6 +573,8 @@ export function SearchPage() {
   // The search a server leads, with its on-device fallback. Aborted, its request
   // is cancelled too, once nothing on the page will show the answer.
   const serverSearchRef = useRef<AbortController | null>(null);
+  // The search that timed out was on the server, so a retry goes there again.
+  const timedOutOnServerRef = useRef(false);
   const beginServerSearch = useCallback(() => {
     serverSearchRef.current?.abort();
     serverSearchRef.current = new AbortController();
@@ -870,11 +879,46 @@ export function SearchPage() {
 
   const arriveByApplied = useAppliedArriveBy();
 
+  // A search that never answers must not leave the rider on a spinner. The
+  // limit covers the whole search: engine build, planning and any fallback.
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => {
+      onDeviceSearchRef.current?.controller.abort();
+      onDeviceSearchRef.current = null;
+      timedOutOnServerRef.current =
+        routingMode !== "remote-primary" && serverSearchRef.current?.signal.aborted === false;
+      serverSearchRef.current?.abort();
+      setItineraries([]);
+      setRoutingFallback(null);
+      setSearchError(SEARCH_TIMED_OUT);
+      setLoading(false);
+    }, SEARCH_TIME_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [loading, retryVersion, cityId, fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, routingMode]);
+
+  const retryTimedOutSearch = () => {
+    if (timedOutOnServerRef.current) {
+      handleSearchOnServer();
+      return;
+    }
+    setLoading(true);
+    setSearchError(null);
+    // The engine may still be stopping the search given up on. Once it has
+    // stopped, or was found dead, the new search gets a working engine.
+    void Promise.resolve(useGtfsDataStore.getState().ptRouter?.waitForIdle?.()).then(() => {
+      // The rider changed the search meanwhile, and that one is running.
+      if (onDeviceSearchRef.current || serverSearchRef.current?.signal.aborted === false) return;
+      remotePrimaryFiredRef.current = null;
+      setRetryVersion((version) => version + 1);
+    });
+  };
+
   // Auto-search routes if both locations are set.
   // When preferredAdapter is "raptor", uses on-device RAPTOR engine (no network calls).
   // Otherwise falls back to server-side adapter (e.g. MOTIS via Transitous API).
   useEffect(() => {
-    const query = [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
+    const query = [retryVersion, arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
     const prev = onDeviceSearchRef.current;
     // The engine landing re-runs this effect. A search that started before it
     // was ready waits for that same build (`withOnDeviceRouter` awaits
@@ -1029,7 +1073,7 @@ export function SearchPage() {
       setLoading(false);
     }
 
-}, [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels]);
+}, [retryVersion, arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels]);
 
   // The RECOVERY affordance (engine-failure "Search on the server") is the no-wasm user's only
   // route — never gated on the availability probe. If the source is truly down, the real plan()
@@ -1539,7 +1583,8 @@ export function SearchPage() {
         itineraries={itineraries}
         onSelect={handleItinerarySelect}
         loading={loading}
-        error={searchError}
+        error={searchError === SEARCH_TIMED_OUT ? t("search.route_timeout", "Route search timed out.") : searchError}
+        onRetry={searchError === SEARCH_TIMED_OUT ? retryTimedOutSearch : undefined}
         engineError={engineError}
         engineFailureKind={engineFailureKind}
         remoteSearch={remoteSearch}
