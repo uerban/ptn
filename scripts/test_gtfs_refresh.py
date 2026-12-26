@@ -269,6 +269,72 @@ class Refresh(RecipeCase):
         self.assertEqual(sum((p / "result.json").exists() for p in attempts), 3)
         self.assertEqual(sum((p / "failure.json").exists() for p in attempts), 3)
 
+    def wrap(self, prefix="gtfs (4)/", folder=True, extra=()):
+        path = self.root / "wrapped.zip"
+        with zipfile.ZipFile(self.feed) as source, zipfile.ZipFile(path, "w") as z:
+            if folder:
+                z.writestr(prefix, "")
+            for name in source.namelist():
+                z.writestr(prefix + name, source.read(name))
+            for member in extra:
+                z.writestr(member, "x")
+        return path
+
+    def test_feed_inside_one_folder_is_prepared_without_it(self):
+        plain = self.feed
+        step = b"import shutil,sys,zipfile\nassert 'stops.txt' in zipfile.ZipFile(sys.argv[1]).namelist()\nshutil.copyfile(sys.argv[1],sys.argv[2])\n"
+        source = {
+            "id": "one",
+            "url": "https://source.example",
+            "steps": ["scripts/prepare.py"],
+        }
+        config = self.recipe_config(
+            self.definition([source]), {"repo/scripts/prepare.py": step}
+        )
+        for folder in (True, False):
+            with self.subTest(folder_entry=folder):
+                self.feed = plain
+                self.feed = self.wrap(folder=folder)
+                record = self.run_prepare(config)["feeds"][0]
+                with zipfile.ZipFile(record["path"]) as z, zipfile.ZipFile(plain) as p:
+                    self.assertEqual(z.namelist(), p.namelist())
+                    for name in p.namelist():
+                        self.assertEqual(z.read(name), p.read(name))
+                self.assertEqual(
+                    record["original"]["sha256"], gtfs.digest(self.feed)
+                )
+                self.assertEqual(
+                    gtfs.digest(record["original"]["path"]), gtfs.digest(self.feed)
+                )
+        self.assertTrue(self.run_prepare(config)["feeds"][0]["reusedPreparation"])
+
+    def test_other_folder_layouts_are_refused(self):
+        plain = self.feed
+        for name, options in {
+            "two folders": {"extra": ["other/readme.txt"]},
+            "file beside the folder": {"extra": ["readme.txt"]},
+            "nested folder": {"extra": ["gtfs (4)/more/readme.txt"]},
+            "nested folder entry": {"extra": ["gtfs (4)/more/"]},
+            "two levels": {"prefix": "a/b/"},
+            "parent reference": {"extra": ["gtfs (4)/../readme.txt"]},
+            "absolute": {"prefix": "/"},
+        }.items():
+            with self.subTest(name):
+                self.feed = plain
+                self.feed = self.wrap(**options)
+                with self.assertRaisesRegex(ValueError, "unsafe GTFS ZIP member"):
+                    self.run_prepare()
+
+    def test_link_inside_the_folder_is_refused(self):
+        path = self.wrap()
+        link = zipfile.ZipInfo("gtfs (4)/link.txt")
+        link.external_attr = 0o120777 << 16
+        with zipfile.ZipFile(path, "a") as z:
+            z.writestr(link, "/etc/passwd")
+        self.feed = path
+        with self.assertRaisesRegex(ValueError, "unsafe GTFS ZIP member"):
+            self.run_prepare()
+
     def test_calendar_removal_overrides_weekly_service(self):
         with zipfile.ZipFile(self.feed, "a") as z:
             z.writestr(
@@ -530,6 +596,17 @@ class Sources(unittest.TestCase):
         raw, record = self.acquire(self.source())
         self.assertEqual([c[0] for c in self.calls], [MIRROR])
         self.assertEqual(record["candidate"], {"kind": "mirror", "operator": "Mirror Org"})
+        self.assertEqual(record["freshness"]["ageDays"], 0)
+
+    def test_identity_and_freshness_are_read_inside_one_folder(self):
+        plain, wrapped = self.zip("p.zip", version="2026-11-22"), self.root / "w.zip"
+        with zipfile.ZipFile(plain) as source, zipfile.ZipFile(wrapped, "w") as z:
+            for name in source.namelist():
+                z.writestr("export/" + name, source.read(name))
+        self.serve(MIRROR, wrapped)
+        raw, record = self.acquire(self.source())
+        self.assertEqual(raw, wrapped)
+        self.assertEqual(record["candidate"]["kind"], "mirror")
         self.assertEqual(record["freshness"]["ageDays"], 0)
 
     def test_yesterdays_mirror_falls_through_to_origin(self):

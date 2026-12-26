@@ -80,6 +80,10 @@ Use `host.py refresh` to also install OSM and invoke the matching producer.
 The reference frontend/proxy remains Vilnius-specific; a successful recipe
 check does not register another city in the PWA or establish hosting acceptance.
 
+A ZIP whose files all sit in one folder is accepted: preparation reads a copy
+without the folder (`flat.zip` in the attempt) and keeps the published file as
+`raw.zip`. Deeper folders and any other layout are refused.
+
 Every attempt retains raw ZIPs, retrieval times/URLs/HTTP validators, source and
 prepared hashes, transformation code/logs, preparation evidence and canonical
 reports. Original-feed validation is informational when bytes change. Prepared

@@ -8,6 +8,7 @@ This command prepares candidates; only pt-producer publishes serving generations
 
 import argparse
 import csv
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import fcntl
 import hashlib
@@ -346,6 +347,49 @@ def check_zip(path):
             "stop_times.txt",
         ):
             require(name in archive.namelist(), f"missing root {name}")
+
+
+def unwrap_zip(source, output):
+    """Copy a feed whose files all sit in one folder to `output`, folder removed.
+
+    Some publishers zip the folder instead of the files. Returns False, and
+    writes nothing, for any other archive; `check_zip` then judges it as it is.
+    """
+    with zipfile.ZipFile(source) as archive:
+        entries = archive.infolist()
+        folders = {e.filename.partition("/")[0] for e in entries}
+        files = [e for e in entries if e.filename.partition("/")[2]]
+        if (
+            len(folders) != 1
+            or folders & {"", ".", ".."}
+            or not files
+            or any("/" not in e.filename for e in entries)
+            or len(entries) > 2000
+            or sum(e.file_size for e in entries) > EXPANDED_LIMIT
+        ):
+            return False
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as flat:
+            for entry in files:
+                member = zipfile.ZipInfo(
+                    entry.filename.partition("/")[2], entry.date_time
+                )
+                # Keeps the file type, so check_zip still refuses a link.
+                member.external_attr = entry.external_attr
+                member.compress_type = zipfile.ZIP_DEFLATED
+                with (
+                    archive.open(entry) as incoming,
+                    flat.open(member, "w", force_zip64=True) as outgoing,
+                ):
+                    shutil.copyfileobj(incoming, outgoing)
+    return True
+
+
+@contextmanager
+def readable(raw):
+    """The download itself, or a temporary copy without its enclosing folder."""
+    with tempfile.TemporaryDirectory(prefix="ptn-gtfs-") as work:
+        flat = Path(work) / "flat.zip"
+        yield flat if unwrap_zip(raw, flat) else raw
 
 
 def rows(archive, name):
@@ -1073,19 +1117,23 @@ def acquire(source, state, *, today, floor, credentials=()):
             continue
         attempt["httpStatus"] = retrieval.get("httpStatus")
         try:
-            check_zip(raw)
+            with readable(raw) as feed:
+                check_zip(feed)
         except Exception:  # noqa: BLE001 - any unreadable archive is "not a GTFS ZIP"
             attempt["outcome"] = "not-zip"
             if kind == "origin":
                 warnings.append("origin returned something other than a GTFS ZIP")
             continue
         try:
-            problem = (
-                identity_problem(raw, source["identity"])
-                if "identity" in source
-                else None
-            )
-            fresh = freshness_of(raw, specification, today) if specification else None
+            with readable(raw) as feed:
+                problem = (
+                    identity_problem(feed, source["identity"])
+                    if "identity" in source
+                    else None
+                )
+                fresh = (
+                    freshness_of(feed, specification, today) if specification else None
+                )
         except (ValueError, KeyError, csv.Error, zipfile.BadZipFile) as error:
             attempt["outcome"] = "unreadable"
             if kind == "origin":
@@ -1337,7 +1385,11 @@ def _prepare(config, state, attempt, validator):
             )
         shutil.copyfile(raw, directory / "raw.zip")
         write_json(directory / "retrieval.json", retrieval)
-        check_zip(raw)
+        # raw.zip stays as published; the steps and the host read the flat copy.
+        current = directory / "raw.zip"
+        if unwrap_zip(raw, directory / "flat.zip"):
+            current = directory / "flat.zip"
+        check_zip(current)
         reused = (
             reusable_source(state, identity, source_id, retrieval["sha256"])
             if not source.get("alwaysPrepare")
@@ -1357,7 +1409,6 @@ def _prepare(config, state, attempt, validator):
                         shutil.copytree(path, directory / path.name)
                     else:
                         shutil.copyfile(path, directory / path.name)
-        current = directory / "raw.zip"
         for index, step in enumerate(source.get("steps", [])) if not reused else ():
             require(
                 root is not None and re.fullmatch(r"scripts/[a-zA-Z0-9_-]+\.py", step),
