@@ -62,7 +62,7 @@ import { RecentRow } from "../components/Search/RecentRow.tsx";
 import { RecentNotice, type RecentNoticeState } from "../components/Search/RecentNotice.tsx";
 import { VehicleFilters, type VehicleFilter } from "../components/Search/VehicleFilters.tsx";
 import { SortChip } from "../components/Search/SortChip.tsx";
-import { ArriveByResults, ArriveByToolbar } from "../components/ArriveBy/arriveByEntry.ts";
+import { ArriveByResults, ArriveByToolbar, useAppliedArriveBy } from "../components/ArriveBy/arriveByEntry.ts";
 import { resolveTransitLegDisplay } from "../services/legEnrichment.ts";
 
 const SearchMapPicker = lazy(() => import("../components/Search/SearchMapPicker.tsx").then(module => ({ default: module.SearchMapPicker })));
@@ -563,6 +563,14 @@ export function SearchPage() {
   // search still waiting for the build is kept instead (see the effect).
   const ptRouterReady = useGtfsDataStore((s) => s.ptRouter !== null);
   const onDeviceSearchRef = useRef<OnDeviceSearchRun | null>(null);
+  // The search a server leads, with its on-device fallback. Aborted, its request
+  // is cancelled too, once nothing on the page will show the answer.
+  const serverSearchRef = useRef<AbortController | null>(null);
+  const beginServerSearch = useCallback(() => {
+    serverSearchRef.current?.abort();
+    serverSearchRef.current = new AbortController();
+    return serverSearchRef.current.signal;
+  }, []);
   // The auto-search effect keeps a waiting search across its own re-run, so
   // its cleanup does not cancel; the search is cancelled here on unmount.
   useEffect(() => {
@@ -570,6 +578,8 @@ export function SearchPage() {
     return () => {
       ref.current?.controller.abort();
       ref.current = null;
+      serverSearchRef.current?.abort();
+      remotePrimaryFiredRef.current = null;
     };
   }, []);
   useEffect(() => {
@@ -690,7 +700,9 @@ export function SearchPage() {
     // on so a stale remote result can't clobber the newer query's state — mirrors
     // the main effect's cancel guard, over the SAME re-fire triggers so a
     // ranking flip or mode-chip toggle mid-RTT isn't misread as fresh.
+    const signal = beginServerSearch();
     const stale = () =>
+      signal.aborted ||
       latestQueryRef.current.from !== at.from ||
       latestQueryRef.current.to !== at.to ||
       latestQueryRef.current.at !== at.at ||
@@ -709,7 +721,7 @@ export function SearchPage() {
     setActiveField(null);
     useRoutingStore
       .getState()
-      .search(fromEndpoint, toEndpoint, departureTime, { remote: true })
+      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, signal })
       .then(() => {
         if (stale()) return;
         const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
@@ -738,7 +750,7 @@ export function SearchPage() {
       .finally(() => {
         if (!stale()) setLoading(false);
       });
-  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, hasRouteRestrictions]);
+  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, hasRouteRestrictions, beginServerSearch]);
 
   // Remote-primary: the SERVER is the primary planner.
   // On any plan() rejection we fall back to on-device and SIGNAL it (the banner).
@@ -756,7 +768,9 @@ export function SearchPage() {
       return;
     }
     const at = { from: fromEndpoint, to: toEndpoint, at: paginationTime, ranking, excludedModes, excludedRouteGroupsByCity };
+    const signal = beginServerSearch();
     const stale = () =>
+      signal.aborted ||
       latestQueryRef.current.from !== at.from ||
       latestQueryRef.current.to !== at.to ||
       latestQueryRef.current.at !== at.at ||
@@ -771,7 +785,7 @@ export function SearchPage() {
     const runOnDeviceFallback = () => {
       useRoutingStore
         .getState()
-        .search(fromEndpoint, toEndpoint, departureTime)
+        .search(fromEndpoint, toEndpoint, departureTime, { signal })
         .then(() => {
           if (stale()) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
@@ -801,7 +815,7 @@ export function SearchPage() {
 
     useRoutingStore
       .getState()
-      .search(fromEndpoint, toEndpoint, departureTime, { remote: true })
+      .search(fromEndpoint, toEndpoint, departureTime, { remote: true, signal })
       .then(() => {
         if (stale()) return;
         const { results, error, engineError: engineErr } = useRoutingStore.getState();
@@ -839,7 +853,7 @@ export function SearchPage() {
         setSearchError(err instanceof Error ? err.message : "Route search failed");
         setLoading(false);
       });
-  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, hasRouteRestrictions]);
+  }, [fromEndpoint, toEndpoint, paginationTime, ranking, excludedModes, excludedRouteGroupsByCity, feedTz, endpointLabels, hasRouteRestrictions, beginServerSearch]);
 
   const fromLat = fromEndpoint?.lat;
   const fromLon = fromEndpoint?.lon;
@@ -854,11 +868,13 @@ export function SearchPage() {
       ? `${fromLat}:${fromLon}:${toLat}:${toLon}:${transitousDepartAtIso}`
       : null;
 
+  const arriveByApplied = useAppliedArriveBy();
+
   // Auto-search routes if both locations are set.
   // When preferredAdapter is "raptor", uses on-device RAPTOR engine (no network calls).
   // Otherwise falls back to server-side adapter (e.g. MOTIS via Transitous API).
   useEffect(() => {
-    const query = [fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
+    const query = [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels];
     const prev = onDeviceSearchRef.current;
     // The engine landing re-runs this effect. A search that started before it
     // was ready waits for that same build (`withOnDeviceRouter` awaits
@@ -868,7 +884,13 @@ export function SearchPage() {
     if (ptRouterReady && prev?.pending && !prev.routerReadyAtStart && sameValues(prev.query, query)) return;
     prev?.controller.abort();
     onDeviceSearchRef.current = null;
-    if (!fromEndpoint || !toEndpoint) return;
+    // Arrive-by results replace this list, so do not plan it behind them.
+    if (arriveByApplied || !fromEndpoint || !toEndpoint) {
+      serverSearchRef.current?.abort();
+      remotePrimaryFiredRef.current = null;
+      setLoading(false);
+      return;
+    }
     const operatorRemotePrimary =
       routingMode === "remote-primary" && !hasRouteRestrictions &&
       routingProvider === "operator" &&
@@ -909,6 +931,7 @@ export function SearchPage() {
       handleRemotePrimarySearch();
       return;
     }
+    serverSearchRef.current?.abort();
     if (transitousRemotePrimary) {
       remotePrimaryFiredRef.current = null;
       setLoading(false);
@@ -1006,7 +1029,7 @@ export function SearchPage() {
       setLoading(false);
     }
 
-}, [fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels]);
+}, [arriveByApplied, fromEndpoint, toEndpoint, preferredAdapter, raptorReady, ptRouterReady, gtfsSyncing, cityId, paginationTime, excludedModes, excludedRouteGroupsByCity, ranking, feedTz, hasRouteRestrictions, routingMode, routingProvider, remoteAllowed, transitousAllowed, transitousQueryKey, failedTransitousPrimaryKey, handleSearchOnServer, handleRemotePrimarySearch, endpointLabels]);
 
   // The RECOVERY affordance (engine-failure "Search on the server") is the no-wasm user's only
   // route — never gated on the availability probe. If the source is truly down, the real plan()

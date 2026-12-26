@@ -117,7 +117,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
       expect.objectContaining({ kind: "stop", stopId: "stop-a" }),
       expect.objectContaining({ kind: "stop", stopId: "stop-b" }),
       expect.any(Date),
-      { remote: true },
+      { remote: true, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -176,7 +176,7 @@ describe("Search 'search on the server' re-run + remoteAllowed", () => {
     fireEvent.click(serverButton);
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
-        expect.anything(), expect.anything(), expect.any(Date), { remote: true },
+        expect.anything(), expect.anything(), expect.any(Date), { remote: true, signal: expect.any(AbortSignal) },
       ),
     );
 
