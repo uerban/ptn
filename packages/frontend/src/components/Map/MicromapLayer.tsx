@@ -198,10 +198,33 @@ function upsertSource(
   map: maplibregl.Map,
   id: string,
   data: GeoJSON.FeatureCollection,
+  applied: WeakMap<maplibregl.GeoJSONSource, GeoJSON.FeatureCollection>,
 ): void {
   const existing = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
-  if (existing) existing.setData(data);
-  else map.addSource(id, { type: "geojson", data });
+  if (existing) {
+    if (applied.get(existing) === data) return;
+    existing.setData(data);
+    applied.set(existing, data);
+  } else {
+    map.addSource(id, { type: "geojson", data });
+    const source = map.getSource(id) as maplibregl.GeoJSONSource;
+    applied.set(source, data);
+  }
+}
+
+// Even an unchanged paint setter schedules a MapLibre style update.
+function setPaintIfChanged(
+  map: maplibregl.Map,
+  layer: string,
+  property: Parameters<maplibregl.Map["setPaintProperty"]>[1],
+  value: string | maplibregl.ExpressionSpecification,
+): void {
+  const current = map.getPaintProperty(layer, property);
+  if (
+    current === value ||
+    (Array.isArray(value) && JSON.stringify(current) === JSON.stringify(value))
+  ) return;
+  map.setPaintProperty(layer, property, value);
 }
 
 function hasGlyphs(map: maplibregl.Map): boolean {
@@ -216,6 +239,7 @@ function upsertMicromap(
   map: maplibregl.Map,
   data: MicromapGeoJson,
   theme: "light" | "dark",
+  applied: WeakMap<maplibregl.GeoJSONSource, GeoJSON.FeatureCollection>,
 ): void {
   let styleLoaded: boolean;
   try {
@@ -226,10 +250,10 @@ function upsertMicromap(
   if (!styleLoaded) return;
 
   try {
-    upsertSource(map, MICROMAP_SOURCES.areas, data.areas);
-    upsertSource(map, MICROMAP_SOURCES.waterways, data.waterways);
-    upsertSource(map, MICROMAP_SOURCES.roads, data.roads);
-    upsertSource(map, MICROMAP_SOURCES.places, data.places);
+    upsertSource(map, MICROMAP_SOURCES.areas, data.areas, applied);
+    upsertSource(map, MICROMAP_SOURCES.waterways, data.waterways, applied);
+    upsertSource(map, MICROMAP_SOURCES.roads, data.roads, applied);
+    upsertSource(map, MICROMAP_SOURCES.places, data.places, applied);
 
     const beforeId = findMicromapBeforeId(map);
     const palette = PALETTE[theme];
@@ -248,7 +272,7 @@ function upsertMicromap(
         beforeId,
       );
     } else {
-      map.setPaintProperty(MICROMAP_LAYERS.areas, "fill-color", AREA_COLOR(theme));
+      setPaintIfChanged(map, MICROMAP_LAYERS.areas, "fill-color", AREA_COLOR(theme));
     }
 
     if (!map.getLayer(MICROMAP_LAYERS.waterways)) {
@@ -266,7 +290,8 @@ function upsertMicromap(
         beforeId,
       );
     } else {
-      map.setPaintProperty(
+      setPaintIfChanged(
+        map,
         MICROMAP_LAYERS.waterways,
         "line-color",
         palette.waterway,
@@ -288,7 +313,7 @@ function upsertMicromap(
         beforeId,
       );
     } else {
-      map.setPaintProperty(MICROMAP_LAYERS.roads, "line-color", palette.road);
+      setPaintIfChanged(map, MICROMAP_LAYERS.roads, "line-color", palette.road);
     }
 
     // Labels need a glyph source. With VITE_MAP_LABELS_MODE=network there are
@@ -319,12 +344,14 @@ function upsertMicromap(
           beforeId,
         );
       } else {
-        map.setPaintProperty(
+        setPaintIfChanged(
+          map,
           MICROMAP_LAYERS.places,
           "text-color",
           palette.label,
         );
-        map.setPaintProperty(
+        setPaintIfChanged(
+          map,
           MICROMAP_LAYERS.places,
           "text-halo-color",
           palette.labelHalo,
@@ -346,9 +373,13 @@ function ensureMicromapOrder(
   if (!beforeId) return;
   try {
     if (!map.getLayer(beforeId)) return;
-    for (const layer of LAYER_ORDER) {
-      if (map.getLayer(layer)) map.moveLayer(layer, beforeId);
-    }
+    const present = LAYER_ORDER.filter((layer) => map.getLayer(layer));
+    const layers = map.getStyle().layers;
+    const anchor = layers.findIndex((layer) => layer.id === beforeId);
+    if (present.every((layer, index) =>
+      layers[anchor - present.length + index]?.id === layer,
+    )) return;
+    for (const layer of present) map.moveLayer(layer, beforeId);
   } catch {
     return;
   }
@@ -377,6 +408,8 @@ export function MicromapLayer({ map }: MicromapLayerProps) {
   const dataRef = useRef<MicromapGeoJson>(EMPTY_MICROMAP_GEOJSON);
   const artifactRef = useRef<MicromapArtifact | null>(null);
   const themeRef = useRef(theme);
+  // A replaced source has a new identity even when its ID survives a style swap.
+  const applied = useRef(new WeakMap<maplibregl.GeoJSONSource, GeoJSON.FeatureCollection>());
 
   useEffect(() => {
     themeRef.current = theme;
@@ -412,7 +445,7 @@ export function MicromapLayer({ map }: MicromapLayerProps) {
       removeMicromap(map);
       return;
     }
-    upsertMicromap(map, data, theme);
+    upsertMicromap(map, data, theme, applied.current);
   }, [map, enabled, data, theme]);
 
   // A style swap (theme flip, basemap install/removal) drops every layer we
@@ -424,7 +457,7 @@ export function MicromapLayer({ map }: MicromapLayerProps) {
       if (current.areas.features.length + current.roads.features.length === 0) {
         return;
       }
-      upsertMicromap(map, current, themeRef.current);
+      upsertMicromap(map, current, themeRef.current, applied.current);
     };
     map.on("styledata", sync);
     map.on("idle", sync);

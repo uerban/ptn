@@ -40,7 +40,7 @@ function createFakeMap(
   { glyphs }: { glyphs?: string | null } = {},
 ) {
   const glyphsUrl = glyphs === undefined ? "/glyphs/{fontstack}/{range}.pbf" : glyphs;
-  const layers: { id: string }[] = [{ id: "stops-clusters" }];
+  const layers: { id: string; paint?: Record<string, unknown> }[] = [{ id: "stops-clusters" }];
   const sources = new Map<string, { setData: ReturnType<typeof vi.fn> }>();
   const handlers: { event: string; fn: () => void }[] = [];
   const layerIdx = (id: string) => layers.findIndex((l) => l.id === id);
@@ -51,7 +51,7 @@ function createFakeMap(
     }),
     removeSource: vi.fn((id: string) => sources.delete(id)),
     getSource: vi.fn((id: string) => sources.get(id)),
-    addLayer: vi.fn((def: { id: string }, beforeId?: string) => {
+    addLayer: vi.fn((def: { id: string; paint?: Record<string, unknown> }, beforeId?: string) => {
       const i = beforeId === undefined ? -1 : layerIdx(beforeId);
       if (i >= 0) layers.splice(i, 0, def);
       else layers.push(def);
@@ -71,7 +71,11 @@ function createFakeMap(
     getLayer: vi.fn((id: string) => layers.find((l) => l.id === id)),
     getStyle: vi.fn(() => ({ layers: [...layers], glyphs: glyphsUrl })),
     isStyleLoaded: vi.fn(() => true),
-    setPaintProperty: vi.fn(),
+    getPaintProperty: vi.fn((id: string, key: string) => layers.find((l) => l.id === id)?.paint?.[key]),
+    setPaintProperty: vi.fn((id: string, key: string, value: unknown) => {
+      const layer = layers.find((l) => l.id === id);
+      if (layer) (layer.paint ??= {})[key] = value;
+    }),
     on: vi.fn((event: string, fn: () => void) => {
       handlers.push({ event, fn });
     }),
@@ -79,6 +83,7 @@ function createFakeMap(
       const i = handlers.findIndex((h) => h.event === event && h.fn === fn);
       if (i >= 0) handlers.splice(i, 1);
     }),
+    emit: (event: string) => handlers.filter((h) => h.event === event).forEach((h) => h.fn()),
     hasLayer: (id: string) => layerIdx(id) >= 0,
     hasSource: (id: string) => sources.has(id),
     layerOrder: () => layers.map((l) => l.id),
@@ -123,6 +128,36 @@ describe("MicromapLayer", () => {
     }
     const order = map.layerOrder();
     expect(order[order.length - 1]).toBe("stops-clusters");
+  });
+
+  test("settled style and idle events do not mutate the map", async () => {
+    const map = createFakeMap();
+    await renderLayer(map);
+    map.setPaintProperty.mockClear();
+    map.moveLayer.mockClear();
+    map.emit("styledata");
+    map.emit("idle");
+    expect(map.setPaintProperty).not.toHaveBeenCalled();
+    expect(map.moveLayer).not.toHaveBeenCalled();
+    for (const id of Object.values(MICROMAP_SOURCES)) {
+      expect(map.getSource(id)?.setData).not.toHaveBeenCalled();
+    }
+  });
+
+  test("restores missing layers and ordering without repeated updates", async () => {
+    const map = createFakeMap();
+    await renderLayer(map);
+    map.removeLayer(MICROMAP_LAYERS.roads);
+    map.removeSource(MICROMAP_SOURCES.roads);
+    map.moveLayer(MICROMAP_LAYERS.areas);
+    map.emit("styledata");
+    expect(map.hasSource(MICROMAP_SOURCES.roads)).toBe(true);
+    expect(map.layerOrder()).toEqual([...Object.values(MICROMAP_LAYERS), "stops-clusters"]);
+    map.moveLayer.mockClear();
+    map.setPaintProperty.mockClear();
+    map.emit("idle");
+    expect(map.moveLayer).not.toHaveBeenCalled();
+    expect(map.setPaintProperty).not.toHaveBeenCalled();
   });
 
   test("stays off when the map mode is not micromap", async () => {
