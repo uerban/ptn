@@ -226,8 +226,8 @@ both. Arrive-by searches are not checked. Some `transfers.txt` rules and very
 large feeds are not supported, see `tools/search-oracle/README.md`.
 Where the check cannot run, or the host has less than 4 GB of memory, the refresh
 logs why and publishes. For Vilnius the default check uses about 1 GB and takes
-one to two minutes on a desktop, for Oslo about 1.5 GB
-and up to ten minutes. Each new timetable is also built twice.
+one to two minutes on a desktop, for Oslo about 2 GB
+and twelve minutes. Each new timetable is also built twice.
 
 Set `"searchCheck": true` to stop the refresh when the check cannot run. That
 mode runs up to four searches at once and needs about 3 GB for Vilnius. Set it to
