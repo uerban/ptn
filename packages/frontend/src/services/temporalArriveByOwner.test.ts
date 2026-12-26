@@ -31,7 +31,7 @@ function scanWire(departure: number | null = -200, outOfScope: string | null = n
     indexBuilt: true, dates: 2, instances: 9, templatePositions: 30, positionScans: 40, labelRelaxations: 12,
     scanIndexBytes: 2048, coreMs: 0.5 };
 }
-function selectorWire(goal: string, optimum: number | null = goal === "fewest-transfers" ? 0 : 100,
+function selectorWire(goal: string, optimum: number | null = goal === "fewest-transfers" ? 0 : goal === "fastest" ? 740 : 100,
   departure: number | null = optimum === null ? null : -200, outOfScope: string | null = null) {
   return { schema: "selector-scan-v1", goal, window: [-300, 1001], arrivalDeadline: 1000, optimum, departure, outOfScope,
     indexBuilt: true, dates: 2, instances: 9, templatePositions: 30, positionScans: 40, labelRelaxations: 12,
@@ -670,7 +670,7 @@ describe("H58 reverse first stage for the latest request", () => {
 
   it.each([
     (r: ArriveByOwnerRequest) => ({ ...r, goal: "portfolio" }),
-    (r: ArriveByOwnerRequest) => ({ ...r, goal: "fastest" }),
+    (r: ArriveByOwnerRequest) => ({ ...r, goal: "closest-arrival" }),
     (r: ArriveByOwnerRequest) => ({ ...r, latestStage: "backward" }),
     (r: ArriveByOwnerRequest) => { const { latestStage: _, ...rest } = r; return rest; },
     (r: ArriveByOwnerRequest) => { const { walkingTransferBounds: _, ...rest } = r; return rest; },
@@ -693,10 +693,10 @@ describe("H58 reverse first stage for the latest request", () => {
   });
 });
 
-describe("H81 reverse first stage for fewest transfers and least walking", () => {
-  type ScanGoal = "fewest-transfers" | "least-walking";
-  const GOALS = ["fewest-transfers", "least-walking"] as const;
-  const optimumOf = (goal: ScanGoal) => (goal === "fewest-transfers" ? 0 : 100);
+describe("H81 reverse first stage for fewest transfers, least walking and fastest", () => {
+  type ScanGoal = "fewest-transfers" | "least-walking" | "fastest";
+  const GOALS = ["fewest-transfers", "least-walking", "fastest"] as const;
+  const optimumOf = (goal: ScanGoal) => (goal === "fewest-transfers" ? 0 : goal === "fastest" ? 740 : 100);
   const selectorRequest = (generation: number, goal: ScanGoal): ArriveByOwnerRequest =>
     ({ ...request(generation), goal, latestStage: "reverse-scan", prefixPolicy: "timetable-prepared", walkingTransferBounds: true });
   const windowOf = (call: unknown[] | undefined) => {
@@ -715,10 +715,12 @@ describe("H81 reverse first stage for fewest transfers and least walking", () =>
     expect(query).toEqual(f.prepare.mock.calls[0]![0]);
     expect(windowOf(f.prepare.mock.calls[0])).toEqual([-200, -199]);
     expect(f.run).toHaveBeenCalledWith(goal, "row-prefix");
-    // Only the window and its optimistic prefix certificate change.
+    // Only the window and its optimistic prefix certificate change; the
+    // fastest winner also has to arrive after exactly its duration.
+    expect(f.prepare.mock.calls[0]![1]).toMatchObject({ arrivalDeadline: goal === "fastest" ? 540 : 1000 });
     const full = fixture();
     full.owner.run({ ...selectorRequest(full.enable(), goal), latestStage: "full-window" });
-    expect({ ...(f.prepare.mock.calls[0]![1] as object), windowStart: -300, windowEnd: 1001, prefixCertificate: "timetable" })
+    expect({ ...(f.prepare.mock.calls[0]![1] as object), windowStart: -300, windowEnd: 1001, arrivalDeadline: 1000, prefixCertificate: "timetable" })
       .toEqual(full.prepare.mock.calls[0]![1]);
     expect(f.prepare.mock.calls[0]![1]).toMatchObject({ prefixCertificate: "duration", walkingBound: true, transferBound: true });
     expect(Object.isFrozen(result.latestScan)).toBe(true);
@@ -750,6 +752,13 @@ describe("H81 reverse first stage for fewest transfers and least walking", () =>
       expect(windowOf(f.prepare.mock.calls[0])).toEqual([-300, 1001]);
       expect(f.prepare.mock.calls[0]![1]).toMatchObject({ prefixCertificate: "timetable", walkingBound: true, transferBound: true });
     }
+  });
+
+  it("a fastest fallback keeps the bound of the latest winner's duration", () => {
+    const f = fixture(); f.selector.mockReturnValueOnce({ ...selectorWire("fastest", null, null, "explicit transfer rules"), window: [-300, 101] });
+    const r = selectorRequest(f.enable(), "fastest");
+    expect(f.owner.run({ ...r, durationBound: 700, scope: { ...r.scope, windowEnd: 101 } })).toMatchObject({ ok: true, latestScan: { outcome: "out-of-scope" } });
+    expect(f.prepare.mock.calls[0]![1]).toMatchObject({ windowStart: -300, windowEnd: 101, arrivalDeadline: 800, prefixCertificate: "timetable" });
   });
 
   it("falls back when the build has no selector scan", () => {
@@ -831,7 +840,7 @@ describe("H86 fastest deadline bound", () => {
     (r: ArriveByOwnerRequest) => ({ ...r, goal: "latest-departure" }),
     (r: ArriveByOwnerRequest) => ({ ...r, goal: "fewest-transfers" }),
     (r: ArriveByOwnerRequest) => ({ ...r, goal: "least-walking", latestStage: "reverse-scan" }),
-  ])("rejects a malformed bound, or a bound outside the full-window fastest stage, before the owner (%#)", (mutate) => {
+  ])("rejects a malformed bound, or a bound outside the fastest stage, before the owner (%#)", (mutate) => {
     const f = fixture();
     expect(f.owner.run(mutate(fastest(f.enable(), 700)) as ArriveByOwnerRequest))
       .toMatchObject({ ok: false, failure: { stage: "contract", code: "InvalidRequest" }, latestScan: null });

@@ -32,7 +32,7 @@ export async function forwardEngine(bundle, transfers, dir = DEFAULT_ENGINE) {
 /** The stages of `temporalArriveByClient.ts`, in its order. */
 const STAGES = [
   { goal: "latest-departure", latestStage: "reverse-scan", walkingTransferBounds: false },
-  { goal: "fastest", latestStage: "full-window", walkingTransferBounds: true },
+  { goal: "fastest", latestStage: "reverse-scan", walkingTransferBounds: true },
   { goal: "fewest-transfers", latestStage: "reverse-scan", walkingTransferBounds: true },
   { goal: "least-walking", latestStage: "reverse-scan", walkingTransferBounds: true },
   // Opt-in in the app (VITE_PTN_CLOSEST_ARRIVAL); older engines do not have it.

@@ -52,7 +52,7 @@ const FEW = option("W3", 30000, 2400, ["fewest-transfers", "least-walking"]);
 
 function state(status: ArriveBySearchState["status"], options: readonly ArriveByJourneyOption[] = [],
   failure: ArriveByFailure | null = null): ArriveBySearchState {
-  return { status, options, failure, latestScan: null, selectorScans: { "fewest-transfers": null, "least-walking": null },
+  return { status, options, failure, latestScan: null, selectorScans: { fastest: null, "fewest-transfers": null, "least-walking": null },
     latestSource: status === "pending" ? null : "request", marks: { start: 0 },
     ownerMarks: { "latest-departure": null, fastest: null, "fewest-transfers": null, "least-walking": null } };
 }

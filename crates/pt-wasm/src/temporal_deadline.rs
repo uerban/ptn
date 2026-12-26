@@ -1397,8 +1397,8 @@ impl TemporalDeadlineProbe {
             .map_err(|e| JsError::new(&format!("latest scan output: {e}")))
     }
 
-    /// H81 phase A, experimental and opt-in: for `fewest-transfers` or
-    /// `least-walking`, the selector's optimal first key over
+    /// H81 phase A, experimental and opt-in: for `fewest-transfers`,
+    /// `least-walking` or `fastest`, the selector's optimal first key over
     /// `[windowStart, windowEnd)` and the latest departure achieving it, by
     /// the H58 scan. It returns a time, not a journey: the same selector on
     /// `[departure, departure + 1)` certifies the winner, which must have
@@ -1417,7 +1417,7 @@ impl TemporalDeadlineProbe {
         let preference = winner_goal(goal)
             .map_err(|e| JsError::new(&e))?
             .filter(|p| p.has_selector_scan())
-            .ok_or_else(|| JsError::new("selector scan needs fewest-transfers or least-walking"))?;
+            .ok_or_else(|| JsError::new("the latest departure has its own scan"))?;
         let time = |x: f64| {
             (x.fract() == 0.0 && x.abs() <= 9_007_199_254_740_991.0)
                 .then_some(x as i64)
