@@ -4,6 +4,7 @@ import { captureCityData, StaleCityDataError, useCityDataStore } from "../servic
 import { useEffectiveExcludedModes } from "../hooks/useEffectiveExcludedModes.ts";
 import { liveLocation } from "../services/liveLocation.ts";
 import { useTripStart } from "../components/Guidance/TripStartExplainer.tsx";
+import { withdrawnTripReason } from "../services/tripStart.ts";
 import { deriveRouteGroups, effectiveExcludedRouteGroups, excludedRouteIdsForCity, isRouteGroupExcluded, routeGroupFor } from "../services/routeGroups.ts";
 import { Fragment, useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -388,7 +389,13 @@ function suggestionEndpoint(suggestion: SearchSuggestion): { ep: BaseEndpoint; n
 
 export function SearchPage() {
   const navigate = useNavigate();
-  const tripStart = useTripStart(useCallback(() => navigate("/"), [navigate]));
+  const [withdrawnTrip, setWithdrawnTrip] = useState<"cancelled" | "removed" | null>(null);
+  const canStartTrip = useCallback((itinerary: Itinerary) => {
+    const reason = withdrawnTripReason(itinerary);
+    setWithdrawnTrip(reason);
+    return reason === null;
+  }, []);
+  const tripStart = useTripStart(useCallback(() => navigate("/"), [navigate]), undefined, canStartTrip);
   const [searchParams] = useSearchParams();
   const { location: userLocation, loading: locating, error: locationError } = useGeolocation();
   const requestedGpsField = useRef<"from" | "to" | null>(null);
@@ -827,7 +834,7 @@ export function SearchPage() {
       .search(fromEndpoint, toEndpoint, departureTime, { remote: true, signal })
       .then(() => {
         if (stale()) return;
-        const { results, error, engineError: engineErr } = useRoutingStore.getState();
+        const { results, error, engineError: engineErr, serverRoutesUnusable } = useRoutingStore.getState();
         if (error != null || engineErr != null) {
           // plan() rejection: fall back to on-device. The local index is
           // loaded (the effect's GTFS-ready guard gates this path), so on-device
@@ -837,6 +844,13 @@ export function SearchPage() {
           // the flag.
           setRoutingFallback(isDeviceOnline() ? "fallback-server" : "fallback-offline");
           runOnDeviceFallback(); // owns `loading` until it settles
+          return;
+        }
+        // The server found routes, but none can be ridden: they leave before the
+        // rider gets there, or a trip was removed. That is not "no route".
+        if (serverRoutesUnusable) {
+          setRoutingFallback("fallback-unusable");
+          runOnDeviceFallback();
           return;
         }
         // Remote OK. Reachable-but-empty — results.length===0 with error==null is
@@ -1515,6 +1529,8 @@ export function SearchPage() {
     }
   }, []);
 
+  useEffect(() => setWithdrawnTrip(null), [itineraries, fromEndpoint, toEndpoint, paginationTime]);
+
   function handleItinerarySelect(itinerary: Itinerary) {
     tripStart.request(itinerary);
   }
@@ -1952,6 +1968,13 @@ export function SearchPage() {
           normalResults
         )}
       </div>
+      {withdrawnTrip && (
+        <p role="alert" data-testid="trip-withdrawn" className="sticky bottom-0 mt-auto shrink-0 px-4 py-3 text-center text-sm text-danger border-t border-divider bg-surface">
+          {withdrawnTrip === "removed"
+            ? t("trip.removed", "This trip is no longer scheduled")
+            : t("trip.cancelled", "This trip is cancelled")}
+        </p>
+      )}
       {tripStart.dialog}
     </div>
   );

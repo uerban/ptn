@@ -345,6 +345,7 @@
   "routing.indicator_remote_primary": "Maršrutizavimas serveryje",
   "routing.fallback_offline": "Neprisijungus — rodomi įrenginio maršrutai",
   "routing.fallback_server": "Serveris nepasiekiamas — rodomi įrenginio maršrutai",
+  "routing.fallback_unusable": "Serverio maršrutų naudoti negalima — rodomi įrenginio maršrutai",
   "routing.server_no_route": "Serveris nerado maršruto šiai kelionei.",
   "routing.indicator_change": "Keisti",
   "transitous.terms": "Sąlygos",

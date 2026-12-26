@@ -341,6 +341,7 @@
   "routing.indicator_remote_primary": "Ruttplanering på servern",
   "routing.fallback_offline": "Offline – visar rutter på enheten",
   "routing.fallback_server": "Servern är inte tillgänglig – visar rutter på enheten",
+  "routing.fallback_unusable": "Serverns rutter kan inte användas – visar rutter på enheten",
   "routing.server_no_route": "Servern hittade ingen rutt för denna resa.",
   "routing.indicator_change": "Ändra",
   "transitous.terms": "Termer",

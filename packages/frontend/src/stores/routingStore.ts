@@ -45,6 +45,8 @@ function isEngineError(err: unknown): boolean {
 
 interface RoutingState {
   results: RtComposedItinerary[];
+  /** The server sent journeys, but none can be ridden: too early to reach, or removed by the operator. */
+  serverRoutesUnusable: boolean;
   loading: boolean;
   error: string | null;
   /**
@@ -95,6 +97,7 @@ let latestSearchToken = 0;
 
 export const useRoutingStore = create<RoutingState>()((set, get) => ({
   results: [],
+  serverRoutesUnusable: false,
   loading: false,
   error: null,
   engineError: null,
@@ -116,7 +119,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       return;
     }
 
-    set({ loading: true, error: null, engineError: null, engineFailureKind: null, results: [] });
+    set({ loading: true, error: null, engineError: null, engineFailureKind: null, results: [], serverRoutesUnusable: false });
 
     const releaseWalkGraph = walkGraphClient.retainForSearch();
     // A search given up on may never settle; do not keep the graph for it.
@@ -155,6 +158,10 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       const noStops = originStops.length === 0 || destStops.length === 0;
       const cityId = useCityStore.getState().activeCity.id;
 
+      const remotePlanner = opts?.remote
+        ? makeRemoteStopPlanner((request) => api.plan(request, signal))
+        : undefined;
+      let serverSentRoutes = false;
       const config: SearchConfig = {
         signal,
         assertCurrent: () => {
@@ -187,9 +194,11 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
           enabled: backendAssist,
           plan: api.plan.bind(api),
         },
-        stopPlanner: opts?.remote
-          ? makeRemoteStopPlanner((request) => api.plan(request, signal))
-          : undefined,
+        stopPlanner: remotePlanner && (async (query, date) => {
+          const journeys = await remotePlanner(query, date);
+          serverSentRoutes = journeys.length > 0;
+          return journeys;
+        }),
       };
 
       const orchestrator = new SearchOrchestrator(config);
@@ -210,6 +219,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
       if (!isCurrent()) throw new StaleWasmInitError();
       set({
         results: itineraries,
+        serverRoutesUnusable: serverSentRoutes && itineraries.every((itinerary) => itinerary.directWalk),
         loading: false,
         error: noStops && itineraries.length === 0
           ? "No transit stops within walking distance of origin or destination."

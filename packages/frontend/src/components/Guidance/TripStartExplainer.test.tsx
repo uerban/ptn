@@ -18,9 +18,10 @@ vi.mock("../../services/tripNotifications.ts", () => ({
 }));
 
 import { useTripStart } from "./TripStartExplainer.tsx";
-import { pendingTripStartPrompts, type TripStartEnvironment } from "../../services/tripStart.ts";
+import { pendingTripStartPrompts, withdrawnTripReason, type TripStartEnvironment } from "../../services/tripStart.ts";
 import { useGuidanceStore } from "../../stores/guidanceStore.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
+import { useRtStore } from "../../stores/rtStore.ts";
 
 const ITINERARY = {
   legs: [],
@@ -46,6 +47,34 @@ beforeEach(() => {
 });
 afterEach(() => {
   useGuidanceStore.getState().stopNavigation();
+});
+
+describe("withdrawnTripReason", () => {
+  const journey = { legs: [{ mode: "WALK" }, { tripId: "t1" }, { tripId: "t2" }] } as unknown as Itinerary;
+  const live = (trips: Array<Record<string, unknown>>) =>
+    useRtStore.setState({ updates: new Map([["r1", trips.map((trip) => ({ delaySeconds: 0, cancelled: false, ...trip }))]]) as never });
+  afterEach(() => useRtStore.setState({ updates: new Map() }));
+
+  it("lets a journey start without news, or with a delay only", () => {
+    expect(withdrawnTripReason(journey)).toBeNull();
+    live([{ tripId: "t2", delaySeconds: 600, receivedAt: Date.now() }]);
+    expect(withdrawnTripReason(journey)).toBeNull();
+  });
+
+  it("reports a cancellation on any ride until the news goes stale", () => {
+    live([{ tripId: "t2", cancelled: true, receivedAt: Date.now() }]);
+    expect(withdrawnTripReason(journey)).toBe("cancelled");
+    live([{ tripId: "t2", cancelled: true, receivedAt: Date.now() - 120_000 }]);
+    expect(withdrawnTripReason(journey)).toBeNull();
+  });
+
+  it("reports a removal however old the news is, before a cancellation", () => {
+    live([
+      { tripId: "t1", cancelled: true, receivedAt: Date.now() },
+      { tripId: "t2", deleted: true, receivedAt: Date.now() - 3_600_000 },
+    ]);
+    expect(withdrawnTripReason(journey)).toBe("removed");
+  });
 });
 
 describe("pendingTripStartPrompts", () => {
@@ -77,11 +106,13 @@ describe("pendingTripStartPrompts", () => {
 function Harness({
   onStarted,
   pending,
+  canStart,
 }: {
   onStarted: () => void;
   pending: () => Promise<{ location: boolean; notifications: boolean }>;
+  canStart?: () => boolean;
 }) {
-  const tripStart = useTripStart(onStarted, pending);
+  const tripStart = useTripStart(onStarted, pending, canStart);
   return (
     <>
       <button type="button" onClick={() => tripStart.request(ITINERARY)}>
@@ -123,6 +154,23 @@ describe("useTripStart", () => {
     expect(onStarted).toHaveBeenCalledTimes(1);
     expect(useGuidanceStore.getState().phase).toBe("navigating");
     expect(screen.queryByTestId("trip-start-explainer")).toBeNull();
+  });
+
+  it("rechecks the selected trip before confirming and restores focus if it became unavailable", async () => {
+    const onStarted = vi.fn();
+    const canStart = vi.fn().mockReturnValue(true);
+    render(<Harness onStarted={onStarted} canStart={canStart}
+      pending={async () => ({ location: true, notifications: false })} />);
+    const opener = screen.getByText("choose");
+    opener.focus();
+    fireEvent.click(opener);
+    const confirm = await screen.findByTestId("trip-start-confirm");
+    canStart.mockReturnValue(false);
+    fireEvent.click(confirm);
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(calls.request).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("trip-start-explainer")).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 
   it("lists only the prompt that would appear", async () => {

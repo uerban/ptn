@@ -340,6 +340,7 @@
   "routing.indicator_remote_primary": "Ruteplanlegging på serveren",
   "routing.fallback_offline": "Frakoblet — viser ruter på enheten",
   "routing.fallback_server": "Serveren er utilgjengelig — viser ruter på enheten",
+  "routing.fallback_unusable": "Serverens ruter kan ikke brukes — viser ruter på enheten",
   "routing.server_no_route": "Serveren fant ingen rute for denne reisen.",
   "routing.indicator_change": "Endre",
   "transitous.terms": "Begreper",

@@ -339,6 +339,7 @@
   "routing.indicator_remote_primary": "Reitinlaskenta palvelimella",
   "routing.fallback_offline": "Ei verkkoyhteyttä — reittien näyttäminen laitteella",
   "routing.fallback_server": "Palvelin ei ole käytettävissä — reitit näytetään laitteella",
+  "routing.fallback_unusable": "Palvelimen reittejä ei voi käyttää — reitit näytetään laitteella",
   "routing.server_no_route": "Palvelin ei löytänyt reittiä tälle matkalle.",
   "routing.indicator_change": "Muuta",
   "transitous.terms": "Termit",

@@ -7,7 +7,9 @@
 import type { Itinerary } from "@pt/shared";
 import { useGuidanceStore } from "../stores/guidanceStore.ts";
 import { useSettingsStore } from "../stores/settingsStore.ts";
+import { useRtStore } from "../stores/rtStore.ts";
 import { liveLocation } from "./liveLocation.ts";
+import { NEXT_DEPARTURE_FRESHNESS_WINDOW_MS } from "./nextDeparture.ts";
 import { requestNotificationPermission } from "./tripNotifications.ts";
 
 export interface TripStartPrompts {
@@ -50,6 +52,24 @@ export async function pendingTripStartPrompts(
   const notifications =
     tripNotificationsEnabled && env.notificationPermission() === "default";
   return { location, notifications };
+}
+
+/**
+ * Why this journey cannot be ridden any more: the operator cancelled or
+ * removed one of its trips. Read from live data now, since the list may be
+ * older. As in search, a cancellation can go stale and a removal cannot.
+ */
+export function withdrawnTripReason(itinerary: Itinerary): "cancelled" | "removed" | null {
+  const live = useRtStore.getState();
+  let cancelled = false;
+  for (const { tripId } of itinerary.legs) {
+    const update = tripId ? live.getTripDelay(tripId) : null;
+    if (!tripId || !update) continue;
+    if (update.deleted) return "removed";
+    const receivedAt = live.getReceivedAt(tripId);
+    if (update.cancelled && (receivedAt === null || Date.now() - receivedAt < NEXT_DEPARTURE_FRESHNESS_WINDOW_MS)) cancelled = true;
+  }
+  return cancelled ? "cancelled" : null;
 }
 
 /** Start guidance, asking for what it uses. Call from the user's action. */
