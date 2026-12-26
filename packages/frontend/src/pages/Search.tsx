@@ -62,6 +62,7 @@ import { savePlace } from "../services/saves.ts";
 import { RecentRow } from "../components/Search/RecentRow.tsx";
 import { RecentNotice, type RecentNoticeState } from "../components/Search/RecentNotice.tsx";
 import { VehicleFilters, type VehicleFilter } from "../components/Search/VehicleFilters.tsx";
+import { PlatformChoice, type StopArea } from "../components/Search/PlatformChoice.tsx";
 import { SortChip } from "../components/Search/SortChip.tsx";
 import { ArriveByResults, ArriveByToolbar, useAppliedArriveBy } from "../components/ArriveBy/arriveByEntry.ts";
 import { resolveTransitLegDisplay } from "../services/legEnrichment.ts";
@@ -443,6 +444,8 @@ export function SearchPage() {
     searchParams.get("toName") ?? ""
   );
   const [fromEndpoint, setFromEndpoint] = useState<BaseEndpoint | null>(null);
+  // The stop a chosen platform belongs to, so the choice can still be changed.
+  const [platformAreas, setPlatformAreas] = useState<Readonly<Record<string, StopArea>>>({});
   const [toEndpoint, setToEndpoint] = useState<BaseEndpoint | null>(() => {
     const lat = searchParams.get("toLat");
     const lon = searchParams.get("toLon");
@@ -1286,6 +1289,28 @@ export function SearchPage() {
     manualEndpointKeysRef.current[field] = stopPrefillKey;
   }
 
+  function selectPlatform(field: "from" | "to", endpoint: BaseEndpoint, area: StopArea) {
+    protectEndpointChoice(field);
+    if (endpoint.kind === "stop") setPlatformAreas((areas) => ({ ...areas, [endpoint.stopId]: area }));
+    if (field === "from") {
+      setFromText(endpointDisplay(endpoint));
+      setFromEndpoint(endpoint);
+    } else {
+      setToText(endpointDisplay(endpoint));
+      setToEndpoint(endpoint);
+    }
+    captureRecent(endpoint, field);
+  }
+
+  function platformChoice(field: "from" | "to", endpoint: BaseEndpoint | null) {
+    const stopId = endpoint?.kind === "stop" ? endpoint.stopId : undefined;
+    const area = endpoint?.kind === "stopGroup" ? endpoint : stopId !== undefined ? platformAreas[stopId] : undefined;
+    return area && area.stopIds.length > 1 && (
+      <PlatformChoice area={area} stopId={stopId} field={field}
+        onSelect={(chosen, from) => selectPlatform(field, chosen, from)} />
+    );
+  }
+
   function handleSearch(query: string, field: "from" | "to") {
     protectEndpointChoice(field);
     const typedEndpoint = parseCoordinateEndpoint(query);
@@ -1959,13 +1984,21 @@ export function SearchPage() {
             locating={missingEndpoint === "from" && locating}
             onPick={() => focusField(missingEndpoint)}
           />
-        ) : ArriveByResults ? (
-          // Opt-in build only: an applied arrive-by deadline replaces the list.
-          <ArriveByResults origin={fromEndpoint} destination={toEndpoint} onSelect={handleItinerarySelect}>
-            {normalResults}
-          </ArriveByResults>
         ) : (
-          normalResults
+          <>
+            <div className="flex flex-wrap gap-2 px-4 pt-2 empty:hidden">
+              {platformChoice("from", fromEndpoint)}
+              {platformChoice("to", toEndpoint)}
+            </div>
+            {ArriveByResults ? (
+              // Opt-in build only: an applied arrive-by deadline replaces the list.
+              <ArriveByResults origin={fromEndpoint} destination={toEndpoint} onSelect={handleItinerarySelect}>
+                {normalResults}
+              </ArriveByResults>
+            ) : (
+              normalResults
+            )}
+          </>
         )}
       </div>
       {withdrawnTrip && (
