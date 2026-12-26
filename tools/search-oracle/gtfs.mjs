@@ -102,14 +102,43 @@ export function serviceOrigin(date, zone) {
   return instant / 1000 - 43_200;
 }
 
-/** Throw on features the oracle does not model. Reads only the tables that decide it. */
-export function requireSupported(feed) {
-  if (!table(feed, "frequencies.txt").next().done) throw new Error("the oracle does not model frequencies.txt");
+/**
+ * What one `transfers.txt` row changes, or null when it changes nothing.
+ * Throws on rules the oracle does not model.
+ */
+function transferRule(t) {
+  const type = t.transfer_type || "0";
+  const trips = t.from_trip_id && t.to_trip_id;
+  const scoped = t.from_trip_id || t.to_trip_id || t.from_route_id || t.to_route_id;
   // Type 0 between two stops only recommends a place to change. Without a
   // minimum time, and naming no trip or route, it leaves every journey as it was.
-  const changes = (t) => (t.transfer_type || "0") !== "0" || t.min_transfer_time
-    || t.from_trip_id || t.to_trip_id || t.from_route_id || t.to_route_id;
-  for (const rule of table(feed, "transfers.txt")) if (changes(rule)) throw new Error("the oracle does not model transfers.txt rules that change a transfer");
+  if (type === "0" && !t.min_transfer_time && !scoped) return null;
+  // The later trip waits for the earlier one: only the walk itself is needed.
+  if (type === "1" && trips && !t.from_route_id && !t.to_route_id && !t.min_transfer_time) {
+    return { from: t.from_stop_id, to: t.to_stop_id, fromTrip: t.from_trip_id, toTrip: t.to_trip_id, secs: 0 };
+  }
+  // Every change between the two stops needs this long, whatever the rider's own minimum.
+  if (type === "2" && !scoped && /^\d+$/.test(t.min_transfer_time)) {
+    return { from: t.from_stop_id, to: t.to_stop_id, secs: Number(t.min_transfer_time) };
+  }
+  throw new Error(`the oracle does not model transfers.txt rules like ${JSON.stringify(t)}`);
+}
+
+/** Node.js cannot hold a longer text, and a check of such a feed would need many gigabytes. */
+const MAX_FILE_BYTES = 0x1fffffe8;
+
+function fileSize(feed, name) {
+  if (statSync(feed).isDirectory()) return existsSync(join(feed, name)) ? statSync(join(feed, name)).size : 0;
+  const listed = execFileSync("unzip", ["-l", feed], { encoding: "utf8" }).split("\n").map((line) => line.trim().split(/\s+/));
+  return Number(listed.find((fields) => fields.length === 4 && fields[3] === name)?.[0] ?? 0);
+}
+
+/** Throw on features the oracle does not model. Reads only the tables that decide it. */
+export function requireSupported(feed) {
+  for (const one of [feed].flat()) {
+    if (fileSize(one, "stop_times.txt") > MAX_FILE_BYTES) throw new Error("stop_times.txt is too large for the oracle");
+  }
+  for (const row of table(feed, "transfers.txt")) transferRule(row);
 }
 
 /** Load a feed, or the feeds of one city together. Throws on features the oracle does not model. */
@@ -119,7 +148,7 @@ export function loadGtfs(feed, zone) {
   const stops = new Map();
   for (const s of table(feed, "stops.txt", true)) {
     add(stops, s.stop_id, { id: s.stop_id, name: s.stop_name, lat: Number(s.stop_lat), lon: Number(s.stop_lon),
-      noWheelchair: s.wheelchair_boarding === "2" }, "stop");
+      station: s.location_type === "1", noWheelchair: s.wheelchair_boarding === "2" }, "stop");
   }
   const routes = new Map();
   for (const r of table(feed, "routes.txt", true)) {
@@ -140,6 +169,37 @@ export function loadGtfs(feed, zone) {
       dep: parseTime(r.departure_time), noBoard: r.pickup_type === "1", noAlight: r.drop_off_type === "1" });
   }
   for (const t of trips.values()) t.rows.sort((a, b) => a.seq - b.seq);
+  // A trip listed here runs only at these times; its stop times give the gaps
+  // between stops. The end of a window is not a departure.
+  for (const f of table(feed, "frequencies.txt")) {
+    const trip = trips.get(f.trip_id);
+    if (!trip) throw new Error(`frequencies.txt names unknown trip ${f.trip_id}`);
+    const headway = Number(f.headway_secs);
+    if (!(headway > 0)) throw new Error(`frequencies.txt: trip ${f.trip_id} has headway ${f.headway_secs}`);
+    trip.starts ??= new Map();
+    for (let at = parseTime(f.start_time); at < parseTime(f.end_time); at += headway) {
+      trip.starts.set(at, (trip.starts.get(at) ?? true) && f.exact_times !== "1");
+    }
+  }
+
+  /** Minimum change times between two stops, and pairs of trips where the later one waits. */
+  const rules = { stops: new Map(), waits: new Map(), waitsAfter: new Set() };
+  for (const row of table(feed, "transfers.txt")) {
+    const rule = transferRule(row);
+    if (!rule) continue;
+    const ends = [stops.get(rule.from), stops.get(rule.to)];
+    if (ends.some((stop) => stop?.station)) throw new Error("the oracle does not model transfers.txt rules for a whole station");
+    // A rule for a stop or trip the feed does not have applies to nothing.
+    if (ends.includes(undefined)) continue;
+    if (rule.toTrip === undefined) {
+      add(rules.stops, `${rule.from}|${rule.to}`, rule, "transfer rule");
+      continue;
+    }
+    if (!trips.has(rule.fromTrip) || !trips.has(rule.toTrip)) continue;
+    if (!rules.waits.has(rule.toTrip)) rules.waits.set(rule.toTrip, []);
+    rules.waits.get(rule.toTrip).push(rule);
+    rules.waitsAfter.add(rule.fromTrip);
+  }
 
   const calendar = new Map();
   const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -155,7 +215,7 @@ export function loadGtfs(feed, zone) {
     const c = calendar.get(service);
     return !!c && date >= c.start && date <= c.end && c.days[new Date(toUtc(date)).getUTCDay()];
   };
-  return { stops, routes, trips, zone, active };
+  return { stops, routes, trips, rules, zone, active };
 }
 
 /** Read a PTFT walking table: `Map<stopId, {to, secs}[]>`. */
