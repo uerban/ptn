@@ -16,9 +16,11 @@ export function doorWalks(query, journey) {
 /**
  * The journey with live times: null when it should no longer be offered, else
  * `{ cancelled, missed, times, arrival }`. A missed change keeps the timetable.
+ *
+ * `need(from, to, walk)` gives the seconds a change between two rides takes,
+ * where the feed has rules of its own.
  */
-export function liveJourney(query, journey, updates, now) {
-  const { minTransferSecs = 120 } = query;
+export function liveJourney(query, journey, updates, now, need = (_from, _to, walk) => Math.max(query.minTransferSecs ?? 120, walk)) {
   const { access, exit } = doorWalks(query, journey);
   const times = [];
   let cancelled = false;
@@ -26,6 +28,7 @@ export function liveJourney(query, journey, updates, now) {
   let here = query.departureSecs + access; // when the rider is off the last vehicle, or at the first stop
   let onFoot = 0;
   let rides = 0;
+  let before = null;
   let early = false;
   for (const leg of journey.legs) {
     if (leg.type === "walk") {
@@ -41,10 +44,11 @@ export function liveJourney(query, journey, updates, now) {
     if (usable && update.cancelled) cancelled = true;
     const board = leg.departSecs + late;
     if (rides === 0) early = board < here;
-    else if (board < here + (leg.inSeat ? 0 : Math.max(minTransferSecs, onFoot))) missed = true;
+    else if (board < here + (leg.inSeat ? 0 : need(before, leg, onFoot))) missed = true;
     here = leg.arriveSecs + late;
     times.push([board, here]);
     onFoot = 0;
+    before = leg;
     rides++;
   }
   if (early) return null;
