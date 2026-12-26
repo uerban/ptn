@@ -46,7 +46,7 @@ function asJourney({ point, rides, connections, egress }) {
   };
   for (const [i, { witness, tripId, routeId, fromStopId, toStopId }] of rides.entries()) {
     legs.push({ type: "transit", tripId, routeId, fromStopId, toStopId,
-      departSecs: witness.boardSecs, arriveSecs: witness.alightSecs, inSeat: witness.inSeat });
+      departSecs: witness.boardSecs, arriveSecs: witness.alightSecs, inSeat: witness.inSeat, approximate: null });
     const next = connections[i];
     if (next) walk(next.fromStopId, next.toStopId, next.arrivalSecs, next.walkSecs);
   }

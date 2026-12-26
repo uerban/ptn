@@ -23,10 +23,24 @@ enough time, each walk is in the walking table, and the vehicle really does
 continue as the next trip when the rider is told to stay seated.
 
 Arrive by runs through the app's own `ArriveByWorkerOwner` with the stages the
-app requests. Not covered: address and stop search, walking directions on the
-street graph, and feeds with `frequencies.txt` or with `transfers.txt` rules
-that change a transfer, which the loader refuses. Rows that only recommend a
-transfer point (type 0, no minimum time, no trip or route) are read and ignored.
+app requests. Not covered: address and stop search, and walking directions on the
+street graph.
+
+Feeds may also use these two files:
+
+- `frequencies.txt`: a listed trip leaves at every start time of its windows, and
+  its times must be shown as approximate unless `exact_times` is 1.
+- `transfers.txt`: a type 2 rule between two stops replaces the rider's minimum
+  transfer time there. A type 1 rule between two trips means the later one
+  waits, so only the walk counts. Rows that only recommend a transfer point
+  (type 0, no minimum time, no trip or route) are ignored.
+
+The loader refuses every other transfer rule, rules for a whole station, and a
+`stop_times.txt` over 512 MB (Paris).
+
+A stop without wheelchair boarding is no place to get on or off, but a
+wheelchair rider may pass it on foot. The arrive-by engine does not pass such a
+stop, so its closest arrival can differ there.
 
 For live times the tool invents updates for the trips of each journey and
 applies these rules (`live.mjs`):
