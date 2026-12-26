@@ -120,6 +120,7 @@ jobs:
           pnpm test
           pnpm typecheck
           pnpm lint
+          pnpm --filter @pt/frontend size:check
       - name: Validate source-driven raw and recipe ingestion
         run: |
           curl --fail --location --retry 2 --max-time 180 \
