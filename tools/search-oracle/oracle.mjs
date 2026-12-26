@@ -112,6 +112,12 @@ export class Oracle {
     return edge && scaleWalk(edge.secs, mps);
   }
 
+  /** Seconds between leaving ride `from` and boarding ride `to` of a journey, with `walk` seconds on foot. */
+  need(from, to, walk, minTransferSecs = 120) {
+    if (this.waits(from.tripId, from.toStopId, to.tripId, to.fromStopId)) return walk;
+    return Math.max(this.feed.rules.stops.get(`${from.toStopId}|${to.fromStopId}`)?.secs ?? minTransferSecs, walk);
+  }
+
   /** Every ride between consecutive stops that can matter to a query on `date`. */
   timetable(date) {
     if (this.built?.date === date) return this.built;
@@ -523,8 +529,7 @@ export class Oracle {
         } else {
           const stop = walked?.stop ?? at.stop;
           const from = journey.legs[walked ? n - 2 : n - 1];
-          const need = this.waits(from.tripId, at.stop, trip.id, leg.fromStopId) ? walked?.secs ?? 0
-            : Math.max(this.feed.rules.stops.get(`${at.stop}|${leg.fromStopId}`)?.secs ?? minTransferSecs, walked?.secs ?? 0);
+          const need = this.need(from, leg, walked?.secs ?? 0, minTransferSecs);
           if (stop !== leg.fromStopId) problems.push(`${where}: boards at ${leg.fromStopId}, rider is at ${stop}`);
           if (at.time + need > leg.departSecs) problems.push(`${where}: change needs ${need} s, has ${leg.departSecs - at.time} s`);
         }

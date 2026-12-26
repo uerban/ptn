@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # search at a time, about 1 GB, and only where that leaves room.
 DEFAULT_HEAP_MB = 768
 DEFAULT_NEEDS_BYTES = 4_000_000_000
+# For every five timetable searches, one with invented delays and cancellations.
+LIVE_SHARE = 5
 
 
 def options(config, _feeds=None):
@@ -79,6 +81,8 @@ def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
     if run_command(["node", oracle, *gtfs, "--can-read"]).returncode:
         unable("the second planner cannot read this timetable, see its error above")
         return
+    # A release brings the app's live-time code; a source checkout may not.
+    live = checked["searches"] // LIVE_SHARE if (ROOT / "tools/search-oracle/live-app.mjs").is_file() else 0
     root = state / "search-check"
     report = state / "search-check-report.json"
     passed = state / "search-check.json"
@@ -94,6 +98,7 @@ def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
             "generation": generation,
             "engine": hashlib.sha256((checked["engine"] / "pt_wasm_bg.wasm").read_bytes()).hexdigest(),
             "searches": checked["searches"],
+            "liveSearches": live,
         }
         if passed.is_file() and json.loads(passed.read_text()) == key:
             print("PTN search check: this timetable already passed", flush=True)
@@ -111,7 +116,7 @@ def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
             *gtfs, "--bundle", str(directory / "bundle.ptb"),
             "--transfers", str(transfers), "--timezone", timezone, "--first-day", today,
             "--engine", str(checked["engine"]),
-            "--forward", str(checked["searches"]), "--arrive-by", "0",
+            "--forward", str(checked["searches"]), "--realtime", str(live), "--arrive-by", "0",
             "--jobs", str(jobs),
             "--out", str(report),
         ])
@@ -123,6 +128,6 @@ def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
             unable("the search check could not run, see its error above")
             return
         passed.write_text(json.dumps(key))
-        print(f"PTN search check: {checked['searches']} searches agree", flush=True)
+        print(f"PTN search check: {checked['searches']} searches and {live} with live times agree", flush=True)
     finally:
         shutil.rmtree(root, ignore_errors=True)

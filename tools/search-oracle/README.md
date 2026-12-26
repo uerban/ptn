@@ -46,8 +46,8 @@ For live times the tool invents updates for the trips of each journey and
 applies these rules (`live.mjs`):
 
 - A ride moves by its delay. A walk starts when the ride before it arrives.
-- A change needs the minimum transfer time, or the walk if longer. Staying
-  seated needs none. A missed change is flagged and shows the timetable.
+- A change needs the minimum transfer time, or the walk if longer. The feed's
+  own rules replace that minimum as above. Staying seated needs none. A missed change is flagged and shows the timetable.
 - A journey is not offered when its first vehicle leaves before the rider can
   reach the stop, or when one of its trips was withdrawn.
 - A cancelled trip is flagged.
@@ -66,7 +66,8 @@ node --test tools/search-oracle/oracle.test.mjs
 ```
 
 It needs `crates/pt-wasm/pkg-web`. The live-time cases need
-installed frontend dependencies, the arrive-by cases also
+installed frontend dependencies (or `live-app.mjs`, which a release brings and
+`build-live-app.mjs` makes), the arrive-by cases also
 `crates/pt-wasm/pkg-web-arrive-by`; each is skipped without them. The same tests
 break the engine's answers on purpose and require the comparison to notice.
 
