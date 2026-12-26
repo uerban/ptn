@@ -30,12 +30,7 @@ function makePropsWithDepartures(departures: ConnectingDeparture[]) {
   return {
     leg: baseLeg,
     upcomingStops: [{ id: "S2", name: "Stop S2" }],
-    connectingDepartures: [
-      {
-        stopName: "Stop S2",
-        departures,
-      },
-    ],
+    connectingDepartures: [departures],
     onExit: () => {},
   };
 }
@@ -58,6 +53,15 @@ describe("RiderDashboard connecting-departures", () => {
     const { getByTestId } = render(<RiderDashboard {...props} />);
     const empty = getByTestId("dashboard-no-upcoming");
     expect(empty.textContent).toMatch(/no upcoming/i);
+  });
+
+  it("shows a restricted served stop without departure chips or empty departure text", () => {
+    const props = makePropsWithDepartures([]);
+    const { getByText, queryByTestId } = render(<RiderDashboard {...props}
+      upcomingStops={[{ id: "S2", name: "Restricted stop", alightingRestricted: true }]} />);
+    expect(getByText("Restricted stop")).toBeVisible();
+    expect(queryByTestId("connecting-departures-S2")).toBeNull();
+    expect(queryByTestId("dashboard-no-upcoming")).toBeNull();
   });
 
   it("renders a `~` prefix and an approximate aria-label when isApproximate is true", () => {

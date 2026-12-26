@@ -29,12 +29,12 @@ export function GuidanceSessionProvider({ children }: { children: ReactNode }) {
     if (isNavigating) liveLocation.request("navigation");
   }, [isNavigating]);
 
-  useGuidanceLegProgress(watchPos.position, watchPos.speed);
+  const rideStops = useGuidanceLegProgress(watchPos.position, watchPos.speed);
   useRiderModeDetection(watchPos.position, watchPos.speed);
   // Background trip notifications (no UI — side-effects only)
   useTripNotifications();
 
-  const dashboard = useGuidanceDashboard();
+  const dashboard = useGuidanceDashboard(rideStops);
   return (
     <GuidanceSessionContext.Provider value={dashboard}>
       {children}

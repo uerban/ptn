@@ -1,4 +1,4 @@
-import { serviceDayOriginUnix, unixToGtfsSecs, unixToServiceDate } from "@pt/shared/time";
+import { serviceDayOriginUnix, unixToServiceDate } from "@pt/shared/time";
 import { addDaysCivil } from "@pt/shared/util";
 
 /**
@@ -32,10 +32,30 @@ export function serviceDayFrame(unixSec: number, feedTz?: string): ServiceDayFra
   // change the two differ for an hour, and that hour belongs to the next date.
   const today = unixToServiceDate(unixSec, tz);
   const yesterdayYmd = addDaysCivil(String(today), -1);
+  const origin = serviceDayOriginUnix(today, tz);
   return {
     todayYmd: String(today),
-    nowSecs: unixToGtfsSecs(unixSec, today, tz),
+    nowSecs: unixSec - origin,
     yesterdayYmd,
-    yesterdayShiftSecs: serviceDayOriginUnix(today, tz) - serviceDayOriginUnix(Number(yesterdayYmd), tz),
+    yesterdayShiftSecs: origin - serviceDayOriginUnix(Number(yesterdayYmd), tz),
   };
+}
+
+/** Service-day origins for exact timetable reads, including overnight trips. */
+export function departureServiceDays(nowMs: number, feedTz: string | undefined, activeOn: (date: string) => Set<string>, latestMs = nowMs, includePrevious = true) {
+  const nowSecs = Math.floor(nowMs / 1000);
+  const tz = feedTz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const frame = serviceDayFrame(nowSecs, tz);
+  const origin = (nowSecs - frame.nowSecs) * 1000;
+  const days = [{ origin, active: activeOn(frame.todayYmd), minSecs: 0 }];
+  if (includePrevious || frame.nowSecs < 5 * 3600) days.push({
+    origin: origin - frame.yesterdayShiftSecs * 1000, active: activeOn(frame.yesterdayYmd), minSecs: includePrevious ? 0 : 86_400,
+  });
+  if (latestMs > nowMs) {
+    const date = unixToServiceDate(Math.floor(latestMs / 1000), tz);
+    if (String(date) !== frame.todayYmd) days.push({
+      origin: serviceDayOriginUnix(date, tz) * 1000, active: activeOn(String(date)), minSecs: 0,
+    });
+  }
+  return days;
 }

@@ -54,6 +54,8 @@ export interface GuidanceSnapshot {
 export interface UpcomingStop {
   name: string;
   id: string;
+  /** Ordinary alighting is unavailable on this selected trip occurrence. */
+  alightingRestricted?: boolean;
 }
 
 export interface ConnectingDeparture {
@@ -65,9 +67,4 @@ export interface ConnectingDeparture {
   // minute count is positional rather than exact. Rendered as a `~`
   // prefix on the dashboard chip.
   isApproximate?: boolean;
-}
-
-export interface ConnectionAtStop {
-  stopName: string;
-  departures: ConnectingDeparture[];
 }

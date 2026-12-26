@@ -188,7 +188,7 @@
   "guidance.walk_direction": "Kävely",
   "guidance.boarding_prompt": "Oletko nousemassa kyytiin?",
   "guidance.rider_exit": "Poistu matkustajatilasta",
-  "dashboard.no_upcoming_connections": "Ei tulevia jatkoyhteyksiä",
+  "dashboard.departures_from_now": "Lähtöajat tästä hetkestä",
   "status.backend_loading": "Liikennetietoja ladataan — lähtöajat ja reitit näkyvät pian",
   "status.backend_unreachable": "Palvelimeen ei saada yhteyttä — näytetään tallennettu aikataulu. Lähtöajat voivat olla vanhentuneita.",
   "geocoder.fallback.selfHostedUnreachable": "Itse isännöity geokooderi ei ole käytettävissä — käytetään vain laitteessa olevaa hakutoimintoa.",

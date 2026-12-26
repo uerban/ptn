@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { RiderDashboard } from "../../src/components/Guidance/RiderDashboard.tsx";
@@ -65,6 +65,39 @@ describe("RiderDashboard", () => {
     expect(destStop.closest("[data-destination]")).toBeTruthy();
   });
 
+  it("attributes connections to exact platforms with the same name", () => {
+    render(<RiderDashboard leg={transitLeg}
+      upcomingStops={[{ id: "s2", name: "Centre" }, { id: "s3", name: "Centre" }]}
+      connectingDepartures={[
+        [{ routeShortName: "5", headsign: "North", minutesUntil: 3 }],
+        [{ routeShortName: "6", headsign: "South", minutesUntil: 4 }],
+      ]}
+      onExit={() => {}} />);
+    expect(screen.getByTestId("connecting-departures-s2")).toHaveTextContent("North");
+    expect(screen.getByTestId("connecting-departures-s3")).toHaveTextContent("South");
+  });
+
+  it("uses different onward departures at repeated occurrences of one platform", () => {
+    render(<RiderDashboard leg={transitLeg}
+      upcomingStops={[{ id: "s4", name: "Stop D" }, { id: "s4", name: "Stop D" }]}
+      connectingDepartures={[
+        [{ routeShortName: "5", headsign: "First", minutesUntil: 3 }],
+        [{ routeShortName: "5", headsign: "Second", minutesUntil: 20 }],
+      ]}
+      onExit={() => {}} />);
+    expect(screen.getAllByTestId("connecting-departures-s4")[0]).toHaveTextContent("First");
+    expect(screen.getAllByTestId("connecting-departures-s4")[1]).toHaveTextContent("Second");
+  });
+
+  it("highlights only the planned alighting occurrence on a loop", () => {
+    render(<RiderDashboard leg={transitLeg}
+      upcomingStops={[{ id: "s4", name: "Stop D" }, { id: "s3", name: "Stop C" }, { id: "s4", name: "Stop D" }]}
+      connectingDepartures={[]} onExit={() => {}} />);
+    const [first, last] = screen.getAllByText("Stop D");
+    expect(first).not.toHaveAttribute("data-destination");
+    expect(last).toHaveAttribute("data-destination");
+  });
+
   it("calls onExit when tapping exit", () => {
     const onExit = vi.fn();
     render(
@@ -80,14 +113,7 @@ describe("RiderDashboard", () => {
   });
 
   it("renders connecting departures when provided", () => {
-    const connections = [
-      {
-        stopName: "Stop D",
-        departures: [
-          { routeShortName: "5", headsign: "Airport", minutesUntil: 3 },
-        ],
-      },
-    ];
+    const connections = [[], [], [{ routeShortName: "5", headsign: "Airport", minutesUntil: 3 }]];
     render(
       <RiderDashboard
         leg={transitLeg}
@@ -96,6 +122,7 @@ describe("RiderDashboard", () => {
         onExit={() => {}}
       />
     );
+    expect(screen.getByText("Departure times from now")).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
     expect(screen.getByText("Airport")).toBeInTheDocument();
   });
