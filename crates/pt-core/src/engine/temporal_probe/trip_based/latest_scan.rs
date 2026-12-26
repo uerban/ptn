@@ -6,15 +6,18 @@
 //! one directed PTFT walk; same-stop boarding after the global minimum; PTFT
 //! boarding after the larger of that and the walk; derived block
 //! continuations at a trip's last position (a round, no passenger transfer,
-//! no minimum, allowed without drop-off). Scope: no ordinary or linked
-//! `transfers.txt` rows and no frequencies (so transfers depend only on
-//! stops), and a deadline at most 48 h after the window start (so the horizon
-//! cannot bind). Anything else is [`LatestScanError::Unsupported`].
+//! no minimum, allowed without drop-off). Scope: no `transfers.txt` row that
+//! changes a transfer (so transfers depend only on stops), and a deadline at
+//! most 48 h after the window start (so the horizon cannot bind). Anything
+//! else is [`LatestScanError::Unsupported`]. Every departure of a
+//! `frequencies.txt` window is an instance of its own.
 //! GTFS: <https://gtfs.org/documentation/schedule/reference/#stop_timestxt>,
-//! <https://gtfs.org/documentation/schedule/reference/#transferstxt>.
+//! <https://gtfs.org/documentation/schedule/reference/#transferstxt>,
+//! <https://gtfs.org/documentation/schedule/reference/#frequenciestxt>.
 
 use super::*;
 use crate::engine::consts::{rescale_walk_secs, RAPTOR_MAX_ROUNDS};
+use crate::engine::v2::rules::OrdinaryRule;
 use alloc::vec;
 use hashbrown::HashMap;
 use rustc_hash::FxBuildHasher;
@@ -69,13 +72,16 @@ pub struct SelectorScanResult {
     pub diagnostics: LatestScanDiagnostics,
 }
 
-/// Owner-level data reused across requests: each route's routable slots in
-/// first-departure order with their span bounds, and every stop's directed
-/// PTFT walks deduplicated to the shortest, as `physical_walks` does.
+/// Owner-level data reused across requests: each route's routable scheduled
+/// slots in first-departure order with their span bounds, the frequency
+/// templates, and every stop's directed PTFT walks deduplicated to the
+/// shortest, as `physical_walks` does.
 pub(super) struct LatestScanIndex {
     unsupported: Option<&'static str>,
     route_starts: Vec<u32>,
     slots: Vec<u32>,
+    /// `(route, slot)` of every frequency template.
+    repeated: Vec<(u32, u32)>,
     /// Per route: the smallest span start and largest span end of its slots.
     route_bounds: Vec<(i64, i64)>,
     walk_starts: Vec<u32>,
@@ -91,15 +97,17 @@ impl LatestScanIndex {
         spans: &TripSpans,
     ) -> Result<Self, EngineError> {
         let v2 = index.v2.as_deref().ok_or(EngineError::UnsupportedVersion)?;
-        let mut unsupported = if !v2.rules.ordinary.is_empty() || !v2.rules.linked.is_empty() {
+        // A recommended transfer point without a minimum time changes nothing.
+        let plain = |r: &OrdinaryRule| r.transfer_type == 0 && r.min_secs.is_none();
+        let mut unsupported = if !v2.rules.ordinary.iter().all(plain) || !v2.rules.linked.is_empty()
+        {
             Some("explicit transfer rules")
-        } else if !v2.freq.is_empty() {
-            Some("frequencies")
         } else {
             None
         };
         let mut route_starts = Vec::with_capacity(index.routes.len() + 1);
         let mut slots = Vec::new();
+        let mut repeated = Vec::new();
         let mut route_bounds = Vec::with_capacity(index.routes.len());
         for (ri, route) in index.routes.iter().enumerate() {
             route_starts.push(slots.len() as u32);
@@ -110,6 +118,9 @@ impl LatestScanIndex {
                     continue;
                 }
                 match spans.get(ri, slot) {
+                    Some(_) if v2.freq.contains_key(&trip.trip_idx) => {
+                        repeated.push((ri as u32, slot as u32));
+                    }
                     Some((l, h)) => {
                         lo = lo.min(l);
                         hi = hi.max(h);
@@ -151,6 +162,7 @@ impl LatestScanIndex {
             unsupported,
             route_starts,
             slots,
+            repeated,
             route_bounds,
             walk_starts,
             walks,
@@ -160,6 +172,7 @@ impl LatestScanIndex {
     pub(super) fn bytes(&self) -> usize {
         len_bytes(&self.route_starts)
             + len_bytes(&self.slots)
+            + len_bytes(&self.repeated)
             + len_bytes(&self.route_bounds)
             + len_bytes(&self.walk_starts)
             + len_bytes(&self.walks)
@@ -173,6 +186,7 @@ impl LatestScanIndex {
 struct Instance {
     trip: u32,
     date: u32,
+    /// Added to every template time: the service day and any repetition.
     base: i64,
     template: (u32, u32),
 }
@@ -302,6 +316,40 @@ fn setup<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
     // Instances that can have an event in [window start, deadline].
     let mut served: Vec<Served> = Vec::new();
     let mut templates: HashMap<u32, (u32, u32), FxBuildHasher> = HashMap::default();
+    // The served positions of a trip, filled on first use.
+    let mut template_of = |ri: usize, slot: u32| -> Result<(u32, u32), EngineError> {
+        let route = &index.routes[ri];
+        let trip = &route.trips[slot as usize];
+        if let Some(&t) = templates.get(&trip.trip_idx) {
+            return Ok(t);
+        }
+        let info = v2.trips[trip.trip_idx as usize];
+        let begin = served.len() as u32;
+        for pos in info.first_pos as usize..=info.last_pos as usize {
+            if trip.pos_to_row[pos] == -1 {
+                continue;
+            }
+            let stop = route.stop_ids[pos];
+            let ok = accessible(stop)?;
+            let mut flags = 0;
+            if pos < info.last_pos as usize && !pickup_forbidden_at(reader, trip, pos) && ok {
+                flags |= BOARD;
+            }
+            if !drop_off_forbidden_at(reader, trip, pos) && ok {
+                flags |= ALIGHT;
+            }
+            served.push((
+                pos as u32,
+                stop,
+                alight_secs_at(reader, trip, pos)?,
+                dep_secs_at(reader, trip, pos)?,
+                flags,
+            ));
+        }
+        let t = (begin, served.len() as u32);
+        templates.insert(trip.trip_idx, t);
+        Ok(t)
+    };
     let mut instances: Vec<Instance> = Vec::new();
     for (ri, route) in index.routes.iter().enumerate() {
         let (lo_r, hi_r) = scan.route_bounds[ri];
@@ -330,46 +378,44 @@ fn setup<'a, B: AsRef<[u8]> + Send + Sync + 'static>(
                 {
                     continue;
                 }
-                let template = match templates.get(&trip.trip_idx) {
-                    Some(&t) => t,
-                    None => {
-                        let info = v2.trips[trip.trip_idx as usize];
-                        let begin = served.len() as u32;
-                        for pos in info.first_pos as usize..=info.last_pos as usize {
-                            if trip.pos_to_row[pos] == -1 {
-                                continue;
-                            }
-                            let stop = route.stop_ids[pos];
-                            let ok = accessible(stop)?;
-                            let mut flags = 0;
-                            if pos < info.last_pos as usize
-                                && !pickup_forbidden_at(reader, trip, pos)
-                                && ok
-                            {
-                                flags |= BOARD;
-                            }
-                            if !drop_off_forbidden_at(reader, trip, pos) && ok {
-                                flags |= ALIGHT;
-                            }
-                            served.push((
-                                pos as u32,
-                                stop,
-                                alight_secs_at(reader, trip, pos)?,
-                                dep_secs_at(reader, trip, pos)?,
-                                flags,
-                            ));
-                        }
-                        let t = (begin, served.len() as u32);
-                        templates.insert(trip.trip_idx, t);
-                        t
-                    }
-                };
+                let template = template_of(ri, s)?;
                 instances.push(Instance {
                     trip: trip.trip_idx,
                     date,
                     base: shift,
                     template,
                 });
+            }
+        }
+    }
+    for &(ri, slot) in &scan.repeated {
+        let route = &index.routes[ri as usize];
+        let trip = &route.trips[slot as usize];
+        if !route_allowed(route, query) || !trip_allowed(trip, query) {
+            continue;
+        }
+        let (lo, hi) = spans
+            .get(ri as usize, slot as usize)
+            .expect("routable slot has a span");
+        for &(date, shift) in &shifts {
+            if !reader.service_active_on_day(trip.service_idx, date) {
+                continue;
+            }
+            for w in &v2.freq[&trip.trip_idx] {
+                // First departures with an event in the scanned time.
+                let from = window.start - hi - shift;
+                let skipped = (from - w.start).max(0) as u64;
+                let mut first = w.start + skipped.div_ceil(w.headway as u64) as i64 * w.headway;
+                let end = w.end.min(deadline - lo - shift + 1);
+                while first < end {
+                    instances.push(Instance {
+                        trip: trip.trip_idx,
+                        date,
+                        base: shift + first - v2.first_dep[trip.trip_idx as usize],
+                        template: template_of(ri as usize, slot)?,
+                    });
+                    first += w.headway;
+                }
             }
         }
     }
