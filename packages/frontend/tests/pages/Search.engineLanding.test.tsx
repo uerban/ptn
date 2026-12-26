@@ -73,18 +73,18 @@ describe("Search when the engine lands", () => {
   }
 
   /** Captures the page's search time limit so a test can end it at will. */
-  function holdTimeLimit(): () => void {
+  function holdTimeLimit() {
     let expire: (() => void) | undefined;
     const timer = globalThis.setTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
       if (ms === 60_000) expire = fn;
       return timer(fn, ms);
     }) as typeof setTimeout);
-    return () => expire!();
+    return { isSet: () => expire !== undefined, expire: () => expire!() };
   }
 
   it("gives up on a search that never answers and runs it again on request", async () => {
-    const expire = holdTimeLimit();
+    const timeLimit = holdTimeLimit();
     let engineStopped!: () => void;
     const waitForIdle = () => new Promise<void>((resolve) => { engineStopped = resolve; });
     let completeOld!: () => void;
@@ -97,7 +97,9 @@ describe("Search when the engine lands", () => {
     renderSearch();
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
 
-    act(expire);
+    // The page sets the limit in an effect, after the search has started.
+    await waitFor(() => expect(timeLimit.isSet()).toBe(true));
+    act(timeLimit.expire);
     expect(searchSpy.mock.calls[0][3].signal.aborted).toBe(true);
     expect(screen.getByText("Route search timed out.")).toBeInTheDocument();
 

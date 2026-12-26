@@ -107,12 +107,13 @@ describe("axis helpers", () => {
 
 describe("recordRecent", () => {
   it("stores a sealed row under a random id with no readable field", async () => {
-    await recordRecent(stopEndpoint, { usedAsOrigin: true, now: () => 4_242 });
+    // Longer than any digit run a random row id can hold, so only a stored time matches.
+    await recordRecent(stopEndpoint, { usedAsOrigin: true, now: () => 1_700_000_123_999 });
     const rows = await db.recentLocations.toArray();
     expect(rows).toHaveLength(1);
     expect(Object.keys(rows[0]!).sort()).toEqual(["id", "sealed"]);
     expect(rows[0]!.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(findLeaks(await rawTableText("recentLocations"), [...SENSITIVE, "4242"])).toEqual([]);
+    expect(findLeaks(await rawTableText("recentLocations"), [...SENSITIVE, "1700000123999"])).toEqual([]);
   });
 
   it("dedupes by endpoint in memory and refreshes usedAt, also across a reload", async () => {
