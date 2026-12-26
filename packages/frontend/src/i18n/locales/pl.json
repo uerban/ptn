@@ -445,6 +445,7 @@
   "search.earlier": "Wcześniej",
   "search.landmark_badge": "Punkt orientacyjny",
   "search.later": "Później",
+  "search.branch_departure_warning": "Wsiądź do {line} w kierunku {planned} o {time}. Kurs o {otherTime} w kierunku {other} nie zatrzymuje się na {stop}.",
   "search.results": "Wyniki tras",
   "search.save_pair": "Zapisz tę parę",
   "search.save_pair_error": "Nie udało się zapisać — spróbuj ponownie",

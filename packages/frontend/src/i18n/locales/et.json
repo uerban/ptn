@@ -445,6 +445,7 @@
   "search.earlier": "Varem",
   "search.landmark_badge": "Maamärk",
   "search.later": "Hiljem",
+  "search.branch_departure_warning": "Mine {line} peale kell {time}, suund {planned}. Kell {otherTime} väljuv, suund {other}, ei peatu peatuses {stop}.",
   "search.results": "Marsruutide tulemused",
   "search.save_pair": "Salvesta see paar",
   "search.save_pair_error": "Salvestamine ebaõnnestus — proovige uuesti",

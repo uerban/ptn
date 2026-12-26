@@ -450,6 +450,7 @@
   "search.earlier": "Anksčiau",
   "search.landmark_badge": "Orientyras",
   "search.later": "Vėliau",
+  "search.branch_departure_warning": "Važiuokite {line} {time}, kryptis – {planned}. {otherTime} reisas, kryptis – {other}, nestoja stotelėje {stop}.",
   "search.results": "Maršrutų rezultatai",
   "search.save_pair": "Įrašyti šią porą",
   "search.save_pair_error": "Nepavyko įrašyti — bandykite dar kartą",

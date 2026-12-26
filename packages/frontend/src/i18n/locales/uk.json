@@ -457,6 +457,7 @@
   "search.earlier": "Раніше",
   "search.landmark_badge": "Орієнтир",
   "search.later": "Пізніше",
+  "search.branch_departure_warning": "Сідайте на {line} у напрямку {planned} о {time}. Рейс о {otherTime} у напрямку {other} не зупиняється на {stop}.",
   "search.results": "Результати маршрутів",
   "search.save_pair": "Зберегти цю пару",
   "search.save_pair_error": "Не вдалося зберегти — спробуйте ще раз",
