@@ -24,8 +24,11 @@ DEFAULT_HEAP_MB = 768
 DEFAULT_NEEDS_BYTES = 4_000_000_000
 
 
-def options(config, feeds):
-    """What to check with, or None when the check is off or cannot run here."""
+def options(config, _feeds=None):
+    """What to check with, or None when the check is off or cannot run here.
+
+    Hosts written for v0.3.22 also pass their feeds, which are no longer needed.
+    """
     setting = config.get("searchCheck")
     if setting is False:
         return None
@@ -33,21 +36,19 @@ def options(config, feeds):
         try:
             if os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") < DEFAULT_NEEDS_BYTES:
                 raise ValueError("the host has less than 4 GB of memory")
-            return {**_validated({}, feeds), "required": False}
+            return {**_validated({}), "required": False}
         except ValueError as reason:
             print(f"PTN search check skipped: {reason}", flush=True)
             return None
-    return {**_validated({} if setting is True else setting, feeds), "required": True}
+    return {**_validated({} if setting is True else setting), "required": True}
 
 
-def _validated(setting, feeds):
+def _validated(setting):
     if not isinstance(setting, dict) or set(setting) - {"searches", "engine"}:
         raise ValueError("searchCheck must be true or an object with searches and engine")
     searches = setting.get("searches", 1000)
     if type(searches) is not int or searches < 1:
         raise ValueError("searchCheck.searches must be a positive integer")
-    if len(feeds) != 1 or feeds[0]["idPrefix"]:
-        raise ValueError("searchCheck supports one feed without an ID prefix")
     engine = Path(setting.get("engine", ROOT / "crates/pt-wasm/pkg-web")).resolve()
     if not (engine / "pt_wasm_bg.wasm").is_file():
         raise ValueError(f"searchCheck needs the browser engine at {engine}")
@@ -57,8 +58,10 @@ def _validated(setting, feeds):
     return {"searches": searches, "engine": engine}
 
 
-def run(checked, feed, timezone, state, republish, run_command=subprocess.run):
-    """Build `feed` in a scratch data root and compare searches on it.
+def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
+    """Build `feeds` in a scratch data root and compare searches on them.
+
+    `feeds` is the path of a city's feed, or a list of paths.
 
     `republish(root)` publishes the candidate into `root`. A timetable that
     already passed with the same engine and number of searches is not searched
@@ -71,7 +74,9 @@ def run(checked, feed, timezone, state, republish, run_command=subprocess.run):
 
     oracle = str(ROOT / "tools/search-oracle/run.mjs")
     # Ask before the scratch build, which takes minutes for a large city.
-    if run_command(["node", oracle, "--gtfs", str(feed), "--can-read"]).returncode:
+    paths = feeds if isinstance(feeds, (list, tuple)) else [feeds]
+    gtfs = [value for path in paths for value in ("--gtfs", str(path))]
+    if run_command(["node", oracle, *gtfs, "--can-read"]).returncode:
         unable("the second planner cannot read this timetable, see its error above")
         return
     root = state / "search-check"
@@ -103,7 +108,7 @@ def run(checked, feed, timezone, state, republish, run_command=subprocess.run):
         limit = [] if checked["required"] else [f"--max-old-space-size={DEFAULT_HEAP_MB}"]
         result = run_command([
             "node", *limit, oracle,
-            "--gtfs", str(feed), "--bundle", str(directory / "bundle.ptb"),
+            *gtfs, "--bundle", str(directory / "bundle.ptb"),
             "--transfers", str(transfers), "--timezone", timezone, "--first-day", today,
             "--engine", str(checked["engine"]),
             "--forward", str(checked["searches"]), "--arrive-by", "0",

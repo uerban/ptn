@@ -43,7 +43,7 @@ export function parseCsv(text) {
   return rows.filter((r) => r.length > 1 || r[0] !== "");
 }
 
-function table(feed, name, required) {
+function feedTable(feed, name, required) {
   const text = readFeedFile(feed, name);
   if (text === null) {
     if (required) throw new Error(`the feed has no ${name}`);
@@ -52,6 +52,17 @@ function table(feed, name, required) {
   const [header, ...rows] = parseCsv(text);
   const names = header.map((h) => h.trim());
   return rows.map((r) => Object.fromEntries(names.map((n, i) => [n, r[i] ?? ""])));
+}
+
+/** One table of a feed, or of every feed of a city together. */
+function table(feeds, name, required) {
+  return [feeds].flat().flatMap((feed) => feedTable(feed, name, required));
+}
+
+/** Feeds of one city must have IDs of their own, or their rows would mix. */
+function add(map, id, value, what) {
+  if (map.has(id)) throw new Error(`${what} ${id} is listed twice`);
+  map.set(id, value);
 }
 
 /** GTFS `Time` in seconds. It counts from noon minus 12 hours and may pass 24:00:00. */
@@ -98,24 +109,24 @@ export function requireSupported(feed) {
   if (rules.length) throw new Error("the oracle does not model transfers.txt rules that change a transfer");
 }
 
-/** Load a feed. Throws on features the oracle does not model. */
+/** Load a feed, or the feeds of one city together. Throws on features the oracle does not model. */
 export function loadGtfs(feed, zone) {
   requireSupported(feed);
 
   const stops = new Map();
   for (const s of table(feed, "stops.txt", true)) {
-    stops.set(s.stop_id, { id: s.stop_id, name: s.stop_name, lat: Number(s.stop_lat), lon: Number(s.stop_lon),
-      noWheelchair: s.wheelchair_boarding === "2" });
+    add(stops, s.stop_id, { id: s.stop_id, name: s.stop_name, lat: Number(s.stop_lat), lon: Number(s.stop_lon),
+      noWheelchair: s.wheelchair_boarding === "2" }, "stop");
   }
   const routes = new Map();
   for (const r of table(feed, "routes.txt", true)) {
-    routes.set(r.route_id, { id: r.route_id, shortName: r.route_short_name, type: Number(r.route_type) });
+    add(routes, r.route_id, { id: r.route_id, shortName: r.route_short_name, type: Number(r.route_type) }, "route");
   }
   const trips = new Map();
   for (const t of table(feed, "trips.txt", true)) {
     if (!routes.has(t.route_id)) throw new Error(`trip ${t.trip_id} has unknown route ${t.route_id}`);
-    trips.set(t.trip_id, { id: t.trip_id, route: t.route_id, service: t.service_id, block: t.block_id ?? "",
-      noWheelchair: t.wheelchair_accessible === "2", rows: [] });
+    add(trips, t.trip_id, { id: t.trip_id, route: t.route_id, service: t.service_id, block: t.block_id ?? "",
+      noWheelchair: t.wheelchair_accessible === "2", rows: [] }, "trip");
   }
   for (const r of table(feed, "stop_times.txt", true)) {
     const trip = trips.get(r.trip_id);
@@ -129,7 +140,7 @@ export function loadGtfs(feed, zone) {
   const calendar = new Map();
   const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
   for (const c of table(feed, "calendar.txt")) {
-    calendar.set(c.service_id, { days: days.map((d) => c[d] === "1"), start: c.start_date, end: c.end_date });
+    add(calendar, c.service_id, { days: days.map((d) => c[d] === "1"), start: c.start_date, end: c.end_date }, "service");
   }
   const exceptions = new Map();
   for (const e of table(feed, "calendar_dates.txt")) exceptions.set(`${e.service_id}|${e.date}`, e.exception_type);

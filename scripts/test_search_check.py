@@ -11,7 +11,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples/native"))
 import search_check  # noqa: E402
 
-FEED = {"path": "feed.zip", "idPrefix": ""}
 
 
 class SearchCheckCase(unittest.TestCase):
@@ -35,8 +34,8 @@ class SearchCheckCase(unittest.TestCase):
     def which(self, tool):
         return None if tool == self.missing else f"/bin/{tool}"
 
-    def options(self, setting, feeds=(FEED,)):
-        return search_check.options({"searchCheck": setting}, list(feeds))
+    def options(self, setting):
+        return search_check.options({"searchCheck": setting})
 
     def republish(self, root):
         generation = root / "generations/g1"
@@ -65,14 +64,13 @@ class SearchCheckCase(unittest.TestCase):
         (engine / "pt_wasm_bg.wasm").write_bytes(b"engine")
         memory = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 2_000_000}
         with patch.object(search_check, "ROOT", root), patch.object(search_check.os, "sysconf", side_effect=memory.get):
-            self.assertEqual(search_check.options({}, [FEED])["required"], False)
+            self.assertEqual(search_check.options({})["required"], False)
             self.assertIsNone(self.options(False))
-            self.assertIsNone(search_check.options({}, [FEED, FEED]))
             memory["SC_PHYS_PAGES"] = 500_000
-            self.assertIsNone(search_check.options({}, [FEED]))
+            self.assertIsNone(search_check.options({}))
             memory["SC_PHYS_PAGES"] = 2_000_000
             for self.missing in ("node", "unzip"):
-                self.assertIsNone(search_check.options({}, [FEED]))
+                self.assertIsNone(search_check.options({}))
                 with self.assertRaisesRegex(ValueError, self.missing):
                     self.options(True)
 
@@ -102,10 +100,11 @@ class SearchCheckCase(unittest.TestCase):
             with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "searchCheck"):
                 self.options(setting)
 
-    def test_several_or_prefixed_feeds_are_refused(self):
-        for feeds in ((FEED, FEED), ({**FEED, "idPrefix": "a:"},)):
-            with self.assertRaisesRegex(ValueError, "one feed"):
-                self.options({"engine": str(self.engine)}, feeds)
+    def test_every_feed_of_a_city_reaches_the_oracle(self):
+        checked = self.options({"searches": 50, "engine": str(self.engine)})
+        search_check.run(checked, ["a.zip", "b.zip"], "Europe/Warsaw", self.state, self.republish, self.command)
+        command = self.commands[0]
+        self.assertEqual([command[i + 1] for i, value in enumerate(command) if value == "--gtfs"], ["a.zip", "b.zip"])
 
     def test_a_difference_stops_the_refresh_and_is_checked_again(self):
         self.exit_code = 1

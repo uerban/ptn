@@ -221,7 +221,8 @@ refresh exits nonzero, the serving generation stays, and
 timetable that already passed is not searched again.
 
 This needs Node.js 22 or newer and `unzip` on `PATH`; the container image has
-both. Only leave-now searches on a single feed without an ID prefix are checked.
+both. Only leave-now searches are checked, and only for feeds without
+`frequencies.txt` or `transfers.txt` rules that change a transfer.
 Where the check cannot run, or the host has less than 4 GB of memory, the refresh
 logs why and publishes. For Vilnius the default check uses about 1 GB and takes
 one to two minutes on a desktop. Each new timetable is also built twice.

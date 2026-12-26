@@ -183,7 +183,7 @@ def main():
                 f"{change.get('changePercent')}% against the published feed",
                 flush=True,
             )
-        checked = search_check.options(config, prepared["feeds"])
+        checked = search_check.options(config)
         held = pin.read(pin_path)
         if held:
             # The candidate stays validated and recorded; publication waits.
@@ -240,7 +240,7 @@ def main():
             republish(root, scratch_environment)
 
         if checked:
-            search_check.run(checked, prepared["feeds"][0]["path"], timezone, state, republish_scratch)
+            search_check.run(checked, [feed["path"] for feed in prepared["feeds"]], timezone, state, republish_scratch)
         republish(data, environment)
         try:
             published.record(state / "feeds", prepared, change_records)
