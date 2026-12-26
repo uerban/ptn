@@ -65,6 +65,9 @@ node tools/search-oracle/run.mjs --gtfs feed.zip --bundle bundle.ptb \
   --day christmas=20261225 --forward 2000 --arrive-by 200 --realtime 2000 --out report.json
 ```
 
+`run.mjs --gtfs feed.zip --can-read` only answers whether the oracle can read a
+feed, without a bundle; it exits 1 and names the reason when it cannot.
+
 Searches run door to door between random street positions, cycling through five
 riders (default, hurried, slow, wheelchair, short walks), six times of day and
 every named service day. `--seed` repeats a run, and each difference is printed

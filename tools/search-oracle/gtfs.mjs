@@ -88,14 +88,19 @@ export function serviceOrigin(date, zone) {
   return instant / 1000 - 43_200;
 }
 
-/** Load a feed. Throws on features the oracle does not model. */
-export function loadGtfs(feed, zone) {
+/** Throw on features the oracle does not model. Reads only the tables that decide it. */
+export function requireSupported(feed) {
   if (table(feed, "frequencies.txt").length) throw new Error("the oracle does not model frequencies.txt");
   // Type 0 between two stops only recommends a place to change. Without a
   // minimum time, and naming no trip or route, it leaves every journey as it was.
   const rules = table(feed, "transfers.txt").filter((t) => (t.transfer_type || "0") !== "0" || t.min_transfer_time
     || t.from_trip_id || t.to_trip_id || t.from_route_id || t.to_route_id);
   if (rules.length) throw new Error("the oracle does not model transfers.txt rules that change a transfer");
+}
+
+/** Load a feed. Throws on features the oracle does not model. */
+export function loadGtfs(feed, zone) {
+  requireSupported(feed);
 
   const stops = new Map();
   for (const s of table(feed, "stops.txt", true)) {

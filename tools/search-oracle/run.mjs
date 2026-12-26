@@ -6,7 +6,9 @@
 //     [--forward 2000] [--arrive-by 200] [--realtime 0] [--day name=YYYYMMDD]... \
 //     [--seed 1] [--jobs 8] [--out report.json]
 //
-// Exits 1 when any answer differs. See README.md for what is compared.
+//   node tools/search-oracle/run.mjs --gtfs feed.zip --can-read
+//
+// Exits 1 when any answer differs, or when the feed cannot be read. See README.md for what is compared.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -14,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { parseArgs } from "node:util";
 import { arriveByEngine, forwardEngine, liveOverlay } from "./engines.mjs";
-import { loadGtfs, loadTransfers } from "./gtfs.mjs";
+import { loadGtfs, loadTransfers, requireSupported } from "./gtfs.mjs";
 import { liveJourney, randomUpdates } from "./live.mjs";
 import { arrival, Oracle } from "./oracle.mjs";
 import { scenarios, serviceDays } from "./scenarios.mjs";
@@ -150,7 +152,11 @@ async function main() {
     timezone: { type: "string" }, "first-day": { type: "string" }, day: { type: "string", multiple: true, default: [] },
     forward: { type: "string", default: "2000" }, "arrive-by": { type: "string", default: "200" }, realtime: { type: "string", default: "0" },
     engine: { type: "string" }, "arrive-by-engine": { type: "string" },
-    seed: { type: "string", default: "1" }, jobs: { type: "string" }, out: { type: "string" } } });
+    seed: { type: "string", default: "1" }, jobs: { type: "string" }, out: { type: "string" }, "can-read": { type: "boolean" } } });
+  if (values.gtfs && values["can-read"]) {
+    requireSupported(values.gtfs);
+    return;
+  }
   for (const name of ["gtfs", "bundle", "transfers", "timezone", "first-day"]) {
     if (!values[name]) throw new Error(`--${name} is required`);
   }
