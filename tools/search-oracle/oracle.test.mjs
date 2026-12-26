@@ -37,7 +37,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("oracle inputs", () => {
   test("reads quoted fields, blank lines and a byte order mark", () => {
-    assert.deepEqual(parseCsv('\ufeffa,b\r\n"x, ""y""",2\n\n'), [["a", "b"], ['x, "y"', "2"]]);
+    assert.deepEqual([...parseCsv('\ufeffa,b\r\n"x, ""y""",2\n\n')], [["a", "b"], ['x, "y"', "2"]]);
   });
 
   test("ignores recommended transfer points and refuses rules that change a transfer", () => {

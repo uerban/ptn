@@ -21,9 +21,8 @@ function readFeedFile(feed, name) {
   return execFileSync("unzip", ["-p", feed, name], { encoding: "utf8", maxBuffer: 1 << 30 });
 }
 
-/** RFC 4180 rows as arrays. Feeds may start with a byte order mark. */
-export function parseCsv(text) {
-  const rows = [];
+/** RFC 4180 rows as arrays, one at a time. Feeds may start with a byte order mark. */
+export function* parseCsv(text) {
   let row = [];
   let field = "";
   let quoted = false;
@@ -36,27 +35,31 @@ export function parseCsv(text) {
       else quoted = false;
     } else if (c === '"') quoted = true;
     else if (c === ",") { row.push(field); field = ""; }
-    else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (c === "\n") {
+      row.push(field);
+      if (row.length > 1 || row[0] !== "") yield row;
+      row = [];
+      field = "";
+    }
     else if (c !== "\r") field += c;
   }
-  if (field !== "" || row.length > 0) { row.push(field); rows.push(row); }
-  return rows.filter((r) => r.length > 1 || r[0] !== "");
+  if (field !== "" || row.length > 0) yield [...row, field];
 }
 
-function feedTable(feed, name, required) {
+function* feedTable(feed, name, required) {
   const text = readFeedFile(feed, name);
   if (text === null) {
     if (required) throw new Error(`the feed has no ${name}`);
-    return [];
+    return;
   }
-  const [header, ...rows] = parseCsv(text);
-  const names = header.map((h) => h.trim());
-  return rows.map((r) => Object.fromEntries(names.map((n, i) => [n, r[i] ?? ""])));
+  const rows = parseCsv(text);
+  const names = rows.next().value.map((h) => h.trim());
+  for (const r of rows) yield Object.fromEntries(names.map((n, i) => [n, r[i] ?? ""]));
 }
 
-/** One table of a feed, or of every feed of a city together. */
-function table(feeds, name, required) {
-  return [feeds].flat().flatMap((feed) => feedTable(feed, name, required));
+/** The rows of one table of a feed, or of every feed of a city together. */
+function* table(feeds, name, required) {
+  for (const feed of [feeds].flat()) yield* feedTable(feed, name, required);
 }
 
 /** Feeds of one city must have IDs of their own, or their rows would mix. */
@@ -101,12 +104,12 @@ export function serviceOrigin(date, zone) {
 
 /** Throw on features the oracle does not model. Reads only the tables that decide it. */
 export function requireSupported(feed) {
-  if (table(feed, "frequencies.txt").length) throw new Error("the oracle does not model frequencies.txt");
+  if (!table(feed, "frequencies.txt").next().done) throw new Error("the oracle does not model frequencies.txt");
   // Type 0 between two stops only recommends a place to change. Without a
   // minimum time, and naming no trip or route, it leaves every journey as it was.
-  const rules = table(feed, "transfers.txt").filter((t) => (t.transfer_type || "0") !== "0" || t.min_transfer_time
-    || t.from_trip_id || t.to_trip_id || t.from_route_id || t.to_route_id);
-  if (rules.length) throw new Error("the oracle does not model transfers.txt rules that change a transfer");
+  const changes = (t) => (t.transfer_type || "0") !== "0" || t.min_transfer_time
+    || t.from_trip_id || t.to_trip_id || t.from_route_id || t.to_route_id;
+  for (const rule of table(feed, "transfers.txt")) if (changes(rule)) throw new Error("the oracle does not model transfers.txt rules that change a transfer");
 }
 
 /** Load a feed, or the feeds of one city together. Throws on features the oracle does not model. */
@@ -131,8 +134,9 @@ export function loadGtfs(feed, zone) {
   for (const r of table(feed, "stop_times.txt", true)) {
     const trip = trips.get(r.trip_id);
     if (!trip) throw new Error(`stop_times.txt names unknown trip ${r.trip_id}`);
-    if (!stops.has(r.stop_id)) throw new Error(`stop_times.txt names unknown stop ${r.stop_id}`);
-    trip.rows.push({ seq: Number(r.stop_sequence), stop: r.stop_id, arr: parseTime(r.arrival_time),
+    const stop = stops.get(r.stop_id);
+    if (!stop) throw new Error(`stop_times.txt names unknown stop ${r.stop_id}`);
+    trip.rows.push({ seq: Number(r.stop_sequence), stop: stop.id, arr: parseTime(r.arrival_time),
       dep: parseTime(r.departure_time), noBoard: r.pickup_type === "1", noAlight: r.drop_off_type === "1" });
   }
   for (const t of trips.values()) t.rows.sort((a, b) => a.seq - b.seq);

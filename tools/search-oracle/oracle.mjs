@@ -52,13 +52,15 @@ export class Oracle {
     this.edges = this.stopIds.map((id) => (transfers.get(id) ?? [])
       .filter((e) => this.stopIndex.has(e.to))
       .map((e) => ({ to: this.stopIndex.get(e.to), secs: e.secs })));
-    this.timetables = new Map();
+    this.built = null;
   }
 
   /** Every ride between consecutive stops that can matter to a query on `date`. */
   timetable(date) {
-    const cached = this.timetables.get(date);
-    if (cached) return cached;
+    if (this.built?.date === date) return this.built;
+    // One date at a time: a large city's rides take hundreds of megabytes, and
+    // a run asks for its dates in turn.
+    this.built = null;
     const { feed } = this;
     const zero = serviceOrigin(date, feed.zone);
     const runs = [];
@@ -101,11 +103,8 @@ export class Oracle {
       }
     }
     hops.sort((a, b) => a.dep - b.dep || a.depth - b.depth || a.run - b.run || a.i - b.i);
-    const built = { runs, hops };
-    // A few dates at a time keeps memory flat over a long campaign.
-    if (this.timetables.size >= 3) this.timetables.delete(this.timetables.keys().next().value);
-    this.timetables.set(date, built);
-    return built;
+    this.built = { date, runs, hops };
+    return this.built;
   }
 
   /**
