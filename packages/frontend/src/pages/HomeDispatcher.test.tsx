@@ -6,14 +6,19 @@ import type { Stop } from "@pt/shared";
 import type { TemporaryMap } from "../presentation/temporaryMap.ts";
 
 const CENTRAL: Stop = { id: "S1", name: "Central", location: { lat: 54.35, lon: 18.65 } };
+const mapFailure = vi.hoisted(() => ({active: false}));
+vi.mock("../services/errorReporter.ts", () => ({reportError: vi.fn()}));
 
 vi.mock("./Home.tsx", () => ({
-  HomePage: ({ onBackToText, contextStop }: { onBackToText?: () => void; contextStop?: Stop | null }) => (
+  HomePage: ({ onBackToText, contextStop }: { onBackToText?: () => void; contextStop?: Stop | null }) => {
+    if (mapFailure.active) throw new TypeError("Failed to fetch dynamically imported module");
+    return (
     <section data-testid="map">
       <span data-testid="map-stop">{contextStop?.name ?? "none"}</span>
       <button type="button" onClick={onBackToText}>Back to text</button>
     </section>
-  ),
+    );
+  },
 }));
 vi.mock("./TextHome.tsx", () => ({
   TextHome: ({
@@ -39,9 +44,9 @@ vi.mock("../components/Guidance/GuidanceSession.tsx", () => ({
 import { HomeDispatcher } from "./HomeDispatcher.tsx";
 import { useSettingsStore } from "../stores/settingsStore.ts";
 
-function renderHome() {
+function renderHome(stop?: Stop) {
   return render(
-    <MemoryRouter initialEntries={["/"]}>
+    <MemoryRouter initialEntries={[{ pathname: "/", state: stop ? { stop } : null }]}>
       <Routes>
         <Route path="/" element={<HomeDispatcher />} />
       </Routes>
@@ -50,6 +55,7 @@ function renderHome() {
 }
 
 beforeEach(() => {
+  mapFailure.active = false;
   useSettingsStore.getState().setScheduleMode(true);
 });
 
@@ -70,5 +76,26 @@ describe("HomeDispatcher", () => {
     useSettingsStore.getState().setScheduleMode(false);
     renderHome();
     expect((await screen.findByTestId("map-stop")).textContent).toBe("none");
+  });
+
+  it("opens the saved map view on the stop linked from another page", async () => {
+    useSettingsStore.getState().setScheduleMode(false);
+    renderHome(CENTRAL);
+    expect((await screen.findByTestId("map-stop")).textContent).toBe("Central");
+  });
+
+  it("keeps the linked stop available in text when the map cannot load", async () => {
+    useSettingsStore.getState().setScheduleMode(false);
+    mapFailure.active = true;
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      renderHome(CENTRAL);
+      expect((await screen.findByTestId("text-stop")).textContent).toBe("Central");
+      expect(screen.getByRole("status").textContent).toContain("map could not be loaded");
+      expect(screen.queryByTestId("map")).toBeNull();
+      expect(useSettingsStore.getState().scheduleMode).toBe(false);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
