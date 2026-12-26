@@ -24,8 +24,9 @@ continue as the next trip when the rider is told to stay seated.
 
 Arrive by runs through the app's own `ArriveByWorkerOwner` with the stages the
 app requests. Not covered: address and stop search, walking directions on the
-street graph, and `frequencies.txt` or `transfers.txt` feeds,
-which the loader refuses.
+street graph, and feeds with `frequencies.txt` or with `transfers.txt` rules
+that change a transfer, which the loader refuses. Rows that only recommend a
+transfer point (type 0, no minimum time, no trip or route) are read and ignored.
 
 For live times the tool invents updates for the trips of each journey and
 applies these rules (`live.mjs`):
