@@ -1,4 +1,4 @@
-//! H81: the scans for fewest transfers and least walking return the
+//! H81: the scans for fewest transfers, least walking and fastest return the
 //! selector's optimal first key and the latest departure achieving it, equal
 //! to the raw oracle, the exhaustive reference profile and the session's
 //! exact selector; that selector on the one-second window at the scan's
@@ -9,9 +9,10 @@ use crate::engine::temporal_probe::r3::R3Point;
 use core::ops::Range;
 use std::{eprintln, format};
 
-const SELECTORS: [DeadlinePreference; 2] = [
+const SELECTORS: [DeadlinePreference; 3] = [
     DeadlinePreference::FewestTransfers,
     DeadlinePreference::LeastWalking,
+    DeadlinePreference::Fastest,
 ];
 
 /// `(optimum, departure)`: the smallest first key, then the latest departure.
@@ -19,17 +20,18 @@ type Optimum = Option<(u64, i64)>;
 
 /// The selector's first key of a `(departure, arrival, transfers, walk)`
 /// tuple.
-fn key(preference: DeadlinePreference, t: u32, w: u64) -> u64 {
+fn key(preference: DeadlinePreference, (d, a, t, w): Tuple4) -> u64 {
     match preference {
         DeadlinePreference::FewestTransfers => u64::from(t),
         DeadlinePreference::LeastWalking => w,
+        DeadlinePreference::Fastest => (a - d) as u64,
         _ => unreachable!(),
     }
 }
 
 fn optimum(preference: DeadlinePreference, tuples: impl Iterator<Item = Tuple4>) -> Optimum {
     tuples
-        .map(|(d, _, t, w)| (key(preference, t, w), d))
+        .map(|p| (key(preference, p), p.0))
         .min_by_key(|&(k, d)| (k, -d))
 }
 
@@ -98,7 +100,15 @@ fn assert_scan_certifies(
     let full = winner(owner, preference, q, window.clone(), deadline).expect("full window");
     assert_eq!(
         full.as_ref().map(|w| (
-            key(preference, w.actual_transfers, w.total_walk_secs),
+            key(
+                preference,
+                (
+                    w.origin_departure_secs,
+                    w.destination_arrival_secs,
+                    w.actual_transfers,
+                    w.total_walk_secs
+                )
+            ),
             w.origin_departure_secs
         )),
         got,
@@ -407,21 +417,21 @@ fn selector_scans_count_a_derived_continuation_as_no_transfer() {
             None,
         )
         .unwrap();
-        for preference in SELECTORS {
+        for (preference, optimum) in SELECTORS.into_iter().zip([0, 0, 300]) {
             assert_scan_certifies(
                 &mut owner,
                 preference,
                 &q,
                 900..1_101,
                 1_300,
-                Some((0, 1_000)),
+                Some((optimum, 1_000)),
             );
         }
     }
 }
 
 #[test]
-fn selector_scan_declines_latest_and_fastest() {
+fn selector_scan_declines_latest() {
     let mut net = Net::new(3, 1);
     net.trip(0, &[(0, 1000), (1, 1100), (2, 1200)]);
     let mut owner = DeadlineSession::new(
@@ -431,17 +441,12 @@ fn selector_scan_declines_latest_and_fastest() {
     )
     .unwrap();
     let q = query(0, 2, 900, 2);
-    for preference in [
-        DeadlinePreference::LatestDeparture,
-        DeadlinePreference::Fastest,
-    ] {
-        assert_eq!(
-            owner.selector_departure(preference, &q, 900..1_001, 1_200),
-            Err(LatestScanError::Unsupported(
-                "selector has no departure scan"
-            ))
-        );
-    }
+    assert_eq!(
+        owner.selector_departure(DeadlinePreference::LatestDeparture, &q, 900..1_001, 1_200),
+        Err(LatestScanError::Unsupported(
+            "selector has no departure scan"
+        ))
+    );
     let first = owner
         .selector_departure(DeadlinePreference::FewestTransfers, &q, 900..1_001, 1_200)
         .unwrap();
@@ -451,4 +456,43 @@ fn selector_scan_declines_latest_and_fastest() {
     assert!(first.diagnostics.index_built && !second.diagnostics.index_built);
     assert_eq!((first.optimum, first.departure), (Some(0), Some(1_000)));
     assert_eq!((second.optimum, second.departure), (Some(0), Some(1_000)));
+}
+
+#[test]
+fn fastest_scan_prefers_a_shorter_then_a_later_journey() {
+    // 0 -> 2 directly in 500 s; by changing at 1 it takes 350 s, twice.
+    let mut net = Net::new(3, 3);
+    net.trip(0, &[(0, 1050), (2, 1550)]);
+    for start in [900, 1_000] {
+        net.trip(1, &[(0, start), (1, start + 100)]);
+        net.trip(2, &[(1, start + 250), (2, start + 350)]);
+    }
+    let window = 850..1_101;
+    // (rounds, access walk, deadline, shortest duration and its departure)
+    for (rounds, access, deadline, fastest) in [
+        (2, 0, 2_000, Some((350, 1_000))),
+        (2, 40, 2_000, Some((390, 960))),
+        (2, 0, 1_349, Some((350, 900))),
+        (1, 0, 2_000, Some((500, 1_050))),
+        (1, 0, 1_549, None),
+    ] {
+        let mut q = query(0, 2, 850, rounds);
+        q.entry_stops[0].walk_secs = access;
+        for mode in MODES {
+            let mut owner = DeadlineSession::new_with_immutable_binding(
+                Reader::from_bytes(net.bytes()).unwrap(),
+                mode,
+                None,
+            )
+            .unwrap();
+            assert_scan_certifies(
+                &mut owner,
+                DeadlinePreference::Fastest,
+                &q,
+                window.clone(),
+                deadline,
+                fastest,
+            );
+        }
+    }
 }

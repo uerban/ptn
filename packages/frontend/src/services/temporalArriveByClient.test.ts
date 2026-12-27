@@ -33,7 +33,7 @@ const INPUT: ArriveBySearchInput = {
 const OTHER: ArriveBySearchInput = { ...INPUT, scope: { ...SCOPE, exitStops: [{ stopId: "X", walkSecs: 50 }] } };
 
 // --- a fake deadline probe, shaped like the WASM one -------------------------
-function output(goal: string, empty: boolean, window: readonly [number, number]) {
+function output(goal: string, empty: boolean, window: readonly [number, number], deadline: number) {
   const witness = { serviceDate: 20261011, routeIdx: 1, readerRouteIdx: 2, tripIdx: 3, boardPosition: 0,
     alightPosition: 1, boardSecs: -140, alightSecs: 500, frequencyOffsetSecs: 86400, frequencyInstance: false, inSeat: false };
   const point = { departureSecs: -200, arrivalSecs: 540, totalWalkSecs: 100, actualTransfers: 0,
@@ -41,7 +41,7 @@ function output(goal: string, empty: boolean, window: readonly [number, number])
   const selectors = goal === "portfolio" ? ARRIVE_BY_SELECTORS : [goal];
   return { scope: "deadline-winner-session-wasm-experiment", contract: "lexicographic-filter-winners-v1-no-arrival-floor",
     complete: true, completionScope: goal === "portfolio" ? "fixed-selectors-only" : "single-selector-only", queryKind: goal,
-    requestedWindow: [...window], arrivalDeadline: 1000,
+    requestedWindow: [...window], arrivalDeadline: deadline,
     winners: Object.fromEntries(selectors.map((s) => [s, empty ? null : point])),
     journeyContract: "complete-selected-movement-v1",
     journeys: empty ? [] : [{ point, access: { stopId: "A", walkSecs: 60 }, connections: [],
@@ -55,15 +55,17 @@ class FakeProbe {
   static empty = false;
   static laterStageResourceFault = false;
   private window: readonly [number, number] = [-300, 1001];
+  private deadline = 1000;
   constructor() { FakeProbe.constructed++; }
   prepare(_query: unknown, options: unknown): void {
-    const o = options as { windowStart: number; windowEnd: number }; this.window = [o.windowStart, o.windowEnd];
+    const o = options as { windowStart: number; windowEnd: number; arrivalDeadline: number };
+    this.window = [o.windowStart, o.windowEnd]; this.deadline = o.arrivalDeadline;
   }
   run_winner_journeys(goal: string): unknown {
     if (goal !== "latest-departure" && FakeProbe.laterStageResourceFault) {
       throw Object.assign(new Error("budget"), { ptnResourceLimit: "lookup-work" });
     }
-    return output(goal, FakeProbe.empty, this.window);
+    return output(goal, FakeProbe.empty, this.window, this.deadline);
   }
   latestDeparture(): unknown {
     return { schema: "latest-scan-v1", window: [-300, 1001], arrivalDeadline: 1000, departure: FakeProbe.empty ? null : -200,
@@ -71,7 +73,7 @@ class FakeProbe {
   }
   selectorDeparture(goal: string): unknown {
     return { schema: "selector-scan-v1", goal, window: [-300, 1001], arrivalDeadline: 1000,
-      optimum: FakeProbe.empty ? null : goal === "fewest-transfers" ? 0 : 100, departure: FakeProbe.empty ? null : -200,
+      optimum: FakeProbe.empty ? null : goal === "fewest-transfers" ? 0 : goal === "fastest" ? 740 : 100, departure: FakeProbe.empty ? null : -200,
       outOfScope: null, indexBuilt: true, scanIndexBytes: 2048 };
   }
   free(): void {}
@@ -100,7 +102,7 @@ const INIT = { id: 0, op: "init" as const, bytes: new Uint8Array([7]).buffer, mo
  * fewest transfers and least walking. */
 const LATER = ["fastest", "fewest-transfers", "least-walking"] as const;
 function body(goal: ArriveByOwnerRequest["goal"] = "latest-departure"): Omit<ArriveByOwnerRequest, "generation"> {
-  return { scope: SCOPE, goal, latestStage: goal === "fastest" ? "full-window" : "reverse-scan",
+  return { scope: SCOPE, goal, latestStage: "reverse-scan",
     prefixPolicy: "timetable-prepared", walkingTransferBounds: goal !== "latest-departure",
     // H86: the fastest stage carries the latest option's duration (900 - -200).
     durationBound: goal === "fastest" ? 1100 : null, mobilityProfile: "default", excludedModes: [], walkSpeedMps: 1.25, minTransferSecs: 120 };
@@ -219,7 +221,7 @@ describe("arrive-by channel", () => {
     expect(r.updates[1]!.options).toEqual(LATEST_OPTIONS);
     expect(final.options).toEqual(ALL_OPTIONS);
     expect(final).toMatchObject({ latestSource: "request", failure: null, latestScan: { outcome: "narrowed" },
-      selectorScans: { "fewest-transfers": { outcome: "narrowed" }, "least-walking": { outcome: "narrowed" } } });
+      selectorScans: { fastest: { outcome: "narrowed" }, "fewest-transfers": { outcome: "narrowed" }, "least-walking": { outcome: "narrowed" } } });
     expect(final.marks.latest! <= final.marks.complete!).toBe(true);
     expect(Object.keys(final.ownerMarks)).toEqual(["latest-departure", ...LATER]);
     expect(Object.values(final.ownerMarks).every((m) => m !== null)).toBe(true);

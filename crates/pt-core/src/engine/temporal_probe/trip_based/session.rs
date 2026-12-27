@@ -237,11 +237,11 @@ impl DeadlineSession {
         )
     }
 
-    /// H81 phase A, opt-in: for fewest transfers or least walking, the
+    /// H81 phase A, opt-in: for every selector but latest departure, the
     /// selector's optimal first key over `window` and the latest origin
     /// departure achieving it, by the H58 scan with per-transfer-budget or
-    /// (time, walk) labels. Same scope, index and request independence as
-    /// [`Self::latest_departure`]; the other selectors are `Unsupported`.
+    /// (time, cost) labels. Same scope, index and request independence as
+    /// [`Self::latest_departure`]; latest departure is `Unsupported`.
     /// The exact selector on `[departure, departure + 1)` certifies the
     /// winner, which must have the returned optimum.
     pub fn selector_departure(

@@ -3,11 +3,11 @@
  * an opt-in build bundles it, through `temporalArriveByLink.ts`; the default
  * entry hands `buildPtRouter` no link.
  *
- * A search runs four bounded requests: the latest with the H58 reverse scan, then fastest on the full
- * window, then fewest transfers and least walking with the H81 reverse scan.
- * The later three use the walking and transfer bounds. The fastest search
- * stops where the latest winner's duration proves it can (H86). The owner worker
- * is serial. A posted stage can observe cancellation before preparation, between
+ * A search runs four bounded requests: the latest with the H58 reverse scan,
+ * then fastest, fewest transfers and least walking with the H81 reverse scan.
+ * The later three use the walking and transfer bounds. Where the scan does not
+ * apply, the fastest search stops where the latest winner's duration proves it
+ * can (H86). The owner worker is serial. A posted stage can observe cancellation before preparation, between
  * synchronous planner calls. The client also suppresses retired replies and posts.
  *
  * Times are GTFS `Time` in one service day's frame: seconds from noon minus
@@ -59,7 +59,7 @@ export interface ArriveBySearchState {
   readonly failure: ArriveByFailure | null;
   readonly latestScan: ArriveByLatestScan | null;
   /** The H81 scans of the fewest-transfers and least-walking requests. */
-  readonly selectorScans: Readonly<Record<"fewest-transfers" | "least-walking", ArriveByLatestScan | null>>;
+  readonly selectorScans: Readonly<Record<"fastest" | "fewest-transfers" | "least-walking", ArriveByLatestScan | null>>;
   /** Where the latest option came from: this search, or an H72 warm-up. */
   readonly latestSource: "request" | "warm-up" | null;
   readonly marks: ArriveBySearchMarks;
@@ -122,11 +122,11 @@ function message(err: unknown): string { return err instanceof Error ? err.messa
 
 type Stage = Pick<ArriveByOwnerRequest, "latestStage" | "walkingTransferBounds"> & { readonly goal: ArriveBySelector };
 // The latest stage keeps its selected configuration (H58/H76). The later
-// stages use the configuration the H81 audit checked: walking and transfer
-// bounds, fastest on the full window, the other two by the selector scan.
+// stages use walking and transfer bounds, and the selector scan. Where the
+// scan does not apply, fastest falls back to its bounded full window.
 const LATEST: Stage = { goal: "latest-departure", latestStage: "reverse-scan", walkingTransferBounds: false };
 const LATER: readonly Stage[] = [
-  { goal: "fastest", latestStage: "full-window", walkingTransferBounds: true },
+  { goal: "fastest", latestStage: "reverse-scan", walkingTransferBounds: true },
   { goal: "fewest-transfers", latestStage: "reverse-scan", walkingTransferBounds: true },
   { goal: "least-walking", latestStage: "reverse-scan", walkingTransferBounds: true },
 ];
@@ -295,8 +295,8 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true, 
     const marks: { start: number; latest?: number; complete?: number } = { start: now() };
     const ownerMarks: Record<ArriveBySelector, ArriveByOwnerMarks | null> = {
       "latest-departure": null, fastest: null, "fewest-transfers": null, "least-walking": null };
-    const selectorScans: Record<"fewest-transfers" | "least-walking", ArriveByLatestScan | null> = {
-      "fewest-transfers": null, "least-walking": null };
+    const selectorScans: Record<"fastest" | "fewest-transfers" | "least-walking", ArriveByLatestScan | null> = {
+      fastest: null, "fewest-transfers": null, "least-walking": null };
     let latestScan: ArriveByLatestScan | null = null, latestSource: ArriveBySearchState["latestSource"] = null;
     const snapshot = (status: ArriveBySearchState["status"], options: readonly ArriveByJourneyOption[] = [],
       failure: ArriveByFailure | null = null): ArriveBySearchState => Object.freeze({
@@ -385,7 +385,7 @@ export function createArriveByChannel(call: ArriveByCall, isAlive = () => true, 
           const reply = await run({ generation, ...latestBody, ...stage, durationBound }, cancellation.signal);
           if (cancelled) return last;
           ownerMarks[stage.goal] = reply.marks;
-          if (stage.goal === "fewest-transfers" || stage.goal === "least-walking") selectorScans[stage.goal] = reply.latestScan;
+          if (stage.goal !== "latest-departure") selectorScans[stage.goal] = reply.latestScan;
           if (!reply.ok) throw new SearchFailure(reply.failure);
           if (reply.state.generation !== generation || current?.generation !== generation) {
             throw new SearchFailure({ stage: "contract", code: "InvalidOwnerReply", message: `${stage.goal} reply does not match its request` });
