@@ -39,8 +39,7 @@ The loader refuses every other transfer rule, rules for a whole station, and a
 `stop_times.txt` over 512 MB (Paris).
 
 A stop without wheelchair boarding is no place to get on or off, but a
-wheelchair rider may pass it on foot. The arrive-by engine does not pass such a
-stop, so its closest arrival can differ there.
+wheelchair rider may pass it on foot.
 
 For live times the tool invents updates for the trips of each journey and
 applies these rules (`live.mjs`):
