@@ -13,6 +13,9 @@
 //   - a change of vehicle needs the minimum transfer time, or the walk if longer
 //   - one walk between two rides, taken from the PTFT table
 //   - staying seated when the vehicle continues as the next trip of its block
+//   - frequencies.txt: a listed trip runs at every start time of its windows
+//   - transfers.txt type 2 between two stops: that minimum replaces the rider's
+//   - transfers.txt type 1 between two trips: the later one waits, so only the walk counts
 
 import { addDays, serviceOrigin } from "./gtfs.mjs";
 
@@ -44,6 +47,38 @@ const N = STATES.length;
 const afterTransfer = STATES.map((s) => stateAt[s.rides + 1]?.[s.transfers + 1] ?? -1);
 const afterInSeat = STATES.map((s) => stateAt[s.rides + 1]?.[s.transfers] ?? -1);
 
+/**
+ * Rides between consecutive stops, in time order. A large city has millions for
+ * one date, so they are kept as plain numbers and handed out one at a time.
+ */
+class Hops {
+  constructor(count) {
+    this.length = 0;
+    for (const name of ["run", "i", "from", "to", "dep", "arr", "depth", "board", "alight"]) this[name] = new Int32Array(count);
+  }
+
+  add(hop) {
+    for (const name in hop) this[name][this.length] = hop[name];
+    this.length++;
+  }
+
+  sort() {
+    const { dep, depth, run, i } = this;
+    this.order = new Uint32Array(this.length).map((_, n) => n)
+      .sort((a, b) => dep[a] - dep[b] || depth[a] - depth[b] || run[a] - run[b] || i[a] - i[b]);
+  }
+
+  departure(n) {
+    return this.dep[this.order[n]];
+  }
+
+  at(n) {
+    const h = this.order[n];
+    return { run: this.run[h], i: this.i[h], first: this.i[h] === 0, from: this.from[h], to: this.to[h],
+      dep: this.dep[h], arr: this.arr[h], board: this.board[h] === 1, alight: this.alight[h] === 1 };
+  }
+}
+
 export class Oracle {
   constructor(feed, transfers) {
     this.feed = feed;
@@ -52,7 +87,29 @@ export class Oracle {
     this.edges = this.stopIds.map((id) => (transfers.get(id) ?? [])
       .filter((e) => this.stopIndex.has(e.to))
       .map((e) => ({ to: this.stopIndex.get(e.to), secs: e.secs })));
+    /** Per stop: the minimum of its own rule, if it has one. */
+    this.ownMinimum = this.stopIds.map((id) => feed.rules.stops.get(`${id}|${id}`)?.secs);
+    for (const { from, to, secs } of feed.rules.stops.values()) {
+      if (from === to) continue;
+      const edges = this.edges[this.stopIndex.get(from)];
+      const known = edges.find((e) => this.stopIds[e.to] === to);
+      // Without a walk in the table the rule's time is the change itself. It
+      // leads to another vehicle, never to the rider's destination.
+      if (known) known.minimum = secs; else edges.push({ to: this.stopIndex.get(to), secs: null, minimum: secs });
+    }
     this.built = null;
+  }
+
+  /** Seconds between leaving one vehicle and boarding the next one after walking `edge`. */
+  change(edge, minTransferSecs, walk) {
+    return Math.max(edge.minimum ?? minTransferSecs, walk);
+  }
+
+  /** The walk from one stop to another in seconds, 0 at the same stop, or undefined without a link. */
+  walkBetween(from, to, mps) {
+    if (from === to) return 0;
+    const edge = this.edges[this.stopIndex.get(from)].find((e) => e.secs !== null && this.stopIds[e.to] === to);
+    return edge && scaleWalk(edge.secs, mps);
   }
 
   /** Every ride between consecutive stops that can matter to a query on `date`. */
@@ -64,7 +121,6 @@ export class Oracle {
     const { feed } = this;
     const zero = serviceOrigin(date, feed.zone);
     const runs = [];
-    const hops = [];
     for (let day = -2; day <= 3; day++) {
       const serviceDate = addDays(date, day);
       const shift = serviceOrigin(serviceDate, feed.zone) - zero;
@@ -72,10 +128,15 @@ export class Oracle {
       for (const trip of feed.trips.values()) {
         if (trip.rows.length < 2 || !feed.active(trip.service, serviceDate)) continue;
         const last = trip.rows[trip.rows.length - 1];
-        if (last.arr + shift < EARLIEST_START_SECS) continue;
-        const run = { trip, shift, serviceDate, before: -1, depth: 0, index: runs.length };
-        runs.push(run);
-        if (trip.block) {
+        for (const start of trip.starts?.keys() ?? [trip.rows[0].dep]) {
+          const moved = shift + start - trip.rows[0].dep;
+          if (last.arr + moved < EARLIEST_START_SECS) continue;
+          runs.push({ trip, shift: moved, serviceDate, before: -1, depth: 0, index: runs.length });
+        }
+        // Which of its repeated vehicles would continue is not published. Such
+        // a trip still stands between its neighbours in the block.
+        if (trip.block && last.arr + shift >= EARLIEST_START_SECS) {
+          const run = trip.starts ? { trip, index: -1 } : runs.at(-1);
           if (!blocks.has(trip.block)) blocks.set(trip.block, []);
           blocks.get(trip.block).push(run);
         }
@@ -86,6 +147,9 @@ export class Oracle {
           const from = members[i - 1].trip.rows.at(-1);
           const to = members[i].trip.rows[0];
           const layover = to.dep - from.arr;
+          if (members[i - 1].trip.starts || members[i].trip.starts) continue;
+          // A rule for exactly this pair says it is a change, not one vehicle.
+          if (this.waits(members[i - 1].trip.id, from.stop, members[i].trip.id, to.stop)) continue;
           if (from.stop === to.stop && layover >= 0 && layover <= MAX_IN_SEAT_LAYOVER_SECS) {
             members[i].before = members[i - 1].index;
             members[i].depth = members[i - 1].depth + 1;
@@ -93,18 +157,24 @@ export class Oracle {
         }
       }
     }
+    const hops = new Hops(runs.reduce((n, run) => n + run.trip.rows.length - 1, 0));
     for (const run of runs) {
       const { rows } = run.trip;
       for (let i = 0; i + 1 < rows.length; i++) {
-        hops.push({ run: run.index, depth: run.depth, i, first: i === 0,
+        hops.add({ run: run.index, depth: run.depth, i,
           from: this.stopIndex.get(rows[i].stop), to: this.stopIndex.get(rows[i + 1].stop),
           dep: rows[i].dep + run.shift, arr: rows[i + 1].arr + run.shift,
-          board: !rows[i].noBoard, alight: !rows[i + 1].noAlight });
+          board: Number(!rows[i].noBoard), alight: Number(!rows[i + 1].noAlight) });
       }
     }
-    hops.sort((a, b) => a.dep - b.dep || a.depth - b.depth || a.run - b.run || a.i - b.i);
+    hops.sort();
     this.built = { date, runs, hops };
     return this.built;
+  }
+
+  /** Whether the later trip waits for riders of the earlier one between these stops. */
+  waits(fromTrip, from, toTrip, to) {
+    return !!this.feed.rules.waits.get(toTrip)?.some((r) => r.fromTrip === fromTrip && r.from === from && r.to === to);
   }
 
   /**
@@ -118,6 +188,8 @@ export class Oracle {
     const maxRides = query.maxRounds ?? MAX_RIDES;
     const end = start + HORIZON_SECS;
     const usable = (trip) => !(wheelchair && trip.noWheelchair);
+    // A stop without wheelchair boarding is no place to get on or off. Its
+    // pavement can still be passed on foot.
     const stopUsable = (i) => !(wheelchair && this.feed.stops.get(this.stopIds[i]).noWheelchair);
 
     const S = this.stopIds.length;
@@ -137,14 +209,33 @@ export class Oracle {
     /** States in which a rider can be aboard each run, as a bit set. */
     const aboard = new Uint16Array(runs.length);
     const best = new Array(MAX_RIDES).fill(Infinity);
+    const { waits, waitsAfter } = this.feed.rules;
+    /** Arrivals on trips that a later one waits for: `trip|stop` to [instant, states]. */
+    const awaited = new Map();
 
     let lo = 0;
     for (let hi = hops.length; lo < hi;) {
       const mid = (lo + hi) >> 1;
-      if (hops[mid].dep < start) lo = mid + 1; else hi = mid;
+      if (hops.departure(mid) < start) lo = mid + 1; else hi = mid;
     }
-    for (let h = lo; h < hops.length; h++) {
-      const hop = hops[h];
+    // A rider who arrives at the very second another vehicle leaves can only be
+    // in time once that arrival is known, so such a second is read again.
+    let second = lo;
+    /** Who was aboard each run when this second began. */
+    const before = new Map();
+    let again = false;
+    for (let h = lo; h < hops.length || again; h++) {
+      if (h === hops.length || hops.departure(h) !== hops.departure(second)) {
+        if (again) {
+          h = second;
+          // Nobody is aboard before the stop where they got on.
+          for (const [run, states] of before) aboard[run] = states;
+        }
+        before.clear();
+        again = false;
+        second = h;
+      }
+      const hop = hops.at(h);
       if (hop.dep > end || hop.dep > until) break;
       // A direct ride that has arrived beats everything still to come.
       if (best[0] <= hop.dep) break;
@@ -163,24 +254,49 @@ export class Oracle {
         for (let s = 0; s < N; s++) {
           if (afterTransfer[s] >= 0 && ready[base + s] <= hop.dep) states |= 1 << afterTransfer[s];
         }
+        for (const rule of waits.get(run.trip.id) ?? []) {
+          if (rule.to !== this.stopIds[hop.from]) continue;
+          const walk = this.walkBetween(rule.from, rule.to, walkSpeedMps);
+          for (const [at, on] of awaited.get(`${rule.fromTrip}|${rule.from}`)?.values() ?? []) {
+            if (!(at + walk <= hop.dep)) continue;
+            for (let s = 0; s < N; s++) if (on & (1 << s) && afterTransfer[s] >= 0) states |= 1 << afterTransfer[s];
+          }
+        }
       }
       for (let s = 0; s < N; s++) if (STATES[s].rides > maxRides) states &= ~(1 << s);
       if (states === 0) continue;
+      if (!before.has(hop.run)) before.set(hop.run, aboard[hop.run]);
       aboard[hop.run] = states;
       if (!hop.alight || !stopUsable(hop.to) || hop.arr > end) continue;
       const base = hop.to * N;
+      if (waitsAfter.has(run.trip.id)) {
+        const key = `${run.trip.id}|${this.stopIds[hop.to]}`;
+        if (!awaited.has(key)) awaited.set(key, new Map());
+        const visits = awaited.get(key);
+        const visit = `${hop.run}|${hop.i}`;
+        if (visits.get(visit)?.[1] !== states) {
+          visits.set(visit, [hop.arr, states]);
+          again ||= hop.arr === hop.dep;
+        }
+      }
+      const own = this.ownMinimum[hop.to] ?? minTransferSecs;
       for (let s = 0; s < N; s++) {
         if (!(states & (1 << s)) || alighted[base + s] <= hop.arr) continue;
         alighted[base + s] = hop.arr;
         const t = STATES[s].transfers;
         best[t] = Math.min(best[t], hop.arr + exit[hop.to]);
-        ready[base + s] = Math.min(ready[base + s], hop.arr + minTransferSecs);
+        const board = (stop, time) => {
+          const at = stop * N + s;
+          if (time >= ready[at]) return;
+          ready[at] = time;
+          again ||= time === hop.dep;
+        };
+        board(hop.to, hop.arr + own);
         for (const edge of this.edges[hop.to]) {
-          if (!stopUsable(edge.to)) continue;
-          const walk = scaleWalk(edge.secs, walkSpeedMps);
-          const at = edge.to * N + s;
-          ready[at] = Math.min(ready[at], hop.arr + Math.max(minTransferSecs, walk));
-          best[t] = Math.min(best[t], hop.arr + walk + exit[edge.to]);
+          const walk = edge.secs === null ? 0 : scaleWalk(edge.secs, walkSpeedMps);
+          board(edge.to, hop.arr + this.change(edge, minTransferSecs, walk));
+          // The search ends 48 hours after the start, on foot as well.
+          if (edge.secs !== null && hop.arr + walk <= end) best[t] = Math.min(best[t], hop.arr + walk + exit[edge.to]);
         }
       }
     }
@@ -250,8 +366,14 @@ export class Oracle {
     const wait = (stop, rides, ready, walked) => {
       const key = stop * R + rides;
       if (!waiting.has(key)) waiting.set(key, []);
-      waiting.get(key).push([ready, walked]);
+      const known = waiting.get(key);
+      if (known.some(([r, w]) => r <= ready && w <= walked)) return false;
+      known.push([ready, walked]);
+      return true;
     };
+    const { waits, waitsAfter } = this.feed.rules;
+    /** As in `search`: `trip|stop` to [instant, least walking per rides taken]. */
+    const awaited = new Map();
     const least = (stop, rides, dep) => {
       let min = Infinity;
       for (const [ready, walked] of waiting.get(stop * R + rides) ?? []) if (ready <= dep && walked < min) min = walked;
@@ -268,30 +390,63 @@ export class Oracle {
       walking = Math.min(walking, walk);
       closest = Math.max(closest, at);
     };
-    for (const hop of hops) {
+    let second = 0;
+    const before = new Map();
+    let again = false;
+    for (let h = 0; h < hops.length || again; h++) {
+      if (h === hops.length || hops.departure(h) !== hops.departure(second)) {
+        if (again) {
+          h = second;
+          // Nobody is aboard before the stop where they got on.
+          for (const [run, walked] of before) aboard.set(run, walked);
+        }
+        before.clear();
+        again = false;
+        second = h;
+      }
+      const hop = hops.at(h);
       if (hop.dep < windowStart) continue;
       if (hop.dep > deadline) break;
       const run = runs[hop.run];
       if (!usable(run.trip)) continue;
-      const walked = aboard.get(hop.run) ?? new Array(R).fill(Infinity);
+      const walked = [...aboard.get(hop.run) ?? new Array(R).fill(Infinity)];
       const previous = hop.first && run.before >= 0 ? aboard.get(run.before) : undefined;
       for (let rides = 1; rides < R; rides++) {
         if (previous) walked[rides] = Math.min(walked[rides], previous[rides - 1]);
         if (hop.board && stopUsable(hop.from)) walked[rides] = Math.min(walked[rides], least(hop.from, rides - 1, hop.dep));
       }
+      for (const rule of (hop.board && stopUsable(hop.from) && waits.get(run.trip.id)) || []) {
+        if (rule.to !== this.stopIds[hop.from]) continue;
+        const walk = this.walkBetween(rule.from, rule.to, walkSpeedMps);
+        for (const [at, on] of awaited.get(`${rule.fromTrip}|${rule.from}`)?.values() ?? []) {
+          if (!(at + walk <= hop.dep)) continue;
+          for (let rides = 2; rides < R; rides++) walked[rides] = Math.min(walked[rides], on[rides - 1] + walk);
+        }
+      }
       if (walked.every((w) => w === Infinity)) continue;
+      if (!before.has(hop.run)) before.set(hop.run, aboard.get(hop.run) ?? new Array(R).fill(Infinity));
       aboard.set(hop.run, walked);
       if (!hop.alight || !stopUsable(hop.to) || hop.arr > deadline) continue;
+      if (waitsAfter.has(run.trip.id)) {
+        const key = `${run.trip.id}|${this.stopIds[hop.to]}`;
+        if (!awaited.has(key)) awaited.set(key, new Map());
+        const visits = awaited.get(key);
+        const visit = `${hop.run}|${hop.i}`;
+        if (visits.get(visit)?.[1].join() !== walked.join()) {
+          visits.set(visit, [hop.arr, [...walked]]);
+          again ||= hop.arr === hop.dep;
+        }
+      }
       for (let rides = 1; rides < R; rides++) {
         const w = walked[rides];
         if (w === Infinity) continue;
         for (const [stop, secs] of exits) if (stop === hop.to) arrive(hop.arr + secs, w + secs);
-        wait(hop.to, rides, hop.arr + minTransferSecs, w);
+        const board = (stop, time, least) => { if (wait(stop, rides, time, least) && time === hop.dep) again = true; };
+        board(hop.to, hop.arr + (this.ownMinimum[hop.to] ?? minTransferSecs), w);
         for (const edge of this.edges[hop.to]) {
-          if (!stopUsable(edge.to)) continue;
-          const walk = scaleWalk(edge.secs, walkSpeedMps);
-          wait(edge.to, rides, hop.arr + Math.max(minTransferSecs, walk), w + walk);
-          for (const [stop, secs] of exits) {
+          const walk = edge.secs === null ? 0 : scaleWalk(edge.secs, walkSpeedMps);
+          board(edge.to, hop.arr + this.change(edge, minTransferSecs, walk), w + walk);
+          if (edge.secs !== null) for (const [stop, secs] of exits) {
             if (stop === edge.to) arrive(hop.arr + walk + secs, w + walk + secs);
           }
         }
@@ -318,7 +473,10 @@ export class Oracle {
         const edge = this.edges[this.stopIndex.get(leg.fromStopId)]
           ?.find((e) => this.stopIds[e.to] === leg.toStopId);
         if (!edge) problems.push(`${where}: no walking link ${leg.fromStopId} to ${leg.toStopId}`);
-        else if (scaleWalk(edge.secs, walkSpeedMps) !== leg.arriveSecs - leg.departSecs) {
+        else if (edge.secs === null) {
+          if (leg.arriveSecs - leg.departSecs !== edge.minimum) problems.push(`${where}: the change takes ${edge.minimum} s, shown ${leg.arriveSecs - leg.departSecs} s`);
+          if (n === journey.legs.length - 1) problems.push(`${where}: no walk to the destination is known`);
+        } else if (scaleWalk(edge.secs, walkSpeedMps) !== leg.arriveSecs - leg.departSecs) {
           problems.push(`${where}: walk takes ${scaleWalk(edge.secs, walkSpeedMps)} s, shown ${leg.arriveSecs - leg.departSecs} s`);
         }
         if (at === null || at.stop !== leg.fromStopId || at.time !== leg.departSecs) problems.push(`${where}: does not follow the ride before it`);
@@ -330,17 +488,24 @@ export class Oracle {
       if (!trip) { problems.push(`${where}: unknown trip ${leg.tripId}`); break; }
       if (trip.route !== leg.routeId) problems.push(`${where}: trip ${trip.id} is not on route ${leg.routeId}`);
       if (wheelchair && trip.noWheelchair) problems.push(`${where}: the vehicle takes no wheelchair`);
+      for (const id of [...(leg.inSeat ? [] : [leg.fromStopId]), ...(journey.legs[n + 1]?.inSeat ? [] : [leg.toStopId])]) {
+        if (wheelchair && this.feed.stops.get(id)?.noWheelchair) problems.push(`${where}: no wheelchair boarding at ${id}`);
+      }
       // Repeated stops are normal on loops, so match a row pair by its times.
       let found = null;
       for (let offset = -2; offset <= 3 && !found; offset++) {
         const serviceDate = addDays(query.date, offset);
         const shift = serviceOrigin(serviceDate, this.feed.zone) - zero;
         if (!this.feed.active(trip.service, serviceDate)) continue;
-        const i = trip.rows.findIndex((r) => r.stop === leg.fromStopId && r.dep + shift === leg.departSecs);
-        const j = trip.rows.findIndex((r, k) => k > i && r.stop === leg.toStopId && r.arr + shift === leg.arriveSecs);
-        if (i >= 0 && j >= 0) found = { i, j, serviceDate };
+        for (const start of trip.starts?.keys() ?? [trip.rows[0].dep]) {
+          const moved = shift + start - trip.rows[0].dep;
+          const i = trip.rows.findIndex((r) => r.stop === leg.fromStopId && r.dep + moved === leg.departSecs);
+          const j = trip.rows.findIndex((r, k) => k > i && r.stop === leg.toStopId && r.arr + moved === leg.arriveSecs);
+          if (i >= 0 && j >= 0) { found = { i, j, serviceDate, approximate: trip.starts?.get(start) === true }; break; }
+        }
       }
       if (!found) { problems.push(`${where}: ${trip.id} does not run ${leg.fromStopId} ${leg.departSecs} to ${leg.toStopId} ${leg.arriveSecs}`); break; }
+      if (leg.approximate !== null && !!leg.approximate !== found.approximate) problems.push(`${where}: ${found.approximate ? "does not say" : "wrongly says"} that the times are approximate`);
       const next = journey.legs[n + 1];
       if (leg.inSeat) {
         const before = this.feed.trips.get(journey.legs[n - 1]?.tripId);
@@ -357,7 +522,9 @@ export class Oracle {
           if (!entry.some((e) => query.departureSecs + e.walkSecs <= leg.departSecs)) problems.push(`${where}: boards before the rider can reach the stop`);
         } else {
           const stop = walked?.stop ?? at.stop;
-          const need = Math.max(minTransferSecs, walked?.secs ?? 0);
+          const from = journey.legs[walked ? n - 2 : n - 1];
+          const need = this.waits(from.tripId, at.stop, trip.id, leg.fromStopId) ? walked?.secs ?? 0
+            : Math.max(this.feed.rules.stops.get(`${at.stop}|${leg.fromStopId}`)?.secs ?? minTransferSecs, walked?.secs ?? 0);
           if (stop !== leg.fromStopId) problems.push(`${where}: boards at ${leg.fromStopId}, rider is at ${stop}`);
           if (at.time + need > leg.departSecs) problems.push(`${where}: change needs ${need} s, has ${leg.departSecs - at.time} s`);
         }
