@@ -141,7 +141,7 @@ async function main() {
   for (const name of ["gtfs", "bundle", "transfers", "timezone", "trip-updates", "api"]) {
     if (!values[name]) throw new Error(`--${name} is required`);
   }
-  const feed = loadGtfs(values.gtfs, values.timezone);
+  const feed = await loadGtfs(values.gtfs, values.timezone);
   const published = readTripUpdates(readFileSync(values["trip-updates"]));
   const unresolved = resolveTimes(published, feed);
   const now = published.timestamp * 1000;

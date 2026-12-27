@@ -6,60 +6,98 @@
 //
 // GTFS reference: https://gtfs.org/documentation/schedule/reference/
 
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-/** Read one file of a feed directory or zip, or null when the feed omits it. */
-function readFeedFile(feed, name) {
+/** The text of one file of a feed directory or zip in pieces, or null when the feed omits it. */
+function openFeedFile(feed, name) {
   if (statSync(feed).isDirectory()) {
     const path = join(feed, name);
-    return existsSync(path) ? readFileSync(path, "utf8") : null;
+    return existsSync(path) ? createReadStream(path, "utf8") : null;
   }
   const listed = execFileSync("unzip", ["-Z1", feed], { encoding: "utf8" }).split("\n");
   if (!listed.includes(name)) return null;
-  return execFileSync("unzip", ["-p", feed, name], { encoding: "utf8", maxBuffer: 1 << 30 });
+  return unzipped(feed, name);
 }
 
-/** RFC 4180 rows as arrays, one at a time. Feeds may start with a byte order mark. */
-export function* parseCsv(text) {
-  let row = [];
-  let field = "";
-  let quoted = false;
-  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (quoted) {
-      if (c !== '"') field += c;
-      else if (src[i + 1] === '"') { field += '"'; i++; }
-      else quoted = false;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") { row.push(field); field = ""; }
-    else if (c === "\n") {
-      row.push(field);
-      if (row.length > 1 || row[0] !== "") yield row;
-      row = [];
-      field = "";
+async function* unzipped(feed, name) {
+  const child = spawn("unzip", ["-p", feed, name], { stdio: ["ignore", "pipe", "inherit"] });
+  const closed = once(child, "close");
+  yield* child.stdout.setEncoding("utf8");
+  const [code] = await closed;
+  if (code !== 0) throw new Error(`unzip could not read ${name}`);
+}
+
+/**
+ * RFC 4180 rows as arrays. Give it the text in pieces of any size, so that a
+ * large table is never in memory as a whole. It may start with a byte order mark.
+ */
+export class CsvReader {
+  #row = [];
+  #field = "";
+  #quoted = false;
+  /** A quote inside a quoted field: the end of it, or the first of two. */
+  #quote = false;
+  #started = false;
+
+  /** The rows this piece completes. */
+  * read(text) {
+    let i = 0;
+    if (!this.#started && text !== "") {
+      this.#started = true;
+      if (text.charCodeAt(0) === 0xfeff) i = 1;
     }
-    else if (c !== "\r") field += c;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (this.#quoted) {
+        if (!this.#quote) {
+          if (c === '"') this.#quote = true;
+          else this.#field += c;
+          continue;
+        }
+        this.#quote = false;
+        if (c === '"') { this.#field += c; continue; }
+        this.#quoted = false;
+      }
+      if (c === '"') this.#quoted = true;
+      else if (c === ",") { this.#row.push(this.#field); this.#field = ""; }
+      else if (c === "\n") yield* this.end();
+      else if (c !== "\r") this.#field += c;
+    }
   }
-  if (field !== "" || row.length > 0) yield [...row, field];
+
+  /** The last row, when no line break follows it. */
+  * end() {
+    const row = [...this.#row, this.#field];
+    this.#row = [];
+    this.#field = "";
+    if (row.length > 1 || row[0] !== "") yield row;
+  }
 }
 
-function* feedTable(feed, name, required) {
-  const text = readFeedFile(feed, name);
-  if (text === null) {
-    if (required) throw new Error(`the feed has no ${name}`);
-    return;
+/** Call `visit` with every row of one table of a feed, or of every feed of a city together. */
+async function eachRow(feeds, name, visit, required = false) {
+  for (const feed of [feeds].flat()) {
+    const file = openFeedFile(feed, name);
+    if (file === null) {
+      if (required) throw new Error(`the feed has no ${name}`);
+      continue;
+    }
+    const csv = new CsvReader();
+    let names = null;
+    const take = (rows) => {
+      for (const values of rows) {
+        if (names === null) { names = values.map((h) => h.trim()); continue; }
+        const row = {};
+        for (let i = 0; i < names.length; i++) row[names[i]] = values[i] ?? "";
+        visit(row);
+      }
+    };
+    for await (const text of file) take(csv.read(text));
+    take(csv.end());
   }
-  const rows = parseCsv(text);
-  const names = rows.next().value.map((h) => h.trim());
-  for (const r of rows) yield Object.fromEntries(names.map((n, i) => [n, r[i] ?? ""]));
-}
-
-/** The rows of one table of a feed, or of every feed of a city together. */
-function* table(feeds, name, required) {
-  for (const feed of [feeds].flat()) yield* feedTable(feed, name, required);
 }
 
 /** Feeds of one city must have IDs of their own, or their rows would mix. */
@@ -124,8 +162,8 @@ function transferRule(t) {
   throw new Error(`the oracle does not model transfers.txt rules like ${JSON.stringify(t)}`);
 }
 
-/** Node.js cannot hold a longer text, and a check of such a feed would need many gigabytes. */
-const MAX_FILE_BYTES = 0x1fffffe8;
+/** The check of a larger feed would need several gigabytes, most of it outside this file. */
+const MAX_STOP_TIMES_BYTES = 512 * 1024 * 1024;
 
 function fileSize(feed, name) {
   if (statSync(feed).isDirectory()) return existsSync(join(feed, name)) ? statSync(join(feed, name)).size : 0;
@@ -133,46 +171,135 @@ function fileSize(feed, name) {
   return Number(listed.find((fields) => fields.length === 4 && fields[3] === name)?.[0] ?? 0);
 }
 
-/** Throw on features the oracle does not model. Reads only the tables that decide it. */
-export function requireSupported(feed) {
+/** Reject on features the oracle does not model. Reads only the table that decides it. */
+export async function requireSupported(feed) {
   for (const one of [feed].flat()) {
-    if (fileSize(one, "stop_times.txt") > MAX_FILE_BYTES) throw new Error("stop_times.txt is too large for the oracle");
+    if (fileSize(one, "stop_times.txt") > MAX_STOP_TIMES_BYTES) throw new Error("stop_times.txt is too large for the oracle");
   }
-  for (const row of table(feed, "transfers.txt")) transferRule(row);
+  await eachRow(feed, "transfers.txt", transferRule);
 }
 
-/** Load a feed, or the feeds of one city together. Throws on features the oracle does not model. */
-export function loadGtfs(feed, zone) {
-  requireSupported(feed);
+/**
+ * The stop times of all trips as plain numbers, each trip's rows together and
+ * in order. A large city has millions of rows; as objects they would take
+ * more than half a gigabyte.
+ */
+class StopTimes {
+  #size = 0;
+  #columns = { trip: new Int32Array(1024), seq: new Int32Array(1024), stop: new Int32Array(1024),
+    arr: new Int32Array(1024), dep: new Int32Array(1024), noBoard: new Uint8Array(1024), noAlight: new Uint8Array(1024) };
+
+  add(row) {
+    for (const name in row) {
+      let column = this.#columns[name];
+      if (this.#size === column.length) {
+        column = new column.constructor(this.#size * 2);
+        column.set(this.#columns[name]);
+        this.#columns[name] = column;
+      }
+      column[this.#size] = row[name];
+    }
+    this.#size++;
+  }
+
+  /** Group the rows by trip number and give every trip its place. */
+  assign(trips) {
+    const { trip, seq, ...columns } = this.#columns;
+    for (const t of trips) t.count = 0;
+    for (let n = 0; n < this.#size; n++) trips[trip[n]].count++;
+    let next = 0;
+    for (const t of trips) { t.start = next; next += t.count; t.times = this; }
+    const filled = new Int32Array(trips.length);
+    const order = new Uint32Array(this.#size);
+    for (let n = 0; n < this.#size; n++) order[trips[trip[n]].start + filled[trip[n]]++] = n;
+    for (const t of trips) {
+      const own = order.subarray(t.start, t.start + t.count);
+      if (own.some((n, i) => i > 0 && seq[own[i - 1]] > seq[n])) own.set([...own].sort((a, b) => seq[a] - seq[b]));
+    }
+    this.#columns = null;
+    for (const name in columns) {
+      this[name] = new columns[name].constructor(this.#size);
+      for (let n = 0; n < this.#size; n++) this[name][n] = columns[name][order[n]];
+      delete columns[name];
+    }
+  }
+}
+
+/** One row of `trips.txt`. Its stop times are rows `start` to `start + count` of `times`. */
+class Trip {
+  constructor(stops, fields) {
+    Object.assign(this, fields);
+    this.stops = stops;
+  }
+
+  /** Its stop times as objects, for the few trips that are looked at one by one. */
+  get rows() {
+    const { stop, arr, dep, noBoard, noAlight } = this.times;
+    return Array.from({ length: this.count }, (_, i) => this.start + i).map((n) => ({ stop: this.stops[stop[n]],
+      arr: arr[n], dep: dep[n], noBoard: noBoard[n] === 1, noAlight: noAlight[n] === 1 }));
+  }
+}
+
+/**
+ * Load a feed, or the feeds of one city together. Rejects on features the
+ * oracle does not model. With `dates`, trips that run on none of them are left out.
+ */
+export async function loadGtfs(feed, zone, dates = null) {
+  await requireSupported(feed);
 
   const stops = new Map();
-  for (const s of table(feed, "stops.txt", true)) {
-    add(stops, s.stop_id, { id: s.stop_id, name: s.stop_name, lat: Number(s.stop_lat), lon: Number(s.stop_lon),
+  await eachRow(feed, "stops.txt", (s) => {
+    add(stops, s.stop_id, { id: s.stop_id, index: stops.size, name: s.stop_name, lat: Number(s.stop_lat), lon: Number(s.stop_lon),
       station: s.location_type === "1", noWheelchair: s.wheelchair_boarding === "2" }, "stop");
-  }
+  }, true);
   const routes = new Map();
-  for (const r of table(feed, "routes.txt", true)) {
+  await eachRow(feed, "routes.txt", (r) => {
     add(routes, r.route_id, { id: r.route_id, shortName: r.route_short_name, type: Number(r.route_type) }, "route");
-  }
+  }, true);
+
+  const calendar = new Map();
+  const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+  await eachRow(feed, "calendar.txt", (c) => {
+    add(calendar, c.service_id, { days: days.map((d) => c[d] === "1"), start: c.start_date, end: c.end_date }, "service");
+  });
+  const exceptions = new Map();
+  await eachRow(feed, "calendar_dates.txt", (e) => exceptions.set(`${e.service_id}|${e.date}`, e.exception_type));
+  const active = (service, date) => {
+    const exception = exceptions.get(`${service}|${date}`);
+    if (exception) return exception === "1";
+    const c = calendar.get(service);
+    return !!c && date >= c.start && date <= c.end && c.days[new Date(toUtc(date)).getUTCDay()];
+  };
+
+  const stopIds = [...stops.keys()];
   const trips = new Map();
-  for (const t of table(feed, "trips.txt", true)) {
+  /** Trips left out, or their stop times would look like a mistake in the feed. */
+  const unused = new Set();
+  const runs = new Map();
+  await eachRow(feed, "trips.txt", (t) => {
     if (!routes.has(t.route_id)) throw new Error(`trip ${t.trip_id} has unknown route ${t.route_id}`);
-    add(trips, t.trip_id, { id: t.trip_id, route: t.route_id, service: t.service_id, block: t.block_id ?? "",
-      noWheelchair: t.wheelchair_accessible === "2", rows: [] }, "trip");
-  }
-  for (const r of table(feed, "stop_times.txt", true)) {
+    if (!runs.has(t.service_id)) runs.set(t.service_id, dates === null || dates.some((d) => active(t.service_id, d)));
+    if (unused.has(t.trip_id)) throw new Error(`trip ${t.trip_id} is listed twice`);
+    if (!runs.get(t.service_id) && !trips.has(t.trip_id)) { unused.add(t.trip_id); return; }
+    add(trips, t.trip_id, new Trip(stopIds, { id: t.trip_id, index: trips.size, route: t.route_id, service: t.service_id, block: t.block_id ?? "",
+      noWheelchair: t.wheelchair_accessible === "2" }), "trip");
+  }, true);
+  const times = new StopTimes();
+  await eachRow(feed, "stop_times.txt", (r) => {
     const trip = trips.get(r.trip_id);
+    if (!trip && unused.has(r.trip_id)) return;
     if (!trip) throw new Error(`stop_times.txt names unknown trip ${r.trip_id}`);
     const stop = stops.get(r.stop_id);
     if (!stop) throw new Error(`stop_times.txt names unknown stop ${r.stop_id}`);
-    trip.rows.push({ seq: Number(r.stop_sequence), stop: stop.id, arr: parseTime(r.arrival_time),
-      dep: parseTime(r.departure_time), noBoard: r.pickup_type === "1", noAlight: r.drop_off_type === "1" });
-  }
-  for (const t of trips.values()) t.rows.sort((a, b) => a.seq - b.seq);
+    times.add({ trip: trip.index, seq: Number(r.stop_sequence), stop: stop.index, arr: parseTime(r.arrival_time),
+      dep: parseTime(r.departure_time), noBoard: Number(r.pickup_type === "1"), noAlight: Number(r.drop_off_type === "1") });
+  }, true);
+  times.assign([...trips.values()]);
   // A trip listed here runs only at these times; its stop times give the gaps
   // between stops. The end of a window is not a departure.
-  for (const f of table(feed, "frequencies.txt")) {
+  await eachRow(feed, "frequencies.txt", (f) => {
     const trip = trips.get(f.trip_id);
+    if (!trip && unused.has(f.trip_id)) return;
     if (!trip) throw new Error(`frequencies.txt names unknown trip ${f.trip_id}`);
     const headway = Number(f.headway_secs);
     if (!(headway > 0)) throw new Error(`frequencies.txt: trip ${f.trip_id} has headway ${f.headway_secs}`);
@@ -180,41 +307,27 @@ export function loadGtfs(feed, zone) {
     for (let at = parseTime(f.start_time); at < parseTime(f.end_time); at += headway) {
       trip.starts.set(at, (trip.starts.get(at) ?? true) && f.exact_times !== "1");
     }
-  }
+  });
 
   /** Minimum change times between two stops, and pairs of trips where the later one waits. */
   const rules = { stops: new Map(), waits: new Map(), waitsAfter: new Set() };
-  for (const row of table(feed, "transfers.txt")) {
+  await eachRow(feed, "transfers.txt", (row) => {
     const rule = transferRule(row);
-    if (!rule) continue;
+    if (!rule) return;
     const ends = [stops.get(rule.from), stops.get(rule.to)];
     if (ends.some((stop) => stop?.station)) throw new Error("the oracle does not model transfers.txt rules for a whole station");
     // A rule for a stop or trip the feed does not have applies to nothing.
-    if (ends.includes(undefined)) continue;
+    if (ends.includes(undefined)) return;
     if (rule.toTrip === undefined) {
       add(rules.stops, `${rule.from}|${rule.to}`, rule, "transfer rule");
-      continue;
+      return;
     }
-    if (!trips.has(rule.fromTrip) || !trips.has(rule.toTrip)) continue;
+    if (!trips.has(rule.fromTrip) || !trips.has(rule.toTrip)) return;
     if (!rules.waits.has(rule.toTrip)) rules.waits.set(rule.toTrip, []);
     rules.waits.get(rule.toTrip).push(rule);
     rules.waitsAfter.add(rule.fromTrip);
-  }
+  });
 
-  const calendar = new Map();
-  const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-  for (const c of table(feed, "calendar.txt")) {
-    add(calendar, c.service_id, { days: days.map((d) => c[d] === "1"), start: c.start_date, end: c.end_date }, "service");
-  }
-  const exceptions = new Map();
-  for (const e of table(feed, "calendar_dates.txt")) exceptions.set(`${e.service_id}|${e.date}`, e.exception_type);
-
-  const active = (service, date) => {
-    const exception = exceptions.get(`${service}|${date}`);
-    if (exception) return exception === "1";
-    const c = calendar.get(service);
-    return !!c && date >= c.start && date <= c.end && c.days[new Date(toUtc(date)).getUTCDay()];
-  };
   return { stops, routes, trips, rules, zone, active };
 }
 

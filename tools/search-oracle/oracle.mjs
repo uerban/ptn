@@ -26,6 +26,8 @@ const MAX_IN_SEAT_LAYOVER_SECS = 120;
 const TABLE_WALK_MPS = 1.25;
 /** An arrive-by window can open on the evening before its service date. */
 const EARLIEST_START_SECS = -24 * 3600;
+/** Service days with a trip that can matter to a query on `date`. */
+export const datesAround = (date) => [-2, -1, 0, 1, 2, 3].map((n) => addDays(date, n));
 
 /** Table walks are stored for 1.25 m/s; other paces scale them, rounded half up. */
 export function scaleWalk(secs, mps) {
@@ -49,33 +51,53 @@ const afterInSeat = STATES.map((s) => stateAt[s.rides + 1]?.[s.transfers] ?? -1)
 
 /**
  * Rides between consecutive stops, in time order. A large city has millions for
- * one date, so they are kept as plain numbers and handed out one at a time.
+ * one date, so only the vehicle and the number of its row are kept, and the
+ * rest is looked up one ride at a time.
+ *
+ * Rides that leave in the same second are ordered by `depth`, so a vehicle that
+ * continues as another trip is met before that trip, then by run and row.
  */
 class Hops {
-  constructor(count) {
+  constructor(runs) {
+    this.runs = runs;
     this.length = 0;
-    for (const name of ["run", "i", "from", "to", "dep", "arr", "depth", "board", "alight"]) this[name] = new Int32Array(count);
-  }
-
-  add(hop) {
-    for (const name in hop) this[name][this.length] = hop[name];
-    this.length++;
-  }
-
-  sort() {
-    const { dep, depth, run, i } = this;
-    this.order = new Uint32Array(this.length).map((_, n) => n)
-      .sort((a, b) => dep[a] - dep[b] || depth[a] - depth[b] || run[a] - run[b] || i[a] - i[b]);
+    let first = Infinity;
+    let last = -Infinity;
+    const each = (visit) => {
+      for (const run of byDepth) {
+        const { start, count, times } = run.trip;
+        for (let i = 0; i + 1 < count; i++) visit(times.dep[start + i] + run.shift, run.index, i);
+      }
+    };
+    const byDepth = [...runs].sort((a, b) => a.depth - b.depth || a.index - b.index);
+    each((dep) => { this.length++; first = Math.min(first, dep); last = Math.max(last, dep); });
+    this.dep = new Int32Array(this.length);
+    this.run = new Uint32Array(this.length);
+    this.row = new Uint16Array(this.length);
+    if (this.length === 0) return;
+    // Count the rides of every second, then put each one in its place.
+    const next = new Uint32Array(last - first + 2);
+    each((dep) => { next[dep - first + 1]++; });
+    for (let n = 1; n < next.length; n++) next[n] += next[n - 1];
+    each((dep, run, i) => {
+      const n = next[dep - first]++;
+      this.dep[n] = dep;
+      this.run[n] = run;
+      this.row[n] = i;
+    });
   }
 
   departure(n) {
-    return this.dep[this.order[n]];
+    return this.dep[n];
   }
 
   at(n) {
-    const h = this.order[n];
-    return { run: this.run[h], i: this.i[h], first: this.i[h] === 0, from: this.from[h], to: this.to[h],
-      dep: this.dep[h], arr: this.arr[h], board: this.board[h] === 1, alight: this.alight[h] === 1 };
+    const run = this.run[n];
+    const i = this.row[n];
+    const { trip: { start, times }, shift } = this.runs[run];
+    const row = start + i;
+    return { run, i, first: i === 0, from: times.stop[row], to: times.stop[row + 1], dep: this.dep[n],
+      arr: times.arr[row + 1] + shift, board: times.noBoard[row] === 0, alight: times.noAlight[row + 1] === 0 };
   }
 }
 
@@ -127,28 +149,31 @@ export class Oracle {
     const { feed } = this;
     const zero = serviceOrigin(date, feed.zone);
     const runs = [];
-    for (let day = -2; day <= 3; day++) {
-      const serviceDate = addDays(date, day);
+    for (const serviceDate of datesAround(date)) {
       const shift = serviceOrigin(serviceDate, feed.zone) - zero;
       const blocks = new Map();
+      const active = new Map();
       for (const trip of feed.trips.values()) {
-        if (trip.rows.length < 2 || !feed.active(trip.service, serviceDate)) continue;
-        const last = trip.rows[trip.rows.length - 1];
-        for (const start of trip.starts?.keys() ?? [trip.rows[0].dep]) {
-          const moved = shift + start - trip.rows[0].dep;
-          if (last.arr + moved < EARLIEST_START_SECS) continue;
+        if (!active.has(trip.service)) active.set(trip.service, feed.active(trip.service, serviceDate));
+        if (trip.count < 2 || !active.get(trip.service)) continue;
+        const leaves = trip.times.dep[trip.start];
+        const arrives = trip.times.arr[trip.start + trip.count - 1];
+        for (const start of trip.starts?.keys() ?? [leaves]) {
+          const moved = shift + start - leaves;
+          if (arrives + moved < EARLIEST_START_SECS) continue;
           runs.push({ trip, shift: moved, serviceDate, before: -1, depth: 0, index: runs.length });
         }
         // Which of its repeated vehicles would continue is not published. Such
         // a trip still stands between its neighbours in the block.
-        if (trip.block && last.arr + shift >= EARLIEST_START_SECS) {
+        if (trip.block && arrives + shift >= EARLIEST_START_SECS) {
           const run = trip.starts ? { trip, index: -1 } : runs.at(-1);
           if (!blocks.has(trip.block)) blocks.set(trip.block, []);
           blocks.get(trip.block).push(run);
         }
       }
       for (const members of blocks.values()) {
-        members.sort((a, b) => a.trip.rows[0].dep - b.trip.rows[0].dep || a.index - b.index);
+        const leaves = ({ trip }) => trip.times.dep[trip.start];
+        members.sort((a, b) => leaves(a) - leaves(b) || a.index - b.index);
         for (let i = 1; i < members.length; i++) {
           const from = members[i - 1].trip.rows.at(-1);
           const to = members[i].trip.rows[0];
@@ -163,17 +188,7 @@ export class Oracle {
         }
       }
     }
-    const hops = new Hops(runs.reduce((n, run) => n + run.trip.rows.length - 1, 0));
-    for (const run of runs) {
-      const { rows } = run.trip;
-      for (let i = 0; i + 1 < rows.length; i++) {
-        hops.add({ run: run.index, depth: run.depth, i,
-          from: this.stopIndex.get(rows[i].stop), to: this.stopIndex.get(rows[i + 1].stop),
-          dep: rows[i].dep + run.shift, arr: rows[i + 1].arr + run.shift,
-          board: Number(!rows[i].noBoard), alight: Number(!rows[i + 1].noAlight) });
-      }
-    }
-    hops.sort();
+    const hops = new Hops(runs);
     this.built = { date, runs, hops };
     return this.built;
   }
@@ -492,6 +507,7 @@ export class Oracle {
       }
       const trip = this.feed.trips.get(leg.tripId);
       if (!trip) { problems.push(`${where}: unknown trip ${leg.tripId}`); break; }
+      const { rows } = trip;
       if (trip.route !== leg.routeId) problems.push(`${where}: trip ${trip.id} is not on route ${leg.routeId}`);
       if (wheelchair && trip.noWheelchair) problems.push(`${where}: the vehicle takes no wheelchair`);
       for (const id of [...(leg.inSeat ? [] : [leg.fromStopId]), ...(journey.legs[n + 1]?.inSeat ? [] : [leg.toStopId])]) {
@@ -499,14 +515,14 @@ export class Oracle {
       }
       // Repeated stops are normal on loops, so match a row pair by its times.
       let found = null;
-      for (let offset = -2; offset <= 3 && !found; offset++) {
-        const serviceDate = addDays(query.date, offset);
+      for (const serviceDate of datesAround(query.date)) {
+        if (found) break;
         const shift = serviceOrigin(serviceDate, this.feed.zone) - zero;
         if (!this.feed.active(trip.service, serviceDate)) continue;
-        for (const start of trip.starts?.keys() ?? [trip.rows[0].dep]) {
-          const moved = shift + start - trip.rows[0].dep;
-          const i = trip.rows.findIndex((r) => r.stop === leg.fromStopId && r.dep + moved === leg.departSecs);
-          const j = trip.rows.findIndex((r, k) => k > i && r.stop === leg.toStopId && r.arr + moved === leg.arriveSecs);
+        for (const start of trip.starts?.keys() ?? [rows[0].dep]) {
+          const moved = shift + start - rows[0].dep;
+          const i = rows.findIndex((r) => r.stop === leg.fromStopId && r.dep + moved === leg.departSecs);
+          const j = rows.findIndex((r, k) => k > i && r.stop === leg.toStopId && r.arr + moved === leg.arriveSecs);
           if (i >= 0 && j >= 0) { found = { i, j, serviceDate, approximate: trip.starts?.get(start) === true }; break; }
         }
       }
@@ -522,7 +538,7 @@ export class Oracle {
         }
       } else {
         transfers++;
-        if (trip.rows[found.i].noBoard) problems.push(`${where}: no boarding at ${leg.fromStopId}`);
+        if (rows[found.i].noBoard) problems.push(`${where}: no boarding at ${leg.fromStopId}`);
         if (at === null) {
           const entry = query.entryStops.filter((e) => e.stopId === leg.fromStopId);
           if (!entry.some((e) => query.departureSecs + e.walkSecs <= leg.departSecs)) problems.push(`${where}: boards before the rider can reach the stop`);
@@ -534,7 +550,7 @@ export class Oracle {
           if (at.time + need > leg.departSecs) problems.push(`${where}: change needs ${need} s, has ${leg.departSecs - at.time} s`);
         }
       }
-      if (trip.rows[found.j].noAlight && !next?.inSeat) problems.push(`${where}: no alighting at ${leg.toStopId}`);
+      if (rows[found.j].noAlight && !next?.inSeat) problems.push(`${where}: no alighting at ${leg.toStopId}`);
       at = { stop: leg.toStopId, time: leg.arriveSecs };
       day = found.serviceDate;
       walked = null;
