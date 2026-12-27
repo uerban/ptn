@@ -70,6 +70,8 @@ struct Net {
     origins: Option<Vec<i64>>,
     /// Packed `0xFA` bytes, one per stop_time in trip/row order; empty = regular.
     boarding: Vec<u8>,
+    /// Stops without wheelchair boarding.
+    closed: Vec<u32>,
 }
 
 impl Net {
@@ -87,6 +89,7 @@ impl Net {
             strip: false,
             origins: None,
             boarding: Vec::new(),
+            closed: Vec::new(),
         }
     }
 
@@ -175,7 +178,7 @@ impl Net {
             .clone()
             .unwrap_or_else(|| utc_origins(START, DAYS as usize, 0));
         let blocks: Vec<Option<&str>> = self.trips.iter().map(|t| t.block).collect();
-        build_v2_ptb(&V2Feed {
+        let mut bytes = build_v2_ptb(&V2Feed {
             base: V1Feed {
                 stops: &stops,
                 routes: &routes,
@@ -199,7 +202,11 @@ impl Net {
             frequencies: &self.freqs,
             quarantined_frequency_trips: &self.quarantine,
             strip_carry: self.strip,
-        })
+        });
+        for &stop in &self.closed {
+            crate::engine::testkit::set_stop_wheelchair(&mut bytes, stop as usize, 2);
+        }
+        bytes
     }
 
     fn ptft_table(&self) -> Option<Transfers> {
@@ -1604,6 +1611,14 @@ fn with_oracle<R>(net: &Net, q: &Query, f: impl FnOnce(&mut Oracle<'_>) -> R) ->
                 if !reader.service_active_on(rt.service_idx, ymd) {
                     continue;
                 }
+                // No boarding or alighting there; walking past is fine.
+                let open = |p: usize| {
+                    !matches!(q.mobility, Mobility::Wheelchair)
+                        || reader
+                            .stop_wheelchair_boarding(route.stop_ids[p] as usize)
+                            .unwrap()
+                            != 2
+                };
                 for &sh in &shifts {
                     let evs = served
                         .iter()
@@ -1611,8 +1626,8 @@ fn with_oracle<R>(net: &Net, q: &Query, f: impl FnOnce(&mut Oracle<'_>) -> R) ->
                             stop: route.stop_ids[p],
                             arr: shift[d] + sh + alight_secs_at(&reader, rt, p).unwrap(),
                             dep: shift[d] + sh + dep_secs_at(&reader, rt, p).unwrap(),
-                            pick: !pickup_forbidden_at(&reader, rt, p),
-                            drop: !drop_off_forbidden_at(&reader, rt, p),
+                            pick: open(p) && !pickup_forbidden_at(&reader, rt, p),
+                            drop: open(p) && !drop_off_forbidden_at(&reader, rt, p),
                         })
                         .collect();
                     insts.push(OInst {

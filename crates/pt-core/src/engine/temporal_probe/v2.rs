@@ -762,9 +762,6 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static, S: Strategy> Search<'_, B, S> {
         else {
             return Ok(());
         };
-        if inaccessible(self.reader, self.query, stop)? {
-            return Ok(());
-        }
         let witness = self.witness(state.id);
         insert_point(
             &mut self.points,

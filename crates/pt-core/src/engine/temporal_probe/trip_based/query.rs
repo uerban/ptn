@@ -11,7 +11,7 @@ use crate::engine::consts::{rescale_walk_secs, RAPTOR_MAX_ROUNDS};
 use crate::engine::temporal_probe::events::EntryEventEnumerationError;
 use crate::engine::temporal_probe::r3::*;
 use crate::engine::temporal_probe::round::increment;
-use crate::engine::temporal_probe::v2::{entry_events, inaccessible, insert_point};
+use crate::engine::temporal_probe::v2::{entry_events, insert_point};
 use crate::engine::v2::time;
 use crate::{EngineError, Index, Query, Reader, Transfers};
 use alloc::collections::{BTreeMap, VecDeque};
@@ -271,9 +271,6 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Search<'_, B> {
         else {
             return Ok(());
         };
-        if inaccessible(self.reader, self.request.query, stop)? {
-            return Ok(());
-        }
         let witness = self.witness(segment, event);
         insert_point(
             &mut self.points,

@@ -125,6 +125,7 @@ fn latest_scan_matches_the_reference_oracle_and_selector_on_generated_networks()
         q.exit_stops[0].walk_secs = rng.below(60) as u32;
         if rng.chance(30) {
             q.mobility = Mobility::Wheelchair;
+            net.closed = (0..rng.below(3)).map(|_| rng.below(5) as u32).collect();
         }
         vary_walk_settings(&mut rng, &mut q);
         let window = 68_000..(70_000 + rng.below(4_000) as i64);
@@ -476,4 +477,29 @@ fn latest_scan_declines_the_committed_fixture_for_its_transfer_rules() {
         owner.latest_departure(&q, 21_600..36_001, 36_000),
         Err(LatestScanError::Unsupported("explicit transfer rules"))
     );
+}
+
+#[test]
+fn a_wheelchair_rider_passes_a_closed_exit_stop_on_foot_but_cannot_alight_there() {
+    // 0 -> 1 by bus, 1 -> 2 on foot; 2 is the exit and has no wheelchair boarding.
+    let mut net = Net::new(3, 1);
+    net.trip(0, &[(0, 1000), (1, 1100), (2, 1200)]);
+    net.ptft.push((1, 2, 300));
+    net.closed = vec![2];
+    let mut q = query(0, 2, 900, 2);
+    q.walk_speed_mm_s = core::num::NonZeroU32::new(1_250);
+    for (mobility, arrival) in [(Mobility::Default, 1_200), (Mobility::Wheelchair, 1_400)] {
+        q.mobility = mobility;
+        for mode in MODES {
+            for (deadline, latest) in [(arrival, Some(1_000)), (arrival - 1, None)] {
+                let mut owner = DeadlineSession::new_with_immutable_binding(
+                    Reader::from_bytes(net.bytes()).unwrap(),
+                    mode,
+                    net.ptft_table(),
+                )
+                .unwrap();
+                assert_scan_certifies(&mut owner, &q, 900..1_101, deadline, latest);
+            }
+        }
+    }
 }
