@@ -87,14 +87,14 @@ export function compareArriveBy(oracle, arriveBy, query, deadline) {
 }
 
 /** Plan a journey, invent live times for its trips, and compare what the app shows. */
-export function compareLive(plan, overlay, query, updatesFor, now = 1_800_000_000_000) {
+export function compareLive(oracle, plan, overlay, query, updatesFor, now = 1_800_000_000_000) {
   const journeys = plan(query);
   const updates = updatesFor(journeys, now);
   const began = performance.now();
   const shown = journeys.map((j) => overlay(query, j, updates, now));
   const ms = performance.now() - began;
   const problems = journeys.flatMap((journey, i) => {
-    const expected = liveJourney(query, journey, updates, now);
+    const expected = liveJourney(query, journey, updates, now, (from, to, walk) => oracle.need(from, to, walk, query.minTransferSecs));
     const found = shown[i] && { cancelled: shown[i].cancelled === true, missed: shown[i].timingUnreliable === true,
       times: shown[i].legs.map((l) => [l.departSecs, l.arriveSecs]), arrival: shown[i].arrivalSecs };
     return JSON.stringify(found) === JSON.stringify(expected) ? []
@@ -106,6 +106,8 @@ export function compareLive(plan, overlay, query, updatesFor, now = 1_800_000_00
 async function work({ options, days, seed, jobs, shard }) {
   const bundle = readFileSync(options.bundle);
   const transfers = readFileSync(options.transfers);
+  // Before the timetable is in memory: both are large.
+  const overlay = options.realtime > 0 ? await liveOverlay(bundle) : null;
   const feed = loadGtfs(options.gtfs, options.timezone);
   const oracle = new Oracle(feed, loadTransfers(transfers));
   const scenario = scenarios(feed.stops, days, seed);
@@ -118,15 +120,13 @@ async function work({ options, days, seed, jobs, shard }) {
       parentPort.postMessage({ kind, n, rider: s.rider, time: s.time, day: s.day, km: s.km, ...compare(s.query) });
     }
   };
+  const plan = options.forward > 0 || options.realtime > 0 ? await forwardEngine(bundle, transfers, options.engine) : null;
   if (options.forward > 0) {
-    const plan = await forwardEngine(bundle, transfers, options.engine);
     await run("forward", options.forward, (q) => compareForward(oracle, plan, q));
   }
   if (options.realtime > 0) {
-    const plan = await forwardEngine(bundle, transfers, options.engine);
-    const overlay = await liveOverlay();
     let n = seed * 1_000_003 + Math.floor(options.realtime * shard / jobs);
-    await run("realtime", options.realtime, (q) => compareLive(plan, overlay, q, (js, now) => randomUpdates(js, n++, now)));
+    await run("realtime", options.realtime, (q) => compareLive(oracle, plan, overlay, q, (js, now) => randomUpdates(js, n++, now)));
   }
   if (options["arrive-by"] > 0) {
     const arriveBy = await arriveByEngine(bundle, transfers, options["arrive-by-engine"]);

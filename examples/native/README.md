@@ -215,17 +215,19 @@ check them against your distribution and paths before relying on them.
 
 Every refresh compares the search engine with a second, independent planner
 before it publishes a new timetable. It first builds the timetable in a scratch
-directory and runs 1,000 door-to-door searches on it. If any answer differs, the
+directory and runs 1,000 door-to-door searches on it, and 200 more with invented
+delays and cancellations. If any answer differs, the
 refresh exits nonzero, the serving generation stays, and
 `search-check-report.json` in the state directory lists the differences. A
 timetable that already passed is not searched again.
 
 This needs Node.js 22 or newer and `unzip` on `PATH`; the container image has
-both. Only leave-now searches are checked. Some `transfers.txt` rules and very
+both. Arrive-by searches are not checked. Some `transfers.txt` rules and very
 large feeds are not supported, see `tools/search-oracle/README.md`.
 Where the check cannot run, or the host has less than 4 GB of memory, the refresh
 logs why and publishes. For Vilnius the default check uses about 1 GB and takes
-one to two minutes on a desktop. Each new timetable is also built twice.
+one to two minutes on a desktop, for Oslo about 2 GB
+and twelve minutes. Each new timetable is also built twice.
 
 Set `"searchCheck": true` to stop the refresh when the check cannot run. That
 mode runs up to four searches at once and needs about 3 GB for Vilnius. Set it to

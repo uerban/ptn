@@ -4,10 +4,10 @@
 // the app's own owner, with the stages the app requests, so the reverse scans
 // and narrowed windows are exercised too.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { doorWalks } from "./live.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -39,15 +39,24 @@ const STAGES = [
   { goal: "closest-arrival", latestStage: "full-window", walkingTransferBounds: false },
 ];
 
-/** Import some of the app's own modules. Needs installed frontend dependencies. */
-async function appService(paths) {
+/** Bundle some of the app's own modules for Node.js. Needs installed frontend dependencies. */
+async function bundleApp(source) {
   const vite = createRequire(join(ROOT, "packages/frontend/package.json")).resolve("vite/package.json");
   const { build } = createRequire(vite)("esbuild");
   const { outputFiles } = await build({ bundle: true, write: false, platform: "node", format: "esm",
-    define: { "import.meta.env": "{}" },
-    stdin: { contents: paths.map((path) => `export * from "./${path}";`).join("\n"), resolveDir: join(ROOT, "packages/frontend/src") } });
-  return fromSource(outputFiles[0].text);
+    define: { "import.meta.env": "{}" }, stdin: { contents: source, resolveDir: join(ROOT, "packages/frontend/src") } });
+  return outputFiles[0].text;
 }
+const appService = async (paths) => fromSource(await bundleApp(paths.map((path) => `export * from "./${path}";`).join("\n")));
+
+/** The overlay with everything it needs, as one file. A release ships it, as it has no frontend sources. */
+export const LIVE_APP = join(dirname(fileURLToPath(import.meta.url)), "live-app.mjs");
+export const bundleLiveApp = () => bundleApp(`
+  export { applyRtOverlay } from "./services/rtOverlay.ts";
+  export { effectiveTransferFloor } from "./services/effectiveTransferRule.ts";
+  export { hydrate, rawFromBundle } from "./services/raptorIndex.ts";
+  export { loadPtb, ptbBundleToWire } from "@pt/shared/ptb";
+`);
 
 /** The app's own store of live times, fed with the bytes a host serves. */
 export async function liveStore(now) {
@@ -62,9 +71,17 @@ export async function liveStore(now) {
   };
 }
 
-/** The app's realtime overlay for one journey, or null when it is not offered. */
-export async function liveOverlay() {
-  const { applyRtOverlay } = await appService(["services/rtOverlay.ts"]);
+/** The app's realtime overlay for one journey of `bundle`, or null when it is not offered. */
+export async function liveOverlay(bundle) {
+  const source = existsSync(join(ROOT, "packages/frontend/node_modules"));
+  const { applyRtOverlay, effectiveTransferFloor, hydrate, rawFromBundle, loadPtb, ptbBundleToWire } =
+    source ? await fromSource(await bundleLiveApp()) : await import(pathToFileURL(LIVE_APP).href);
+  // The app reads the feed's transfer rules from the bundle. Its rides are not
+  // needed here and would take a large city's whole memory, so leave them out.
+  const ptb = loadPtb(bundle);
+  const none = { routeTripsOffsets: ptb.routeTripsOffsets.map(() => 0), tripStarts: ptb.tripStarts.map(() => 0) };
+  const { transferRecords } = rawFromBundle(ptbBundleToWire({ ...ptb, ...none }));
+  const rules = hydrate({ routeRecords: [], serviceRecords: [], stopRecords: [], transferRecords });
   return (query, journey, updates, now) => {
     const { access, exit } = doorWalks(query, journey);
     const arrivalSecs = journey.legs.at(-1).arriveSecs + exit;
@@ -72,7 +89,8 @@ export async function liveOverlay() {
     Date.now = () => now;
     try {
       return applyRtOverlay([{ ...journey, departureSecs: query.departureSecs, sourceWalkSecs: access, destWalkSecs: exit,
-        arrivalSecs, totalSecs: arrivalSecs - query.departureSecs }], (tripId) => updates.get(tripId) ?? null, query.minTransferSecs)[0] ?? null;
+        arrivalSecs, totalSecs: arrivalSecs - query.departureSecs }], (tripId) => updates.get(tripId) ?? null, query.minTransferSecs,
+      (from, to) => effectiveTransferFloor(rules, from, to, query.minTransferSecs ?? 120))[0] ?? null;
     } finally {
       Date.now = clock;
     }

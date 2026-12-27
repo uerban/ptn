@@ -9,6 +9,9 @@ dev-dist/
 *.log
 coverage/
 
+# The app's live-time code for the search check (tools/search-oracle/build-live-app.mjs)
+tools/search-oracle/live-app.mjs
+
 # Local data (GTFS datasets, etc.)
 data/
 

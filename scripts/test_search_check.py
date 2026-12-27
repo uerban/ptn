@@ -126,6 +126,15 @@ class SearchCheckCase(unittest.TestCase):
         self.assertEqual(command[command.index("--forward") + 1], "50")
         self.assertEqual(command[command.index("--gtfs") + 1], "feed.zip")
 
+    def test_live_times_are_checked_where_the_app_code_is_present(self):
+        root = self.state / "archive"
+        (root / "tools/search-oracle").mkdir(parents=True)
+        with patch.object(search_check, "ROOT", root):
+            self.check()
+            (root / "tools/search-oracle/live-app.mjs").write_text("app")
+            self.check()
+        self.assertEqual([command[command.index("--realtime") + 1] for command in self.commands], ["0", "10"])
+
     def test_a_skipped_build_is_refused(self):
         self.republish = lambda root: None
         with self.assertRaisesRegex(ValueError, "built no timetable"):

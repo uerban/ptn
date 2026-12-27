@@ -170,6 +170,13 @@ describe("repeating trips and transfer rules", () => {
     assert.equal(oracle.arriveBy(toZ(), at(7), at(9)).closest, at(8, 20));
   });
 
+  test("a late ride does not break a change to a trip that waits", () => {
+    const change = { transfers: 1, legs: [first, ride("same", "b", "z", at(8, 11), at(8, 20))] };
+    const late = new Map([["in", { delaySeconds: 60, cancelled: false }]]);
+    const missed = (oracle) => liveJourney(toZ(), change, late, 0, (from, to, walk) => oracle.need(from, to, walk)).missed;
+    assert.deepEqual([missed(city({})), missed(city(rules("b,b,in,same,1,")))], [true, false]);
+  });
+
   test("a rider is not aboard before the stop where they got on", () => {
     // Everything but the ends happens at 8:10: `same` passes d before the rider can board it at b.
     const oracle = city({ ...rules("b,b,in,same,1,"), "stop_times.txt": "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
@@ -274,7 +281,7 @@ describe("the comparison notices a wrong engine", () => {
 const installed = existsSync(new URL("../../packages/frontend/node_modules/vite", import.meta.url));
 describe("live times", { skip: !installed && "install the frontend dependencies" }, () => {
   let overlay;
-  before(async () => { overlay = await liveOverlay(); });
+  before(async () => { overlay = await liveOverlay(bundle); });
 
   test("matches for every pair of stops", (t) => {
     const stops = Object.keys(STOPS);
@@ -289,7 +296,7 @@ describe("live times", { skip: !installed && "install the frontend dependencies"
           seen[!live ? "withdrawn" : live.timingUnreliable ? "missed" : live.cancelled ? "cancelled" : "offered"]++;
           return live;
         };
-        const { problems } = compareLive(plan, counting, query, (js, now) => randomUpdates(js, n, now));
+        const { problems } = compareLive(oracle, plan, counting, query, (js, now) => randomUpdates(js, n, now));
         assert.deepEqual(problems, [], JSON.stringify({ query, n }));
         n++;
       }
@@ -314,8 +321,8 @@ describe("live times", { skip: !installed && "install the frontend dependencies"
       const live = overlay(q, journey, ...rest);
       return { ...live, legs: live.legs.map((l, i) => (l.type === "walk" ? journey.legs[i] : l)) };
     };
-    assert.deepEqual(compareLive(plan, overlay, query, late).problems, []);
-    assert.match(compareLive(plan, wrong, query, late).problems.join(), /shows .* expected/);
+    assert.deepEqual(compareLive(oracle, plan, overlay, query, late).problems, []);
+    assert.match(compareLive(oracle, plan, wrong, query, late).problems.join(), /shows .* expected/);
   });
 });
 

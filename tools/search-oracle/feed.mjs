@@ -14,7 +14,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { forwardEngine, liveOverlay, liveStore } from "./engines.mjs";
-import { addDays, loadGtfs, serviceOrigin } from "./gtfs.mjs";
+import { addDays, loadGtfs, loadTransfers, serviceOrigin } from "./gtfs.mjs";
+import { Oracle } from "./oracle.mjs";
 import { compareLive } from "./run.mjs";
 import { meters, random, RIDERS } from "./scenarios.mjs";
 
@@ -153,9 +154,12 @@ async function main() {
   const held = store.updates();
   const { problems, unknown } = compareUpdates(published, held, feed.trips);
 
+  const bundle = readFileSync(values.bundle);
+  const transfers = readFileSync(values.transfers);
   // Judge journeys by the operator's own numbers, not by what the host passed on.
-  const plan = await forwardEngine(readFileSync(values.bundle), readFileSync(values.transfers), values.engine);
-  const overlay = await liveOverlay();
+  const plan = await forwardEngine(bundle, transfers, values.engine);
+  const overlay = await liveOverlay(bundle);
+  const oracle = new Oracle(feed, loadTransfers(transfers));
   const places = [...feed.stops.values()].filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lon));
   const clock = cityClock(published.timestamp, values.timezone);
   const rnd = random(Number(values.seed));
@@ -170,7 +174,7 @@ async function main() {
       });
     };
     const query = { ...pace, date: clock.date, departureSecs: clock.secs + Math.floor(rnd() * 1800), entryStops: near(), exitStops: near() };
-    const result = compareLive(plan, (q, journey, _published, at) => {
+    const result = compareLive(oracle, plan, (q, journey, _published, at) => {
       const live = overlay(q, journey, held, at);
       if (journey.legs.some((l) => published.updates.has(l.tripId))) totals.journeysWithLiveTimes++;
       totals[!live ? "withdrawn" : live.timingUnreliable ? "missed" : live.cancelled ? "cancelled" : "offered"]++;

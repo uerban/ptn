@@ -23,7 +23,7 @@ TRANSIT_DOCS = (
     "transit-pack-publication.md", "transit-pack-validation.md",
 )
 SEARCH_CHECK = {
-    "tools/search-oracle": ("README.md", "engines.mjs", "gtfs.mjs", "live.mjs", "oracle.mjs", "run.mjs", "scenarios.mjs"),
+    "tools/search-oracle": ("README.md", "engines.mjs", "gtfs.mjs", "live-app.mjs", "live.mjs", "oracle.mjs", "run.mjs", "scenarios.mjs"),
     "crates/pt-wasm/pkg-web": ("pt_wasm.js", "pt_wasm_bg.wasm"),
 }
 PLATFORMS = {
