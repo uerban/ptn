@@ -35,8 +35,8 @@ Feeds may also use these two files:
   waits, so only the walk counts. Rows that only recommend a transfer point
   (type 0, no minimum time, no trip or route) are ignored.
 
-The loader refuses every other transfer rule, rules for a whole station, and a
-`stop_times.txt` over 512 MB (Paris).
+The loader refuses every other transfer rule, rules for a whole station, stop
+times left blank, and a `stop_times.txt` over 512 MB. Paris has both of the last two.
 
 A stop without wheelchair boarding is no place to get on or off, but a
 wheelchair rider may pass it on foot.
@@ -89,6 +89,10 @@ every named service day. `--seed` repeats a run, and each difference is printed
 with its number. The command exits 1 when any answer differs. A search that the
 engine gives up on at its work limit is listed and counted as refused, not as a
 difference; so far only closest arrival does this, on some cross-city trips.
+
+`--minutes 30` stops starting searches after that time and reports how many it
+made. One job takes about 0.7 GB for Warsaw and 1.1 GB for Oslo, much of it the engine
+itself; every further job (`--jobs`) takes as much again.
 
 Times in the report are for a loaded machine running many searches at once. Do
 not quote them as search latency. Keep feeds and reports out of the repository

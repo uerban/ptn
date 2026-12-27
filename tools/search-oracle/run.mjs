@@ -4,7 +4,7 @@
 //   node tools/search-oracle/run.mjs --gtfs feed.zip --bundle bundle.ptb \
 //     --transfers transfers.bin --timezone Europe/Vilnius --first-day 20261116 \
 //     [--forward 2000] [--arrive-by 200] [--realtime 0] [--day name=YYYYMMDD]... \
-//     [--seed 1] [--jobs 8] [--out report.json]
+//     [--seed 1] [--jobs 8] [--minutes 30] [--out report.json]
 //
 //   node tools/search-oracle/run.mjs --gtfs feed.zip --can-read
 // A city with several feeds: repeat --gtfs.
@@ -19,7 +19,7 @@ import { parseArgs } from "node:util";
 import { arriveByEngine, forwardEngine, liveOverlay } from "./engines.mjs";
 import { loadGtfs, loadTransfers, requireSupported } from "./gtfs.mjs";
 import { liveJourney, randomUpdates } from "./live.mjs";
-import { arrival, Oracle } from "./oracle.mjs";
+import { arrival, datesAround, Oracle } from "./oracle.mjs";
 import { scenarios, serviceDays } from "./scenarios.mjs";
 
 /** The app searches the four hours before the chosen time. */
@@ -104,18 +104,25 @@ export function compareLive(oracle, plan, overlay, query, updatesFor, now = 1_80
 }
 
 async function work({ options, days, seed, jobs, shard }) {
+  const began = performance.now();
   const bundle = readFileSync(options.bundle);
   const transfers = readFileSync(options.transfers);
   // Before the timetable is in memory: both are large.
   const overlay = options.realtime > 0 ? await liveOverlay(bundle) : null;
-  const feed = loadGtfs(options.gtfs, options.timezone);
+  const feed = await loadGtfs(options.gtfs, options.timezone, Object.values(days).flatMap(datesAround));
   const oracle = new Oracle(feed, loadTransfers(transfers));
   const scenario = scenarios(feed.stops, days, seed);
+  const total = options.forward + options.realtime + options["arrive-by"];
+  let share = 0;
   const run = async (kind, count, compare) => {
+    // With a time limit, each kind of search gets its part of the time.
+    share += count / total;
+    const stop = options.minutes === undefined ? Infinity : began + Number(options.minutes) * 60_000 * share;
     // Neighbouring numbers share a service day, so give each job a contiguous block.
     const from = Math.floor(count * shard / jobs);
     const to = Math.floor(count * (shard + 1) / jobs);
     for (let n = from; n < to; n++) {
+      if (n > from && performance.now() > stop) break;
       const s = scenario(n);
       parentPort.postMessage({ kind, n, rider: s.rider, time: s.time, day: s.day, km: s.km, ...compare(s.query) });
     }
@@ -153,9 +160,9 @@ async function main() {
     timezone: { type: "string" }, "first-day": { type: "string" }, day: { type: "string", multiple: true, default: [] },
     forward: { type: "string", default: "2000" }, "arrive-by": { type: "string", default: "200" }, realtime: { type: "string", default: "0" },
     engine: { type: "string" }, "arrive-by-engine": { type: "string" },
-    seed: { type: "string", default: "1" }, jobs: { type: "string" }, out: { type: "string" }, "can-read": { type: "boolean" } } });
+    seed: { type: "string", default: "1" }, jobs: { type: "string" }, minutes: { type: "string" }, out: { type: "string" }, "can-read": { type: "boolean" } } });
   if (values.gtfs && values["can-read"]) {
-    requireSupported(values.gtfs);
+    await requireSupported(values.gtfs);
     return;
   }
   for (const name of ["gtfs", "bundle", "transfers", "timezone", "first-day"]) {
@@ -163,6 +170,7 @@ async function main() {
   }
   const options = { ...values, forward: Number(values.forward), realtime: Number(values.realtime), "arrive-by": Number(values["arrive-by"]) };
   const days = { ...serviceDays(values["first-day"]), ...Object.fromEntries(values.day.map((d) => d.split("="))) };
+  if (values.minutes !== undefined && !(Number(values.minutes) > 0)) throw new Error("--minutes must be above 0");
   const jobs = Number(values.jobs ?? Math.max(1, availableParallelism() - 2));
   const seed = Number(values.seed);
   const rows = [];

@@ -14,7 +14,7 @@ import { after, before, describe, test } from "node:test";
 import { STOPS, TIMEZONE, transferTable, writeGtfs } from "../../packages/frontend/e2e/fixtures/scenario-city.mjs";
 import { arriveByEngine, DEFAULT_ARRIVE_BY, forwardEngine, liveOverlay, liveStore } from "./engines.mjs";
 import { compareUpdates, readTripUpdates, resolveTimes } from "./feed.mjs";
-import { loadGtfs, loadTransfers, parseCsv, serviceOrigin } from "./gtfs.mjs";
+import { CsvReader, loadGtfs, loadTransfers, serviceOrigin } from "./gtfs.mjs";
 import { arrival, Oracle } from "./oracle.mjs";
 import { FRESH_MS, liveJourney, randomUpdates } from "./live.mjs";
 import { compareArriveBy, compareForward, compareLive } from "./run.mjs";
@@ -30,39 +30,45 @@ let plan;
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "search-oracle-"));
   writeGtfs(dir);
-  oracle = new Oracle(loadGtfs(dir, TIMEZONE), loadTransfers(transferTable()));
+  oracle = new Oracle(await loadGtfs(dir, TIMEZONE), loadTransfers(transferTable()));
   plan = await forwardEngine(bundle, transferTable());
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("oracle inputs", () => {
   test("reads quoted fields, blank lines and a byte order mark", () => {
-    assert.deepEqual([...parseCsv('\ufeffa,b\r\n"x, ""y""",2\n\n')], [["a", "b"], ['x, "y"', "2"]]);
+    const text = '\ufeffa,b\r\n"x, ""y""",2\n\n"",""\n3,4';
+    // In one piece, and cut at every place.
+    for (let cut = 0; cut <= text.length; cut++) {
+      const csv = new CsvReader();
+      const rows = [text.slice(0, cut), text.slice(cut)].flatMap((piece) => [...csv.read(piece)]);
+      assert.deepEqual([...rows, ...csv.end()], [["a", "b"], ['x, "y"', "2"], ["", ""], ["3", "4"]], `cut at ${cut}`);
+    }
   });
 
-  test("reads the transfer rules it models and refuses the others", () => {
+  test("reads the transfer rules it models and refuses the others", async () => {
     const feed = mkdtempSync(join(tmpdir(), "search-oracle-"));
     const header = "from_stop_id,to_stop_id,from_route_id,to_route_id,from_trip_id,to_trip_id,transfer_type,min_transfer_time\n";
     const load = (row) => {
       writeFileSync(join(feed, "transfers.txt"), header + row + "\n");
-      return () => loadGtfs(feed, TIMEZONE);
+      return loadGtfs(feed, TIMEZONE);
     };
     try {
       writeGtfs(feed);
-      assert.doesNotThrow(load("bridge,gate,,,,,0,"));
-      assert.doesNotThrow(load("bridge,gate,,,,,,"));
-      assert.equal(load("bridge,gate,,,,,2,300")().rules.stops.get("bridge|gate").secs, 300);
-      assert.doesNotThrow(load("bridge,gate,,,no-such-trip,nor-this,1,"));
+      await load("bridge,gate,,,,,0,");
+      await load("bridge,gate,,,,,,");
+      assert.equal((await load("bridge,gate,,,,,2,300")).rules.stops.get("bridge|gate").secs, 300);
+      await load("bridge,gate,,,no-such-trip,nor-this,1,");
       for (const row of ["bridge,gate,,,,,1,", "bridge,gate,,,,,2,", "bridge,gate,r,,,,2,300", "bridge,gate,,,a,b,1,60", "bridge,gate,,,,,3,", "bridge,gate,,,a,b,4,",
         "bridge,gate,,,,,0,300", "bridge,gate,r,,,,0,", "bridge,gate,,,,t,0,"]) {
-        assert.throws(load(row), /does not model transfers.txt rules/, row);
+        await assert.rejects(load(row), /does not model transfers.txt rules/, row);
       }
     } finally {
       rmSync(feed, { recursive: true, force: true });
     }
   });
 
-  test("reads several feeds as one city and refuses a shared ID", () => {
+  test("reads several feeds as one city and refuses a shared ID", async () => {
     const other = mkdtempSync(join(tmpdir(), "search-oracle-"));
     const write = (prefix) => {
       const p = (id) => prefix + id;
@@ -77,13 +83,13 @@ describe("oracle inputs", () => {
     };
     try {
       write("metro:");
-      const alone = loadGtfs(dir, TIMEZONE);
-      const both = loadGtfs([dir, other], TIMEZONE);
+      const alone = await loadGtfs(dir, TIMEZONE);
+      const both = await loadGtfs([dir, other], TIMEZONE);
       assert.equal(both.stops.size, alone.stops.size + 2);
       assert.equal(both.trips.size, alone.trips.size + 1);
       assert.equal(both.trips.get("metro:t").rows.length, 2);
       assert.equal(both.active("metro:s", "20261222"), true);
-      assert.throws(() => loadGtfs([other, other], TIMEZONE), /stop metro:a is listed twice/);
+      await assert.rejects(loadGtfs([other, other], TIMEZONE), /stop metro:a is listed twice/);
     } finally {
       rmSync(other, { recursive: true, force: true });
     }
@@ -119,7 +125,7 @@ describe("what the oracle expects of a rider's day", () => {
 
 describe("repeating trips and transfer rules", () => {
   /** `in` reaches b at 8:10. Beside it stop c, a walk away, and stop d, with no known walk. */
-  const city = (files, walk = 90) => {
+  const city = async (files, walk = 90, dates = null) => {
     const feed = mkdtempSync(join(tmpdir(), "search-oracle-"));
     const rides = { in: ["a 08:00", "b 08:10"], same: ["b 08:11", "z 08:20"], near: ["c 08:12", "z 08:21"], far: ["d 08:13", "z 08:22"] };
     const time = (t) => `${t}:00,${t}:00`;
@@ -134,7 +140,7 @@ describe("repeating trips and transfer rules", () => {
     };
     try {
       for (const [name, text] of Object.entries(all)) writeFileSync(join(feed, name), text);
-      return new Oracle(loadGtfs(feed, TIMEZONE), new Map([["b", [{ to: "c", secs: walk }]]]));
+      return new Oracle(await loadGtfs(feed, TIMEZONE, dates), new Map([["b", [{ to: "c", secs: walk }]]]));
     } finally {
       rmSync(feed, { recursive: true, force: true });
     }
@@ -146,23 +152,36 @@ describe("repeating trips and transfer rules", () => {
     ({ type: "transit", tripId, routeId: "r", fromStopId, toStopId, departSecs, arriveSecs, ...extra });
   const first = ride("in", "a", "b", at(8), at(8, 10));
 
-  test("a trip waits for the one before it, but not for the walk", () => {
-    assert.deepEqual(city({}).search(toZ()), [[at(8, 21), 1]]);
-    const waiting = city(rules("b,b,in,same,1,"));
+  test("reads the rows of a trip in any order, and leaves out trips of other dates", async () => {
+    const files = { "stop_times.txt": "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+      + "in,z,08:20:00,08:20:00,20\nsame,b,09:00:00,09:00:00,1\nin,a,08:00:00,08:00:00,3\nsame,z,09:10:00,09:10:00,2\nin,b,08:10:00,08:11:00,10\n" };
+    const { feed } = await city(files);
+    assert.deepEqual(feed.trips.get("in").rows.map((r) => [r.stop, r.arr, r.dep]),
+      [["a", at(8), at(8)], ["b", at(8, 10), at(8, 11)], ["z", at(8, 20), at(8, 20)]]);
+    assert.equal(feed.trips.get("near").count, 0);
+    const other = { ...files, "calendar_dates.txt": "service_id,date,exception_type\ns,20261222,1\nlater,20270222,1\n",
+      "trips.txt": "route_id,service_id,trip_id\nr,s,in\nr,later,same\n" };
+    assert.deepEqual([...(await city(other, 90, ["20261222"])).feed.trips.keys()], ["in"]);
+    await assert.rejects(city({ ...other, "trips.txt": "route_id,service_id,trip_id\nr,s,in\n" }, 90, ["20261222"]), /unknown trip same/);
+  });
+
+  test("a trip waits for the one before it, but not for the walk", async () => {
+    assert.deepEqual((await city({})).search(toZ()), [[at(8, 21), 1]]);
+    const waiting = await city(rules("b,b,in,same,1,"));
     assert.deepEqual(waiting.search(toZ({ minTransferSecs: 300 })), [[at(8, 20), 1]]);
     const change = { transfers: 1, legs: [first, ride("same", "b", "z", at(8, 11), at(8, 20))] };
     assert.deepEqual(waiting.check(toZ(), change), []);
-    assert.match(city({}).check(toZ(), change).join(), /change needs 120 s, has 60 s/);
-    assert.deepEqual(city(rules("b,c,in,near,1,")).search(toZ({ minTransferSecs: 300 })), [[at(8, 21), 1]]);
-    assert.deepEqual(city(rules("b,c,in,near,1,"), 150).search(toZ({ minTransferSecs: 300 })), []);
+    assert.match((await city({})).check(toZ(), change).join(), /change needs 120 s, has 60 s/);
+    assert.deepEqual((await city(rules("b,c,in,near,1,"))).search(toZ({ minTransferSecs: 300 })), [[at(8, 21), 1]]);
+    assert.deepEqual((await city(rules("b,c,in,near,1,"), 150)).search(toZ({ minTransferSecs: 300 })), []);
     assert.deepEqual(waiting.arriveBy(toZ({ minTransferSecs: 300 }), at(7), at(9)),
       { latestDeparture: at(8), fastest: at(0, 20), transfers: 1, transfersDeparture: at(8), walking: 0, closest: at(8, 20) });
   });
 
-  test("a vehicle that leaves in the second another arrives can be caught when it waits", () => {
+  test("a vehicle that leaves in the second another arrives can be caught when it waits", async () => {
     const files = rules("b,b,in,same,1,");
     // `same` sorts first and leaves at 8:10, the second `in` arrives after a hop without duration.
-    const oracle = city({ ...files, "stop_times.txt": "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+    const oracle = await city({ ...files, "stop_times.txt": "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
       + "same,b,08:10:00,08:10:00,0\nsame,z,08:20:00,08:20:00,1\n"
       + "in,a,08:00:00,08:00:00,0\nin,d,08:10:00,08:10:00,1\nin,b,08:10:00,08:10:00,2\n",
       "trips.txt": "route_id,service_id,trip_id\nr,s,same\nr,s,in\n" });
@@ -170,16 +189,16 @@ describe("repeating trips and transfer rules", () => {
     assert.equal(oracle.arriveBy(toZ(), at(7), at(9)).closest, at(8, 20));
   });
 
-  test("a late ride does not break a change to a trip that waits", () => {
+  test("a late ride does not break a change to a trip that waits", async () => {
     const change = { transfers: 1, legs: [first, ride("same", "b", "z", at(8, 11), at(8, 20))] };
     const late = new Map([["in", { delaySeconds: 60, cancelled: false }]]);
     const missed = (oracle) => liveJourney(toZ(), change, late, 0, (from, to, walk) => oracle.need(from, to, walk)).missed;
-    assert.deepEqual([missed(city({})), missed(city(rules("b,b,in,same,1,")))], [true, false]);
+    assert.deepEqual([missed(await city({})), missed(await city(rules("b,b,in,same,1,")))], [true, false]);
   });
 
-  test("a rider is not aboard before the stop where they got on", () => {
+  test("a rider is not aboard before the stop where they got on", async () => {
     // Everything but the ends happens at 8:10: `same` passes d before the rider can board it at b.
-    const oracle = city({ ...rules("b,b,in,same,1,"), "stop_times.txt": "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+    const oracle = await city({ ...rules("b,b,in,same,1,"), "stop_times.txt": "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
       + "same,z,08:10:00,08:10:00,0\nsame,d,08:10:00,08:10:00,1\nsame,b,08:10:00,08:10:00,2\nsame,c,08:20:00,08:20:00,3\n"
       + "in,a,08:00:00,08:00:00,0\nin,z,08:10:00,08:10:00,1\nin,b,08:10:00,08:10:00,2\n",
       "trips.txt": "route_id,service_id,trip_id\nr,s,in\nr,s,same\n" });
@@ -189,14 +208,14 @@ describe("repeating trips and transfer rules", () => {
     assert.equal(oracle.scanWindow(toD, at(7), at(9)).closest, -Infinity);
   });
 
-  test("a stop pair's own minimum replaces the rider's", () => {
-    assert.deepEqual(city(rules("b,b,,,2,60")).search(toZ()), [[at(8, 20), 1]]);
-    assert.deepEqual(city(rules("b,c,,,2,180")).search(toZ()), []);
+  test("a stop pair's own minimum replaces the rider's", async () => {
+    assert.deepEqual((await city(rules("b,b,,,2,60"))).search(toZ()), [[at(8, 20), 1]]);
+    assert.deepEqual((await city(rules("b,c,,,2,180"))).search(toZ()), []);
     // The walk still has to fit: 90 s at 1.25 m/s.
-    assert.deepEqual(city(rules("b,c,,,2,30")).search(toZ({ minTransferSecs: 600 })), [[at(8, 21), 1]]);
-    assert.deepEqual(city(rules("b,c,,,2,30"), 150).search(toZ()), []);
+    assert.deepEqual((await city(rules("b,c,,,2,30"))).search(toZ({ minTransferSecs: 600 })), [[at(8, 21), 1]]);
+    assert.deepEqual((await city(rules("b,c,,,2,30"), 150)).search(toZ()), []);
     // Without a walk in the table the rule makes the change possible, but is no way to the destination.
-    const far = city(rules("b,d,,,2,180"), 150);
+    const far = await city(rules("b,d,,,2,180"), 150);
     assert.deepEqual(far.search(toZ()), [[at(8, 22), 1]]);
     assert.deepEqual(far.search(trip("a", "d", "20261222", at(8))), []);
     const walk = (secs) => ({ transfers: 1, legs: [first, { type: "walk", fromStopId: "b", toStopId: "d", departSecs: at(8, 10), arriveSecs: at(8, 10) + secs },
@@ -205,8 +224,8 @@ describe("repeating trips and transfer rules", () => {
     assert.match(far.check(toZ(), walk(60)).join(), /the change takes 180 s, shown 60 s/);
   });
 
-  test("a repeating trip runs at every start of its windows, not at its own stop times", () => {
-    const oracle = city(windows("in,09:00:00,09:20:00,600,0", "in,10:00:00,10:05:00,300,1"));
+  test("a repeating trip runs at every start of its windows, not at its own stop times", async () => {
+    const oracle = await city(windows("in,09:00:00,09:20:00,600,0", "in,10:00:00,10:05:00,300,1"));
     const leave = (hour, minute) => oracle.search(trip("a", "b", "20261222", at(hour, minute)));
     assert.deepEqual([leave(8, 0), leave(9, 1), leave(9, 11), leave(10, 1)],
       [[[at(9, 10), 0]], [[at(9, 20), 0]], [[at(10, 10), 0]], []]);
@@ -218,12 +237,12 @@ describe("repeating trips and transfer rules", () => {
     assert.match(seen(at(9, 20), true), /does not run/);
   });
 
-  test("a stop without wheelchair boarding can be passed on foot, not used", () => {
+  test("a stop without wheelchair boarding can be passed on foot, not used", async () => {
     const stops = (closed) => ({ "stops.txt": `stop_id,stop_name,stop_lat,stop_lon,wheelchair_boarding\n${[..."abcdz"].map((id) => `${id},${id},54.7,25.2,${id === closed ? 2 : 1}`).join("\n")}\n` });
     const toC = trip("a", "c", "20261222", at(8), { wheelchair: true });
-    assert.deepEqual(city(stops("c")).search(toC), [[at(8, 11) + 30, 0]]);
-    assert.deepEqual(city(stops("b")).search(toC), []);
-    assert.match(city(stops("b")).check(trip("a", "b", "20261222", at(8), { wheelchair: true }), { transfers: 0, legs: [first] }).join(), /no wheelchair boarding at b/);
+    assert.deepEqual((await city(stops("c"))).search(toC), [[at(8, 11) + 30, 0]]);
+    assert.deepEqual((await city(stops("b"))).search(toC), []);
+    assert.match((await city(stops("b"))).check(trip("a", "b", "20261222", at(8), { wheelchair: true }), { transfers: 0, legs: [first] }).join(), /no wheelchair boarding at b/);
   });
 });
 

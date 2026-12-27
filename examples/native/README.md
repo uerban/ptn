@@ -213,27 +213,33 @@ check them against your distribution and paths before relying on them.
 
 ### Checking a new timetable before publishing it
 
-Every refresh compares the search engine with a second, independent planner
-before it publishes a new timetable. It first builds the timetable in a scratch
-directory and runs 1,000 door-to-door searches on it, and 200 more with invented
-delays and cancellations. If any answer differs, the
-refresh exits nonzero, the serving generation stays, and
-`search-check-report.json` in the state directory lists the differences. A
-timetable that already passed is not searched again.
+This check is optional and off unless you ask for it. It compares the search
+engine with a second, independent planner before a refresh publishes a new
+timetable. Set it in `config.json`:
 
-This needs Node.js 22 or newer and `unzip` on `PATH`; the container image has
+| `searchCheck` | What happens |
+| --- | --- |
+| absent or `false` | No check. Use this on small hosts such as a Raspberry Pi. |
+| `"auto"` | Checks where it can. Where it cannot, or with less than 4 GB of memory, the refresh logs why and publishes. |
+| `true` | A check that cannot run stops the refresh. |
+
+The refresh first builds the timetable in a scratch directory and runs 1,000
+door-to-door searches on it, and 200 more with invented delays and
+cancellations. If any answer differs, the refresh exits nonzero, the serving
+generation stays, and `search-check-report.json` in the state directory lists
+the differences. A timetable that already passed is not searched again.
+
+It needs Node.js 22 or newer and `unzip` on `PATH`; the container image has
 both. Arrive-by searches are not checked. Some `transfers.txt` rules and very
-large feeds are not supported, see `tools/search-oracle/README.md`.
-Where the check cannot run, or the host has less than 4 GB of memory, the refresh
-logs why and publishes. For Vilnius the default check uses about 1 GB and takes
-one to two minutes on a desktop, for Oslo about 2 GB
-and twelve minutes. Each new timetable is also built twice.
-
-Set `"searchCheck": true` to stop the refresh when the check cannot run. That
-mode runs up to four searches at once and needs about 3 GB for Vilnius. Set it to
-`false` to turn the check off. `{"searches": 300}` runs fewer searches and
-`"engine"` names another `pkg-web` directory. See
+large feeds are not supported, see
 [the search oracle](../../tools/search-oracle/README.md).
+
+Each new timetable is built twice. `"auto"` makes one search at a time, takes
+about 1 GB of memory on top of the server, and stops after 30 minutes with the
+searches it has made. On a desktop, Vilnius takes one to two minutes and Oslo
+eleven. `true` runs up to four searches at once, each with that much
+memory, and has no time limit. `{"searches": 300}` is like `true` with fewer
+searches, and `"engine"` in it names another `pkg-web` directory.
 
 ### Holding feeds still
 
