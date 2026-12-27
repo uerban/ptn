@@ -4,8 +4,9 @@ The oracle (tools/search-oracle) is a second planner that reads the GTFS files
 themselves. A search whose answer differs from the engine's stops the refresh,
 so the serving generation stays in place.
 
-Without a `searchCheck` setting the check runs wherever it can, and says why
-when it cannot. With the setting, a check that cannot run stops the refresh.
+The check is off unless the host's `searchCheck` setting asks for it. With
+"auto" it runs wherever it can, and says why when it cannot. With any other
+setting, a check that cannot run stops the refresh.
 """
 
 from datetime import datetime
@@ -18,10 +19,13 @@ import subprocess
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
-# The default check shares the host with the server, so it stays small: one
-# search at a time, about 1 GB, and only where that leaves room.
-DEFAULT_HEAP_MB = 768
-DEFAULT_NEEDS_BYTES = 4_000_000_000
+AUTO = "auto"
+# The automatic check shares the host with the server, so it stays small: one
+# search at a time, about 1 GB, and only where that leaves room. A slow host
+# makes fewer searches in the time.
+AUTO_HEAP_MB = 512
+AUTO_NEEDS_BYTES = 4_000_000_000
+AUTO_MINUTES = 30
 # For every five timetable searches, one with invented delays and cancellations.
 LIVE_SHARE = 5
 
@@ -32,11 +36,11 @@ def options(config, _feeds=None):
     Hosts written for v0.3.22 also pass their feeds, which are no longer needed.
     """
     setting = config.get("searchCheck")
-    if setting is False:
+    if setting is None or setting is False:
         return None
-    if setting is None:
+    if setting == AUTO:
         try:
-            if os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") < DEFAULT_NEEDS_BYTES:
+            if os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") < AUTO_NEEDS_BYTES:
                 raise ValueError("the host has less than 4 GB of memory")
             return {**_validated({}), "required": False}
         except ValueError as reason:
@@ -47,7 +51,7 @@ def options(config, _feeds=None):
 
 def _validated(setting):
     if not isinstance(setting, dict) or set(setting) - {"searches", "engine"}:
-        raise ValueError("searchCheck must be true or an object with searches and engine")
+        raise ValueError("searchCheck must be true, false, 'auto' or an object with searches and engine")
     searches = setting.get("searches", 1000)
     if type(searches) is not int or searches < 1:
         raise ValueError("searchCheck.searches must be a positive integer")
@@ -110,7 +114,7 @@ def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
         report.unlink(missing_ok=True)
         today = datetime.now(ZoneInfo(timezone)).strftime("%Y%m%d")
         jobs = max(1, min(4, (os.cpu_count() or 1) - 1)) if checked["required"] else 1
-        limit = [] if checked["required"] else [f"--max-old-space-size={DEFAULT_HEAP_MB}"]
+        limit = [] if checked["required"] else [f"--max-old-space-size={AUTO_HEAP_MB}"]
         result = run_command([
             "node", *limit, oracle,
             *gtfs, "--bundle", str(directory / "bundle.ptb"),
@@ -118,6 +122,7 @@ def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
             "--engine", str(checked["engine"]),
             "--forward", str(checked["searches"]), "--realtime", str(live), "--arrive-by", "0",
             "--jobs", str(jobs),
+            *([] if checked["required"] else ["--minutes", str(AUTO_MINUTES)]),
             "--out", str(report),
         ])
         if result.returncode:
@@ -128,6 +133,8 @@ def run(checked, feeds, timezone, state, republish, run_command=subprocess.run):
             unable("the search check could not run, see its error above")
             return
         passed.write_text(json.dumps(key))
-        print(f"PTN search check: {checked['searches']} searches and {live} with live times agree", flush=True)
+        made = json.loads(report.read_text())
+        forward, realtime = (made.get(kind, {}).get("queries", 0) for kind in ("forward", "realtime"))
+        print(f"PTN search check: {forward} searches and {realtime} with live times agree", flush=True)
     finally:
         shutil.rmtree(root, ignore_errors=True)

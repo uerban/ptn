@@ -57,20 +57,21 @@ class SearchCheckCase(unittest.TestCase):
         checked = {**self.options({"searches": searches, "engine": str(self.engine)}), "required": required}
         search_check.run(checked, "feed.zip", "Europe/Vilnius", self.state, self.republish, self.command)
 
-    def test_on_by_default_where_it_can_run(self):
+    def test_off_unless_asked_for_and_automatic_where_it_can_run(self):
         root = self.state / "archive"
         engine = root / "crates/pt-wasm/pkg-web"
         engine.mkdir(parents=True)
         (engine / "pt_wasm_bg.wasm").write_bytes(b"engine")
         memory = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 2_000_000}
         with patch.object(search_check, "ROOT", root), patch.object(search_check.os, "sysconf", side_effect=memory.get):
-            self.assertEqual(search_check.options({})["required"], False)
-            self.assertIsNone(self.options(False))
-            memory["SC_PHYS_PAGES"] = 500_000
             self.assertIsNone(search_check.options({}))
+            self.assertIsNone(self.options(False))
+            self.assertEqual(self.options("auto")["required"], False)
+            memory["SC_PHYS_PAGES"] = 500_000
+            self.assertIsNone(self.options("auto"))
             memory["SC_PHYS_PAGES"] = 2_000_000
             for self.missing in ("node", "unzip"):
-                self.assertIsNone(search_check.options({}))
+                self.assertIsNone(self.options("auto"))
                 with self.assertRaisesRegex(ValueError, self.missing):
                     self.options(True)
 
@@ -78,9 +79,11 @@ class SearchCheckCase(unittest.TestCase):
         self.exit_code = 1
         self.reports = False
         self.check(required=False)
-        self.assertIn("--max-old-space-size=768", self.commands[0])
+        self.assertIn("--max-old-space-size=512", self.commands[0])
+        self.assertEqual(self.commands[0][self.commands[0].index("--minutes") + 1], "30")
         with self.assertRaisesRegex(ValueError, "could not run"):
             self.check()
+        self.assertNotIn("--minutes", self.commands[1])
         self.assertFalse((self.state / "search-check.json").exists())
 
     def test_a_feed_the_oracle_cannot_read_is_not_built_twice(self):
@@ -90,7 +93,7 @@ class SearchCheckCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot read"):
             self.check()
 
-    def test_a_difference_stops_the_default_check_too(self):
+    def test_a_difference_stops_the_automatic_check_too(self):
         self.exit_code = 1
         with self.assertRaisesRegex(ValueError, "not published"):
             self.check(required=False)
