@@ -23,6 +23,9 @@ vi.mock("../services/deviceCities.ts", () => ({
   },
 }));
 
+const init = vi.fn(async (_cityId: string) => {});
+vi.mock("../stores/gtfsDataStore.ts", () => ({ useGtfsDataStore: { getState: () => ({ init }) } }));
+
 const city = (id: string): CityConfig =>
   ({
     id,
@@ -58,6 +61,24 @@ describe("startup gate", () => {
     expect(restoredCityId([city("riga")])).toBeNull();
     expect(pendingDeepLink({ pathname: "/", search: "" })).toBeNull();
     expect(pendingDeepLink({ pathname: "/search", search: "?toStopId=1" })).toBe("/search?toStopId=1");
+  });
+
+  it("starts loading the timetable early on Search only", async () => {
+    const { runStartupGate } = await import("./startupGate.ts");
+    await completeSetup();
+    localStorage.setItem("ptn-city", JSON.stringify({ state: { activeCity: { id: "riga" } }, version: 0 }));
+    try {
+      history.replaceState(null, "", "/");
+      await runStartupGate({ cities: [city("vilnius"), city("riga")], catalogWasCached: false });
+      await vi.dynamicImportSettled();
+      expect(init).not.toHaveBeenCalled();
+      history.replaceState(null, "", "/search?toStopId=1");
+      await runStartupGate({ cities: [city("vilnius"), city("riga")], catalogWasCached: false });
+      await vi.waitFor(() => expect(init).toHaveBeenCalledWith("riga"));
+      expect(showSetupShell).not.toHaveBeenCalled();
+    } finally {
+      history.replaceState(null, "", "/");
+    }
   });
 
   it("shows setup on a fresh profile", async () => {
