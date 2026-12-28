@@ -15,6 +15,9 @@ export type DirectWalkRouter = (origin: LatLon, destination: LatLon) => Promise<
 /** How long a search that already has rides waits for the walking route. The
  *  first search in a city may still be downloading the walking graph. */
 export const DIRECT_WALK_WAIT_MS = 2_000;
+/** The wait when the page can add the walk below the rides later. A loaded
+ *  walking graph answers within it. */
+export const LATE_WALK_WAIT_MS = 500;
 /** The wait when there are no rides to show instead. */
 export const DIRECT_WALK_ONLY_WAIT_MS = 10_000;
 

@@ -29,7 +29,7 @@ import { resolveActiveServices } from "./serviceDay.ts";
 import { planOnDevice, resolveDepartureOnDevice, type WasmPlanContext } from "./wasmPlanner.ts";
 import { composeItineraries, rankResults } from "./raptorComposer.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
-import { DIRECT_WALK_ONLY_WAIT_MS, DIRECT_WALK_WAIT_MS, directWalkItinerary, findDirectWalk, walkWithin, type DirectWalkRouter } from "./directWalk.ts";
+import { DIRECT_WALK_ONLY_WAIT_MS, DIRECT_WALK_WAIT_MS, LATE_WALK_WAIT_MS, directWalkItinerary, findDirectWalk, walkWithin, type DirectWalkRouter } from "./directWalk.ts";
 import { applyRtOverlay, type RtComposedItinerary } from "./rtOverlay.ts";
 import { findReachableStops } from "./isochrone.ts";
 import type { ReachableStop } from "./stopFinder.ts";
@@ -79,6 +79,9 @@ export interface SearchConfig {
   runToCatch?: boolean;
   /** Street route for walking the whole way. Absent: that is not offered. */
   directWalkRoute?: DirectWalkRouter;
+  /** Rides are returned without waiting long for the walk; it is passed here
+   *  when it is found after them. */
+  onLateWalk?: (walk: RtComposedItinerary) => void;
   /** Mobility profile for accessibility filtering */
   mobilityProfile?: MobilityProfile;
   /** Routing preference preset */
@@ -140,7 +143,7 @@ export interface EndpointStops {
  * 8. Rank and return top results
  */
 export class SearchOrchestrator {
-  private config: Required<Omit<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "directWalkRoute" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">> & Pick<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "directWalkRoute" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">;
+  private config: Required<Omit<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "directWalkRoute" | "onLateWalk" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">> & Pick<SearchConfig, "assertCurrent" | "signal" | "backendAssist" | "stopPlanner" | "cityId" | "feedTz" | "directWalkRoute" | "onLateWalk" | "runToCatch" | "mobilityProfile" | "routingPreference" | "excludedModes" | "excludedRouteIds">;
 
   constructor(config: SearchConfig) {
     this.config = {
@@ -280,7 +283,7 @@ export class SearchOrchestrator {
 
   async search(query: SearchQuery): Promise<RtComposedItinerary[]> {
     performance.mark("ptn:search-start");
-    const { raptorIndex, getDelay, maxResults, maxWalkSecs, directWalkRoute, assertCurrent } = this.config;
+    const { raptorIndex, getDelay, maxResults, maxWalkSecs, directWalkRoute, onLateWalk, assertCurrent } = this.config;
     const walkSpeedMps = riderWalkSpeedMps(this.config.mobilityProfile, this.config.walkSpeedMps);
 
     // Walking the whole way, worked out beside the timetable search. It may
@@ -374,9 +377,12 @@ export class SearchOrchestrator {
       (from, to) => effectiveTransferFloor(raptorIndex, from, to, minTransferSecs));
 
     // 7. Walking the whole way competes with the rides.
-    const walk = await walkWithin(directWalk, DIRECT_WALK_WAIT_MS);
+    const walk = await walkWithin(directWalk, onLateWalk ? LATE_WALK_WAIT_MS : DIRECT_WALK_WAIT_MS);
     assertCurrent?.();
     if (walk) withRt.push(directWalkItinerary(walk, departureSecs, walkSpeedMps));
+    else if (onLateWalk) {
+      void directWalk.then((late) => { if (late) onLateWalk(directWalkItinerary(late, departureSecs, walkSpeedMps)); });
+    }
 
     // 8. Rank and limit
     const ranked = rankResults(withRt, query.ranking);

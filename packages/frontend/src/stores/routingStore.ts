@@ -43,6 +43,13 @@ function isEngineError(err: unknown): boolean {
     || err instanceof PtWasmTransfersError;
 }
 
+export interface SearchOptions {
+  remote?: boolean;
+  signal?: AbortSignal;
+  /** The walk for the whole way, when it was found after the rides were returned. */
+  onLateWalk?: (walk: RtComposedItinerary) => void;
+}
+
 interface RoutingState {
   results: RtComposedItinerary[];
   /** The server sent journeys, but none can be ridden: too early to reach, or removed by the operator. */
@@ -84,7 +91,7 @@ interface RoutingState {
    * `opts.remote` opts this single search into the gated pt-serve remote
    * planner (the per-event "Search on the server" consent; ).
    */
-  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; signal?: AbortSignal }) => Promise<void>;
+  search: (origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: SearchOptions) => Promise<void>;
   setRanking: (ranking: RankingCriteria) => void;
   setBackendAssist: (enabled: boolean) => void;
   setOrigin: (endpoint: BaseEndpoint) => void;
@@ -107,7 +114,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
   origin: null,
   destination: null,
 
-  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: { remote?: boolean; signal?: AbortSignal }) {
+  async search(origin: BaseEndpoint, destination: BaseEndpoint, departureTime: Date, opts?: SearchOptions) {
     const token = ++latestSearchToken;
     const signal = opts?.signal;
     const isCurrent = () => token === latestSearchToken && !signal?.aborted;
@@ -172,6 +179,7 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
         // Without stops at both ends no ride can be planned; only walking is tried.
         allStops: noStops ? [] : allStops,
         directWalkRoute: (from, to) => walkGraphClient.routeFor(cityId, from, to, walkProfileFor(mobilityProfile)),
+        onLateWalk: opts?.onLateWalk && ((walk) => { if (isCurrent()) opts.onLateWalk?.(walk); }),
         getDelay: (tripId: string) => {
           // Stitch the trip delay together with its `receivedAt` stamp so
           // `applyRtOverlay`'s 120s freshness guard can drop stale entries.

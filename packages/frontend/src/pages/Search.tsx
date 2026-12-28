@@ -1024,9 +1024,18 @@ export function SearchPage() {
       const departureTime = paginationTime ?? new Date();
       const fromCoord: LatLon = { lat: fromEndpoint.lat, lon: fromEndpoint.lon };
       const toCoord: LatLon = { lat: toEndpoint.lat, lon: toEndpoint.lon };
-      useRoutingStore
+      const toItineraries = (found: RtComposedItinerary[]) =>
+        convertRaptorResults(found, departureTime, fromCoord, toCoord, feedTz, serviceDateYmdFor(departureTime, feedTz), endpointLabels);
+      // The walk goes below the rides, so no card moves under the rider's finger.
+      const onLateWalk = async (walk: RtComposedItinerary) => {
+        await shown;
+        const added = await toItineraries([walk]);
+        if (run.controller.signal.aborted || delegatedToRemote || onDeviceSearchRef.current !== run) return;
+        setItineraries((rides) => rides.length > 0 ? [...rides, ...added] : rides);
+      };
+      const shown = useRoutingStore
         .getState()
-        .search(fromEndpoint, toEndpoint, departureTime, { signal: run.controller.signal })
+        .search(fromEndpoint, toEndpoint, departureTime, { signal: run.controller.signal, onLateWalk: (walk) => { onLateWalk(walk).catch(() => { /* The city's data changed, and a new search is running. */ }); } })
         .then(() => {
           if (run.controller.signal.aborted) return;
           const { results, error, engineError: engineErr, engineFailureKind: kind } = useRoutingStore.getState();
@@ -1059,7 +1068,7 @@ export function SearchPage() {
             setSearchError(error);
             return;
           }
-          return convertRaptorResults(results, departureTime, fromCoord, toCoord, feedTz, serviceDateYmdFor(departureTime, feedTz), endpointLabels);
+          return toItineraries(results);
         })
         .then((converted) => {
           if (!run.controller.signal.aborted && converted) setItineraries(converted);
