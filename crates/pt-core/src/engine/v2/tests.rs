@@ -999,6 +999,68 @@ fn block_chained_vehicles_keep_the_search_small() {
     assert!(labels < 2_000, "search created {labels} labels");
 }
 
+/// Which trip follows which depends on who runs that day. The stored pairs
+/// must match a plain day-by-day walk through each vehicle block.
+#[test]
+fn block_pairs_match_a_day_by_day_walk() {
+    let mut pairs = 0;
+    for seed in 0..300u32 {
+        let mut x = seed.wrapping_mul(0x9E37_79B9) | 1;
+        let mut below = |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x % n
+        };
+        let mut n = Net::new(3, 3);
+        n.services = (0..4).map(|_| below(256) as u8).collect();
+        for i in 0..8 {
+            let (from, at) = (below(3), 36000 + 60 * below(20));
+            let rows = [(from, at), ((from + 1) % 3, at + 60)];
+            let t = n.trip(i % 3, &rows) as usize;
+            n.trips[t].service = below(4);
+            n.trips[t].block = Some(if below(4) == 0 { "other" } else { "main" });
+        }
+        n.derive = true;
+
+        let mut want = Vec::new();
+        for block in ["main", "other"] {
+            for day in 0..8u32 {
+                let mut running: Vec<u32> = (0..n.trips.len() as u32)
+                    .filter(|&t| {
+                        let trip = &n.trips[t as usize];
+                        trip.block == Some(block)
+                            && (n.services[trip.service as usize] >> day) & 1 == 1
+                    })
+                    .collect();
+                running.sort_by_key(|&t| (n.trips[t as usize].rows[0].1, t));
+                for w in running.windows(2) {
+                    let end = n.trips[w[0] as usize].rows[1];
+                    let start = n.trips[w[1] as usize].rows[0];
+                    if end.0 == start.0 && (end.1..=end.1 + 120).contains(&start.1) {
+                        want.push((w[0], day, w[1]));
+                    }
+                }
+            }
+        }
+        want.sort_unstable();
+        pairs += want.len();
+
+        let reader = Reader::from_bytes(n.bytes()).unwrap();
+        let index = Index::build(&reader, PatternMode::CoveringMerge).unwrap();
+        let v2 = index.v2.as_ref().unwrap();
+        assert_eq!(v2.derived.iter().collect::<Vec<_>>(), want, "seed {seed}");
+        for t in 0..n.trips.len() as u32 {
+            for day in 0..8 {
+                let next = want.iter().find(|w| (w.0, w.1) == (t, day)).map(|w| w.2);
+                let got = v2.derived.get(&(t, day));
+                assert_eq!(got, next.as_ref().map(core::slice::from_ref));
+            }
+        }
+    }
+    assert!(pairs > 300, "only {pairs} pairs");
+}
+
 #[test]
 fn tampered_block_commitment_is_an_index_bundle_mismatch() {
     let mut n = Net::new(3, 2);

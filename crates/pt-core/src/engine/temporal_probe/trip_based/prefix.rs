@@ -556,7 +556,8 @@ pub(super) fn continues_in_seat(v2: &crate::engine::v2::V2Index, event: StopEven
         .is_some_and(|t| t.last_pos == event.position)
         && v2
             .derived
-            .contains_key(&(event.trip_idx, event.date_ordinal))
+            .get(&(event.trip_idx, event.date_ordinal))
+            .is_some()
 }
 
 #[cfg(test)]

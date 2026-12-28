@@ -57,8 +57,8 @@ pub struct V2Index {
     /// Frequency windows per trip (empty for scheduled trips).
     pub(crate) freq: FxHashMap<u32, Vec<FreqWindow>>,
     pub(crate) rules: RuleIndex,
-    /// `(source_trip, date_ordinal)` -> same-date inferred in-seat targets.
-    pub(crate) derived: FxHashMap<(u32, u32), Vec<u32>>,
+    /// `(source_trip, date_ordinal)` -> same-date inferred in-seat target.
+    pub(crate) derived: DerivedPairs,
     /// The recomputed `0x19` commitment (also the producer's metadata value).
     pub(crate) derived_commitment: BlockDerivationCommitment,
     /// Trips whose concrete instance (service date) matters for future
@@ -88,6 +88,42 @@ pub struct V2Index {
     /// of pattern `r` is `position_base[r] + p`.
     pub(crate) position_base: Vec<u32>,
     pub(crate) num_positions: u32,
+}
+
+/// The inferred in-seat continuations: at most one target per source trip and
+/// date. Flat arrays, because a city can have hundreds of thousands of them.
+#[derive(Debug, Default)]
+pub(crate) struct DerivedPairs {
+    /// Per source trip, where its entries start; one longer than the trips.
+    starts: Vec<u32>,
+    /// Ascending within one source trip.
+    dates: Vec<u32>,
+    targets: Vec<u32>,
+}
+
+impl DerivedPairs {
+    pub(crate) fn get(&self, &(source, date): &(u32, u32)) -> Option<&[u32]> {
+        let from = *self.starts.get(source as usize)? as usize;
+        let to = *self.starts.get(source as usize + 1)? as usize;
+        let i = from + self.dates.get(from..to)?.binary_search(&date).ok()?;
+        self.targets.get(i..i + 1)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+
+    /// Whether `source` has a continuation on any date.
+    fn has_source(&self, source: usize) -> bool {
+        self.starts[source] < self.starts[source + 1]
+    }
+
+    /// `(source_trip, date_ordinal, target_trip)`, ascending.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
+        self.starts.windows(2).enumerate().flat_map(move |(t, w)| {
+            (w[0] as usize..w[1] as usize).map(move |i| (t as u32, self.dates[i], self.targets[i]))
+        })
+    }
 }
 
 /// Per stop, its `(pattern, position)` pairs ([`V2Index::stop_positions`]).
@@ -401,7 +437,7 @@ impl V2Index {
             first_dep,
             freq,
             rules,
-            derived: FxHashMap::default(),
+            derived: DerivedPairs::default(),
             derived_commitment: BlockDerivationCommitment::EMPTY,
             instance_level: alloc::vec![false; num_trips],
             min_event_secs: min_event,
@@ -439,8 +475,10 @@ impl V2Index {
                 v2.instance_level[t] = true;
             }
         }
-        for &(src, _) in v2.derived.keys() {
-            v2.instance_level[src as usize] = true;
+        if !v2.derived.is_empty() {
+            for (t, level) in v2.instance_level.iter_mut().enumerate() {
+                *level |= v2.derived.has_source(t);
+            }
         }
         Ok(v2)
     }
@@ -485,66 +523,80 @@ impl V2Index {
         }
         let mut keys: Vec<u32> = blocks.keys().copied().collect();
         keys.sort_unstable();
-        let days = reader.num_service_day_origins().saturating_sub(1);
         // Day `d` is `feed_start_date + d`, so `service_active_on(s, that date)`
-        // is the bitmask bit at offset `d` inside the window. Testing the
-        // offset directly skips a calendar round trip per member and day.
-        let window = u32::from(reader.window_days());
-        let masks: Vec<&[u8]> = (0..reader.num_services())
-            .map(|s| reader.service_bitmask(s))
-            .collect();
-        let active_on = |service: u32, day: u32| {
-            day < window
-                && masks
-                    .get(service as usize)
-                    .is_some_and(|m| crate::reader::service_active_bit(m, day))
-        };
-        let mut tuples: Vec<(u32, u32, u32)> = Vec::new();
-        let mut active: Vec<Member> = Vec::new();
-        for k in &keys {
-            // Sorted once: each day's active members are a subsequence, so they
-            // stay in (first departure, trip) order, a key unique per trip.
-            let members = blocks.get_mut(k).expect("block key");
-            members.sort_unstable_by_key(|m| (m.0, m.1));
-            let members = &*members;
-            for d in 0..days {
-                active.clear();
-                active.extend(members.iter().copied().filter(|m| active_on(m.5, d as u32)));
-                if active.len() < 2 {
-                    continue;
-                }
-                for w in active.windows(2) {
-                    let (a, b) = (w[0], w[1]);
-                    if a.6 || b.6 {
-                        continue; // frequency template: no concrete pairing
-                    }
-                    if a.4 != b.3 {
-                        continue;
-                    }
-                    let layover = b.0 - a.2;
-                    if !(0..=DERIVED_MAX_LAYOVER_SECS).contains(&layover) {
-                        continue;
-                    }
-                    if self.rules.pair_has_explicit_row_at(a.1, b.1, a.4, b.3) {
-                        continue;
-                    }
-                    tuples.push((a.1, d as u32, b.1));
-                }
+        // is the bitmask bit at offset `d` inside the window.
+        let days = reader
+            .num_service_day_origins()
+            .saturating_sub(1)
+            .min(usize::from(reader.window_days()));
+        let words = days.div_ceil(64);
+        // Per service, the days it runs, 64 to a word.
+        let mut masks = alloc::vec![0u64; words * reader.num_services() as usize];
+        for s in 0..reader.num_services() {
+            let bits = reader.service_bitmask(s);
+            for d in (0..days).filter(|&d| crate::reader::service_active_bit(bits, d as u32)) {
+                masks[s as usize * words + d / 64] |= 1 << (d % 64);
             }
         }
-        tuples.sort_unstable();
-        tuples.dedup();
-        self.derived_commitment = commitment_of(&tuples);
-        // Sorted tuples: one key per run of equal (source, date).
-        let keys = 1 + tuples
-            .windows(2)
-            .filter(|w| (w[0].0, w[0].1) != (w[1].0, w[1].1))
-            .count();
-        self.derived
-            .reserve(if tuples.is_empty() { 0 } else { keys });
-        for (s, d, t) in tuples {
-            self.derived.entry((s, d)).or_default().push(t);
+        let mask_of = |service: u32| {
+            let from = service as usize * words;
+            masks.get(from..from + words).unwrap_or(&[])
+        };
+        // `(date_ordinal, target_trip)` grouped by source, and each source's
+        // range in it. A trip has one block, so it is a source once.
+        let mut found: Vec<(u32, u32)> = Vec::new();
+        let mut range_of = alloc::vec![(0u32, 0u32); self.trips.len()];
+        let mut open: Vec<u64> = Vec::with_capacity(words);
+        for k in &keys {
+            let members = blocks.get_mut(k).expect("block key");
+            members.sort_unstable_by_key(|m| (m.0, m.1));
+            for (i, a) in members.iter().enumerate() {
+                // The days on which no later trip of the block has followed
+                // `a` yet: the next one that runs on such a day is its
+                // successor there.
+                open.clear();
+                open.extend_from_slice(mask_of(a.5));
+                let from = found.len();
+                for b in &members[i + 1..] {
+                    if open.iter().all(|&w| w == 0) {
+                        break;
+                    }
+                    let runs = mask_of(b.5);
+                    if open.iter().zip(runs).all(|(o, r)| o & r == 0) {
+                        continue;
+                    }
+                    // Frequency templates have no concrete pairing.
+                    let linked = !a.6
+                        && !b.6
+                        && a.4 == b.3
+                        && (0..=DERIVED_MAX_LAYOVER_SECS).contains(&(b.0 - a.2))
+                        && !self.rules.pair_has_explicit_row_at(a.1, b.1, a.4, b.3);
+                    for (w, (o, r)) in open.iter_mut().zip(runs).enumerate() {
+                        let mut both = if linked { *o & r } else { 0 };
+                        while both != 0 {
+                            found.push((w as u32 * 64 + both.trailing_zeros(), b.1));
+                            both &= both - 1;
+                        }
+                        *o &= !r;
+                    }
+                }
+                found[from..].sort_unstable();
+                range_of[a.1 as usize] = (from as u32, found.len() as u32);
+            }
         }
+        let derived = &mut self.derived;
+        derived.starts.reserve_exact(range_of.len() + 1);
+        derived.dates.reserve_exact(found.len());
+        derived.targets.reserve_exact(found.len());
+        derived.starts.push(0);
+        for (from, to) in range_of {
+            for &(date, target) in &found[from as usize..to as usize] {
+                derived.dates.push(date);
+                derived.targets.push(target);
+            }
+            derived.starts.push(derived.targets.len() as u32);
+        }
+        self.derived_commitment = commitment_of(self.derived.iter());
         Ok(())
     }
 }
@@ -568,16 +620,20 @@ pub fn recompute_block_commitment<B: AsRef<[u8]> + Send + Sync + 'static>(
 
 /// `0x19` commitment of sorted `(source_trip, date_ordinal, target_trip)`
 /// tuples: SHA-256 over their little-endian `u32` concatenation.
-pub fn commitment_of(tuples: &[(u32, u32, u32)]) -> BlockDerivationCommitment {
+pub fn commitment_of(
+    tuples: impl IntoIterator<Item = (u32, u32, u32)>,
+) -> BlockDerivationCommitment {
     let mut h = Sha256::new();
-    for &(s, d, t) in tuples {
+    let mut count = 0u64;
+    for (s, d, t) in tuples {
+        count += 1;
         h.update(s.to_le_bytes());
         h.update(d.to_le_bytes());
         h.update(t.to_le_bytes());
     }
     BlockDerivationCommitment {
         algorithm_version: crate::v2::COMMITMENT_ALGORITHM_V1,
-        pair_date_count: tuples.len() as u64,
+        pair_date_count: count,
         tuples_sha256: h.finalize().into(),
     }
 }
@@ -588,6 +644,6 @@ mod tests {
 
     #[test]
     fn empty_tuples_commit_to_the_canonical_empty_value() {
-        assert_eq!(commitment_of(&[]), BlockDerivationCommitment::EMPTY);
+        assert_eq!(commitment_of([]), BlockDerivationCommitment::EMPTY);
     }
 }

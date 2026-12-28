@@ -53,7 +53,7 @@ fn prefix(
 fn derived_pairs(net: &Net) -> usize {
     let reader = Reader::from_bytes(net.bytes()).unwrap();
     let index = Index::build(&reader, PatternMode::Off).unwrap();
-    index.v2.as_deref().unwrap().derived.len()
+    index.v2.as_deref().unwrap().derived.iter().count()
 }
 
 #[test]
