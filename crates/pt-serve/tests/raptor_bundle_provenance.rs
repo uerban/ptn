@@ -96,7 +96,7 @@ fn raptor_bundle_200_includes_transfer_provenance_headers() {
     let expected_size = gen.transfers_bytes_len();
     let bundle_etag = gen.bundle_etag.clone();
 
-    let resp = raptor_bundle(&gen, None, false, CITY);
+    let resp = raptor_bundle(&gen, None, Default::default(), CITY);
     // Must be a 200 bytes response, not a 304.
     assert!(
         matches!(resp, pt_serve::app::response::Resp::Bytes { .. }),
@@ -170,7 +170,7 @@ fn raptor_bundle_304_includes_fresh_transfer_provenance_headers() {
     let expected_size = gen.transfers_bytes_len();
 
     // If-None-Match against the PTB ETag → 304.
-    let resp = raptor_bundle(&gen, Some(bundle_etag.as_str()), false, CITY);
+    let resp = raptor_bundle(&gen, Some(bundle_etag.as_str()), Default::default(), CITY);
     assert!(
         matches!(resp, pt_serve::app::response::Resp::NotModified { .. }),
         "If-None-Match against the bundle ETag must yield 304"
@@ -221,7 +221,7 @@ fn raptor_bundle_omits_transfer_headers_when_transfers_absent() {
         "fixture precondition: no transfers loaded"
     );
 
-    let resp = raptor_bundle(&gen, None, false, CITY);
+    let resp = raptor_bundle(&gen, None, Default::default(), CITY);
     let http = pt_serve::http::adapter::to_tiny_http(resp);
 
     assert_eq!(http.status_code().0, 200);
@@ -254,7 +254,7 @@ fn raptor_bundle_omits_timezone_header_when_generation_has_no_resolved_timezone(
     let mut generation = gen_without_transfers();
     generation.city_tz_iana.clear();
 
-    let response = raptor_bundle(&generation, None, false, CITY);
+    let response = raptor_bundle(&generation, None, Default::default(), CITY);
     let http = pt_serve::http::adapter::to_tiny_http(response);
 
     assert_eq!(http.status_code().0, 200);

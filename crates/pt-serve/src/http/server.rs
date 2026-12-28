@@ -14,8 +14,8 @@ use crate::app::{
     version as app_version,
 };
 use crate::http::adapter::{
-    self, accepts_gzip, if_generation_match, if_none_match, internal_error, method_not_allowed,
-    not_found, payload_too_large,
+    self, accepts, accepts_gzip, if_generation_match, if_none_match, internal_error,
+    method_not_allowed, not_found, payload_too_large,
 };
 use crate::ops::{Metrics, ServerCtx, TimeoutRegistry};
 use crate::poi::catalog::{
@@ -301,7 +301,7 @@ pub fn dispatch(
         Route::RaptorBundle => adapter::to_tiny_http(app_bytes::raptor_bundle(
             &gen,
             if_none_match(&req).as_deref(),
-            accepts_gzip(&req),
+            accepts(&req),
             &gen.city_slug,
         )),
         Route::TransfersFetch => adapter::to_tiny_http(app_bytes::transfers_fetch(
@@ -676,7 +676,7 @@ mod tests {
         let r = Resp::Bytes {
             body: raw_body(),
             etag: "\"x\"".to_string(),
-            gzipped: false,
+            encoding: None,
             ptb_version: 6,
             provenance: None,
         };

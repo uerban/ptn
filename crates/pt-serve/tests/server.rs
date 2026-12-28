@@ -129,6 +129,10 @@ fn seed_data_root_with_artifacts() -> (tempfile::TempDir, String, String) {
     let id = pt_shared::manifest::publication_id(&bundle_sha, &"0".repeat(64));
     let gen_dir = dir.path().join("generations").join(&id);
     std::fs::create_dir_all(&gen_dir).expect("create gen dir");
+    let mut packed = Vec::new();
+    brotli::BrotliCompress(&mut &bundle_bytes[..], &mut packed, &Default::default())
+        .expect("compress tiny.ptb");
+    std::fs::write(gen_dir.join("bundle.ptb.br"), packed).expect("write bundle.ptb.br");
     std::fs::write(gen_dir.join("bundle.ptb"), &bundle_bytes).expect("write bundle");
 
     let now_unix = std::time::SystemTime::now()
@@ -1234,6 +1238,33 @@ fn ready_reports_the_ptb_hash_that_the_bundle_etag_carries() {
         ureq_get_full(&format!("{}/api/vilnius/raptor-bundle", s.base)).unwrap();
     assert_eq!(code, 200);
     assert_eq!(header(&headers, "etag"), Some(format!("\"{bundle_sha}\"")));
+}
+
+/// The producer's `bundle.ptb.br` goes to clients that read brotli, under the
+/// same ETag; everyone else gets what they got before.
+#[test]
+fn raptor_bundle_sends_the_published_brotli() {
+    let (s, _) = spawn_with_artifacts();
+    let url = format!("{}/api/vilnius/raptor-bundle", s.base);
+    let (code, headers, body) = ureq_get_ae(&url, "gzip, deflate, br").unwrap();
+    assert_eq!(code, 200);
+    assert_eq!(header(&headers, "content-encoding"), Some("br".into()));
+    let mut unpacked = Vec::new();
+    brotli::BrotliDecompress(&mut body.as_slice(), &mut unpacked).expect("brotli body");
+    assert_eq!(unpacked, std::fs::read(tiny_ptb_path()).unwrap());
+
+    let (_, plain, _) = ureq_get_ae(&url, "gzip;q=0, br;q=0").unwrap();
+    assert_eq!(header(&plain, "content-encoding"), None);
+    assert_eq!(header(&plain, "etag"), header(&headers, "etag"));
+    let (_, gzipped, _) = ureq_get_gzip(&url).unwrap();
+    assert_eq!(header(&gzipped, "content-encoding"), Some("gzip".into()));
+
+    // A generation without the file.
+    let s = spawn(false);
+    let url = format!("{}/api/vilnius/raptor-bundle", s.base);
+    let (code, headers, _) = ureq_get_ae(&url, "br").unwrap();
+    assert_eq!(code, 200);
+    assert_eq!(header(&headers, "content-encoding"), None);
 }
 
 #[test]

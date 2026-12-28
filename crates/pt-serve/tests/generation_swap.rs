@@ -62,7 +62,12 @@ fn conditional_get_after_generation_swap_returns_new_bytes_not_304() {
         Metrics::new(),
     );
     let gen_now = ctx.current_generation();
-    let resp = raptor_bundle(&gen_now, Some(etag_a.as_str()), false, "vilnius");
+    let resp = raptor_bundle(
+        &gen_now,
+        Some(etag_a.as_str()),
+        Default::default(),
+        "vilnius",
+    );
     assert!(
         matches!(resp, Resp::NotModified { .. }),
         "If-None-Match against the active generation's own ETag must yield 304"
@@ -77,7 +82,12 @@ fn conditional_get_after_generation_swap_returns_new_bytes_not_304() {
     // Now issue a conditional GET carrying the OLD generation's ETag. The
     // active generation's etag != old etag → must be 200 + new ETag, not 304.
     let gen_now = ctx.current_generation();
-    let resp = raptor_bundle(&gen_now, Some(etag_a.as_str()), false, "vilnius");
+    let resp = raptor_bundle(
+        &gen_now,
+        Some(etag_a.as_str()),
+        Default::default(),
+        "vilnius",
+    );
     match resp {
         Resp::Bytes { etag, .. } => {
             assert_eq!(
@@ -120,7 +130,7 @@ fn conditional_get_against_active_generation_still_304s() {
     )
     .expect("gen builds from tiny.ptb");
     let etag = gen.bundle_etag.clone();
-    let resp = raptor_bundle(&gen, Some(etag.as_str()), false, "vilnius");
+    let resp = raptor_bundle(&gen, Some(etag.as_str()), Default::default(), "vilnius");
     assert!(
         matches!(resp, Resp::NotModified { .. }),
         "matching ETag on the active generation must 304"

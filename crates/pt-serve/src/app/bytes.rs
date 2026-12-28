@@ -1,10 +1,10 @@
 //! `/raptor-bundle` and its binary sidecars — streaming byte responses.
 //!
 //! Reads ETag + lazily-built gzip from the active [`Generation`]; the dispatcher
-//! probes `If-None-Match` and gzip-accept on the request side and threads those
+//! probes `If-None-Match` and the accepted encodings on the request side and threads those
 //! booleans down through these functions.
 
-use crate::app::response::{ArtifactProvenance, ByteBody, RaptorBundleProvenance, Resp};
+use crate::app::response::{Accepts, ArtifactProvenance, ByteBody, RaptorBundleProvenance, Resp};
 use crate::bundle::{generation::gzip, Generation};
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ use std::sync::Arc;
 pub fn raptor_bundle(
     gen: &Generation,
     if_none_match: Option<&str>,
-    accept_gzip: bool,
+    accept: Accepts,
     city: &str,
 ) -> Resp {
     let etag = &gen.bundle_etag;
@@ -63,7 +63,17 @@ pub fn raptor_bundle(
         };
     }
 
-    if accept_gzip {
+    if let Some(packed) = gen.bundle_brotli.as_ref().filter(|_| accept.brotli) {
+        return Resp::Bytes {
+            body: ByteBody::Raw(Arc::clone(packed)),
+            etag: etag.clone(),
+            encoding: Some("br"),
+            ptb_version,
+            provenance: Some(provenance),
+        };
+    }
+
+    if accept.gzip {
         // Lazy: first hit gzips + faults the whole file. /raptor-bundle is
         // bench/parity-only — never hit during the /plan bench — so this
         // never pollutes steady-state RSS.
@@ -73,7 +83,7 @@ pub fn raptor_bundle(
         Resp::Bytes {
             body: ByteBody::Gzip(Arc::clone(gz)),
             etag: etag.clone(),
-            gzipped: true,
+            encoding: Some("gzip"),
             ptb_version,
             provenance: Some(provenance),
         }
@@ -81,7 +91,7 @@ pub fn raptor_bundle(
         Resp::Bytes {
             body: ByteBody::Mmap(gen.bundle_bytes()),
             etag: etag.clone(),
-            gzipped: false,
+            encoding: None,
             ptb_version,
             provenance: Some(provenance),
         }
@@ -113,7 +123,7 @@ pub fn transfers_fetch(gen: &Generation, if_none_match: Option<&str>, accept_gzi
         Resp::Bytes {
             body: ByteBody::Gzip(Arc::clone(gz)),
             etag: etag.clone(),
-            gzipped: true,
+            encoding: Some("gzip"),
             ptb_version,
             provenance: None,
         }
@@ -121,7 +131,7 @@ pub fn transfers_fetch(gen: &Generation, if_none_match: Option<&str>, accept_gzi
         Resp::Bytes {
             body: ByteBody::Mmap(bytes),
             etag: etag.clone(),
-            gzipped: false,
+            encoding: None,
             ptb_version,
             provenance: None,
         }
@@ -183,7 +193,7 @@ pub fn route_geometry_fetch(
         Resp::Bytes {
             body: ByteBody::Gzip(Arc::clone(gz)),
             etag: etag.clone(),
-            gzipped: true,
+            encoding: Some("gzip"),
             ptb_version,
             provenance: None,
         }
@@ -191,7 +201,7 @@ pub fn route_geometry_fetch(
         Resp::Bytes {
             body: ByteBody::Mmap(bytes),
             etag: etag.clone(),
-            gzipped: false,
+            encoding: None,
             ptb_version,
             provenance: None,
         }

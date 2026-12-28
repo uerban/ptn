@@ -1005,6 +1005,24 @@ pub(crate) fn publish_inner(
         }
     }
 
+    // ---- Step 3h: bundle.ptb.br ------------------------------------------
+    // The timetable is a phone's largest routine download, and brotli makes it
+    // about a quarter smaller than the gzip pt-serve builds itself. Like the
+    // address corpus it stays out of the pack: it repeats bundle.ptb, and
+    // pt-serve checks it against that file before using it.
+    let quality = crate::schedule_tiles::TileBuildConfig::from_env()?.quality;
+    let packed = crate::schedule_tiles::brotli_tile::compress_bundle(
+        &std::fs::read(staging_dir.join("bundle.ptb"))?,
+        quality,
+    );
+    let packed_path = staging_dir.join("bundle.ptb.br");
+    std::fs::write(&packed_path, &packed)?;
+    fsync_file(&packed_path)?;
+    eprintln!(
+        "[producer] bundle.ptb.br quality={quality} size_bytes={}",
+        packed.len()
+    );
+
     // ----------------------- Step 4: build manifest ----------------------
     //
     // Compose the GenerationManifest. createdAt comes from the clock; the
@@ -3473,6 +3491,12 @@ mod tests {
 
         let bare = published(tick(false));
         assert_eq!(artifact(&bare), (None, None, None));
+
+        let gen_dir = dir.path().join("generations").join(&bare);
+        let packed = std::fs::read(gen_dir.join("bundle.ptb.br")).unwrap();
+        let mut unpacked = Vec::new();
+        brotli::BrotliDecompress(&mut &packed[..], &mut unpacked).unwrap();
+        assert_eq!(unpacked, std::fs::read(gen_dir.join("bundle.ptb")).unwrap());
 
         std::fs::write(&notices, source("2026-12-01")).unwrap();
         let first = published(tick(true));
