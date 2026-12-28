@@ -91,21 +91,26 @@ pub struct V2Index {
 }
 
 /// The inferred in-seat continuations: at most one target per source trip and
-/// date. Flat arrays, because a city can have hundreds of thousands of them.
+/// date. Each pair of trips is stored once, with the set of dates it holds on.
 #[derive(Debug, Default)]
 pub(crate) struct DerivedPairs {
-    /// Per source trip, where its entries start; one longer than the trips.
-    starts: Vec<u32>,
-    /// Ascending within one source trip.
-    dates: Vec<u32>,
+    /// Per source trip, its range in `targets`.
+    ranges: Vec<(u32, u32)>,
     targets: Vec<u32>,
+    /// `words` per target: the date ordinals of the pair, 64 to a word.
+    days: Vec<u64>,
+    words: usize,
 }
 
 impl DerivedPairs {
     pub(crate) fn get(&self, &(source, date): &(u32, u32)) -> Option<&[u32]> {
-        let from = *self.starts.get(source as usize)? as usize;
-        let to = *self.starts.get(source as usize + 1)? as usize;
-        let i = from + self.dates.get(from..to)?.binary_search(&date).ok()?;
+        let (word, bit) = (date as usize / 64, date % 64);
+        if word >= self.words {
+            return None;
+        }
+        let &(from, to) = self.ranges.get(source as usize)?;
+        let i = (from as usize..to as usize)
+            .find(|i| (self.days[i * self.words + word] >> bit) & 1 == 1)?;
         self.targets.get(i..i + 1)
     }
 
@@ -113,17 +118,36 @@ impl DerivedPairs {
         self.targets.is_empty()
     }
 
-    /// Whether `source` has a continuation on any date.
-    fn has_source(&self, source: usize) -> bool {
-        self.starts[source] < self.starts[source + 1]
-    }
-
     /// `(source_trip, date_ordinal, target_trip)`, ascending.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
-        self.starts.windows(2).enumerate().flat_map(move |(t, w)| {
-            (w[0] as usize..w[1] as usize).map(move |i| (t as u32, self.dates[i], self.targets[i]))
-        })
+        self.ranges
+            .iter()
+            .enumerate()
+            .flat_map(move |(source, &(from, to))| {
+                let pairs = from as usize..to as usize;
+                (0..self.words).flat_map(move |w| {
+                    let any = pairs
+                        .clone()
+                        .fold(0, |acc, i| acc | self.days[i * self.words + w]);
+                    let pairs = pairs.clone();
+                    set_bits(any).filter_map(move |bit| {
+                        let i = pairs
+                            .clone()
+                            .find(|i| (self.days[i * self.words + w] >> bit) & 1 == 1)?;
+                        Some((source as u32, w as u32 * 64 + bit, self.targets[i]))
+                    })
+                })
+            })
     }
+}
+
+/// The positions of the set bits, ascending.
+fn set_bits(mut word: u64) -> impl Iterator<Item = u32> {
+    core::iter::from_fn(move || {
+        let bit = (word != 0).then(|| word.trailing_zeros())?;
+        word &= word - 1;
+        Some(bit)
+    })
 }
 
 /// Per stop, its `(pattern, position)` pairs ([`V2Index::stop_positions`]).
@@ -477,7 +501,8 @@ impl V2Index {
         }
         if !v2.derived.is_empty() {
             for (t, level) in v2.instance_level.iter_mut().enumerate() {
-                *level |= v2.derived.has_source(t);
+                let (from, to) = v2.derived.ranges[t];
+                *level |= from < to;
             }
         }
         Ok(v2)
@@ -542,10 +567,10 @@ impl V2Index {
             let from = service as usize * words;
             masks.get(from..from + words).unwrap_or(&[])
         };
-        // `(date_ordinal, target_trip)` grouped by source, and each source's
-        // range in it. A trip has one block, so it is a source once.
-        let mut found: Vec<(u32, u32)> = Vec::new();
-        let mut range_of = alloc::vec![(0u32, 0u32); self.trips.len()];
+        let derived = &mut self.derived;
+        derived.words = words;
+        // A trip has one block, so it is a source once.
+        derived.ranges = alloc::vec![(0, 0); self.trips.len()];
         let mut open: Vec<u64> = Vec::with_capacity(words);
         for k in &keys {
             let members = blocks.get_mut(k).expect("block key");
@@ -556,7 +581,7 @@ impl V2Index {
                 // successor there.
                 open.clear();
                 open.extend_from_slice(mask_of(a.5));
-                let from = found.len();
+                let from = derived.targets.len() as u32;
                 for b in &members[i + 1..] {
                     if open.iter().all(|&w| w == 0) {
                         break;
@@ -571,31 +596,21 @@ impl V2Index {
                         && a.4 == b.3
                         && (0..=DERIVED_MAX_LAYOVER_SECS).contains(&(b.0 - a.2))
                         && !self.rules.pair_has_explicit_row_at(a.1, b.1, a.4, b.3);
-                    for (w, (o, r)) in open.iter_mut().zip(runs).enumerate() {
-                        let mut both = if linked { *o & r } else { 0 };
-                        while both != 0 {
-                            found.push((w as u32 * 64 + both.trailing_zeros(), b.1));
-                            both &= both - 1;
-                        }
+                    if linked {
+                        derived.targets.push(b.1);
+                        derived
+                            .days
+                            .extend(open.iter().zip(runs).map(|(o, r)| o & r));
+                    }
+                    for (o, r) in open.iter_mut().zip(runs) {
                         *o &= !r;
                     }
                 }
-                found[from..].sort_unstable();
-                range_of[a.1 as usize] = (from as u32, found.len() as u32);
+                derived.ranges[a.1 as usize] = (from, derived.targets.len() as u32);
             }
         }
-        let derived = &mut self.derived;
-        derived.starts.reserve_exact(range_of.len() + 1);
-        derived.dates.reserve_exact(found.len());
-        derived.targets.reserve_exact(found.len());
-        derived.starts.push(0);
-        for (from, to) in range_of {
-            for &(date, target) in &found[from as usize..to as usize] {
-                derived.dates.push(date);
-                derived.targets.push(target);
-            }
-            derived.starts.push(derived.targets.len() as u32);
-        }
+        derived.targets.shrink_to_fit();
+        derived.days.shrink_to_fit();
         self.derived_commitment = commitment_of(self.derived.iter());
         Ok(())
     }
