@@ -571,6 +571,7 @@ pub(crate) fn build_generation_with_policy(
         )],
     );
 
+    let bundle_brotli = crate::bundle::generation::load_bundle_brotli(gen_dir, &bundle_arc);
     let notices = crate::bundle::generation::load_notices_artifact(
         gen_dir,
         inputs.manifest.notices_sha256.as_deref(),
@@ -612,6 +613,7 @@ pub(crate) fn build_generation_with_policy(
         gtfs_manifest_response,
         address_search,
         notices,
+        bundle_brotli,
         epoch: inputs.epoch,
         pattern_mode: inputs.pattern_mode,
     };

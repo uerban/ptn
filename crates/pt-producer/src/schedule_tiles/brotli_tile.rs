@@ -63,6 +63,20 @@ impl TileCompressor for Brotli {
     }
 }
 
+/// The timetable at `quality`, for hosts to send instead of compressing it
+/// themselves. Binary, so not the TEXT mode of the tiles.
+pub fn compress_bundle(bundle: &[u8], quality: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: quality as i32,
+        size_hint: bundle.len(),
+        ..Default::default()
+    };
+    brotli::BrotliCompress(&mut &bundle[..], &mut out, &params)
+        .expect("in-memory brotli compress should not fail");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

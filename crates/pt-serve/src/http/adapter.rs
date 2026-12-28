@@ -3,7 +3,7 @@
 //! This is the SINGLE file in the crate (besides `http::dispatch` and the `bin/main.rs` bind site)
 //! that is allowed to import `tiny_http`.
 
-use crate::app::response::{RaptorBundleProvenance, Resp};
+use crate::app::response::{Accepts, RaptorBundleProvenance, Resp};
 use serde::Serialize;
 use std::io::Cursor;
 use tiny_http::{Header, Request, Response, ResponseBox, StatusCode};
@@ -18,10 +18,22 @@ use tiny_http::{Header, Request, Response, ResponseBox, StatusCode};
 /// an internal artifact.
 pub const BUNDLE_HASH_HEADER: &str = "X-PT-Bundle-Hash";
 
+/// The encodings [`crate::app::bytes::raptor_bundle`] can choose from.
+pub fn accepts(req: &Request) -> Accepts {
+    Accepts {
+        gzip: accepts_gzip(req),
+        brotli: accepts_encoding(req, "br"),
+    }
+}
+
 /// Token-aware gzip detection with RFC 7231 q-value handling — mirrors Node's
 /// `/\bgzip\b/i`. See the deleted `handlers::bytes::accepts_gzip` for the
 /// original commentary.
 pub fn accepts_gzip(req: &Request) -> bool {
+    accepts_encoding(req, "gzip")
+}
+
+fn accepts_encoding(req: &Request, encoding: &str) -> bool {
     req.headers()
         .iter()
         .find(|h| h.field.equiv("Accept-Encoding"))
@@ -29,7 +41,7 @@ pub fn accepts_gzip(req: &Request) -> bool {
             h.value.as_str().split(',').any(|part| {
                 let mut segs = part.split(';');
                 let token = segs.next().unwrap_or("").trim();
-                if !token.eq_ignore_ascii_case("gzip") {
+                if !token.eq_ignore_ascii_case(encoding) {
                     return false;
                 }
                 !segs.any(|param| {
@@ -85,7 +97,7 @@ fn hdr(name: &str, value: &str) -> Header {
 
 fn ok_byte_headers(
     etag: &str,
-    gzipped: bool,
+    encoding: Option<&str>,
     ptb_version: u16,
     cache_control: &str,
 ) -> Vec<Header> {
@@ -98,8 +110,8 @@ fn ok_byte_headers(
         // the bundle header, not the compile-time const).
         hdr("X-Ptb-Version", &ptb_version.to_string()),
     ];
-    if gzipped {
-        headers.push(hdr("Content-Encoding", "gzip"));
+    if let Some(encoding) = encoding {
+        headers.push(hdr("Content-Encoding", encoding));
     }
     headers
 }
@@ -152,7 +164,7 @@ pub fn to_tiny_http(resp: Resp) -> ResponseBox {
         Resp::Bytes {
             body,
             etag,
-            gzipped,
+            encoding,
             ptb_version,
             provenance,
         } => {
@@ -167,7 +179,7 @@ pub fn to_tiny_http(resp: Resp) -> ResponseBox {
             } else {
                 "public, max-age=300"
             };
-            let mut headers = ok_byte_headers(&etag, gzipped, ptb_version, cache_control);
+            let mut headers = ok_byte_headers(&etag, encoding, ptb_version, cache_control);
             if let Some(p) = provenance.as_ref() {
                 headers.extend(provenance_headers(p));
             }
@@ -684,7 +696,7 @@ mod tests {
         let resp = to_tiny_http(Resp::Bytes {
             body: ByteBody::Raw(body),
             etag: "\"abc\"".to_string(),
-            gzipped: false,
+            encoding: None,
             ptb_version: 6,
             provenance: None,
         });

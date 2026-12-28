@@ -72,6 +72,13 @@ pub struct ArtifactProvenance {
     pub size: u64,
 }
 
+/// The compressed forms a client can read, from its `Accept-Encoding`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Accepts {
+    pub gzip: bool,
+    pub brotli: bool,
+}
+
 /// Raptor-bundle provenance payload. Its mere presence on a `Resp::Bytes` /
 /// `Resp::NotModified` marks the response as a raptor-bundle response: the
 /// adapter then emits `X-PT-Raptor-Bundle-Provenance: transfers-v1` (the
@@ -109,9 +116,9 @@ pub enum Resp {
     Bytes {
         body: ByteBody,
         etag: String,
-        /// True iff the body is gzipped — adapter adds
-        /// `Content-Encoding: gzip` accordingly.
-        gzipped: bool,
+        /// How the body is compressed, sent as `Content-Encoding`; `None` for
+        /// plain bytes.
+        encoding: Option<&'static str>,
         /// Live PTB header version of the generation that produced these
         /// bytes (`reader.header().version`). Emitted as `X-Ptb-Version` so
         /// an operator can confirm which on-disk format is actually being

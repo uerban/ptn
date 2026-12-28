@@ -19,7 +19,7 @@ use crate::ops::Metrics;
 use pt_core::{Index, Reader, Transfers};
 use pt_shared::validate::errors::{IoErr, ValidationError};
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -96,6 +96,9 @@ pub struct Generation {
     /// invalidates the cache implicitly (the old `Arc<Generation>` is dropped
     /// once the last in-flight request returns).
     pub bundle_gzip: OnceLock<Arc<[u8]>>,
+    /// `bundle.ptb.br` as the producer wrote it ([`load_bundle_brotli`]).
+    /// `None` when the generation has none; `/raptor-bundle` then uses gzip.
+    pub bundle_brotli: Option<Arc<[u8]>>,
     /// ETag for `/transfers/fetch` (full-content sha256 hex). `None` when no
     /// transfers artifact is loaded.
     pub transfers_etag: Option<String>,
@@ -302,6 +305,34 @@ impl NoticesArtifact {
     pub fn hash(&self) -> &str {
         self.etag.trim_matches('"')
     }
+}
+
+/// Load `<generation>/bundle.ptb.br`, the timetable compressed when it was
+/// published. Compressing it here would cost seconds and tens of megabytes.
+///
+/// The file only saves bandwidth, so a missing, damaged or foreign one is not
+/// an error: the server falls back to gzip. It is used only when it unpacks to
+/// exactly the bundle being served.
+pub(crate) fn load_bundle_brotli(gen_dir: &Path, bundle: &[u8]) -> Option<Arc<[u8]>> {
+    let packed = std::fs::read(gen_dir.join("bundle.ptb.br")).ok()?;
+    let mut unpacked = brotli::Decompressor::new(packed.as_slice(), 64 * 1024);
+    let mut rest = bundle;
+    let mut chunk = [0u8; 64 * 1024];
+    let same = loop {
+        match unpacked.read(&mut chunk) {
+            Ok(0) => break rest.is_empty(),
+            Ok(n) => match rest.strip_prefix(&chunk[..n]) {
+                Some(after) => rest = after,
+                None => break false,
+            },
+            Err(_) => break false,
+        }
+    };
+    if !same {
+        eprintln!("pt-serve: bundle.ptb.br does not unpack to bundle.ptb; serving gzip instead");
+        return None;
+    }
+    Some(Arc::from(packed))
 }
 
 /// Load `<generation>/service-notices.json` iff the manifest advertises it.
@@ -905,6 +936,7 @@ pub struct GenerationParts {
     /// Optional loaded `address-search.json` sidecar.
     pub address_search: Option<AddressSearchSidecar>,
     pub notices: Option<NoticesArtifact>,
+    pub bundle_brotli: Option<Arc<[u8]>>,
     pub epoch: u64,
     pub pattern_mode: pt_core::PatternMode,
 }
@@ -966,6 +998,7 @@ impl Generation {
             has_transfers: parts.has_transfers,
             bundle_etag: parts.bundle_etag,
             bundle_gzip: OnceLock::new(),
+            bundle_brotli: parts.bundle_brotli,
             transfers_etag: parts.transfers_etag,
             transfers_gzip: OnceLock::new(),
             route_geometry_etag: parts.route_geometry_etag,
@@ -1087,6 +1120,8 @@ impl Generation {
             Err(_) => None,
         };
 
+        let bundle_brotli = load_bundle_brotli(gen_dir, &bundle_mmap);
+
         Ok(Generation::new(
             GenerationParts {
                 transfers_mmap,
@@ -1124,6 +1159,7 @@ impl Generation {
                 gtfs_manifest_response,
                 address_search,
                 notices,
+                bundle_brotli,
                 // Single-generation P3 baseline; the reload runner increments per generation.
                 epoch: 0,
                 pattern_mode,
@@ -1250,6 +1286,34 @@ mod tests {
     }
 
     const NOTICES: &[u8] = b"{\"schemaVersion\":1,\"notices\":[]}\n";
+
+    #[test]
+    fn bundle_brotli_is_used_only_when_it_unpacks_to_the_bundle() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let bundle: Vec<u8> = (0..200_000u32)
+            .flat_map(|i| (i / 7).to_le_bytes())
+            .collect();
+        let load = |packed: Option<&[u8]>| {
+            if let Some(packed) = packed {
+                std::fs::write(dir.path().join("bundle.ptb.br"), packed).unwrap();
+            }
+            super::load_bundle_brotli(dir.path(), &bundle)
+        };
+        let pack = |bytes: &[u8]| {
+            let mut out = Vec::new();
+            brotli::BrotliCompress(&mut &bytes[..], &mut out, &Default::default()).unwrap();
+            out
+        };
+        assert!(load(None).is_none());
+        let good = pack(&bundle);
+        assert_eq!(load(Some(&good)).as_deref(), Some(good.as_slice()));
+        assert!(load(Some(&good[..good.len() - 9])).is_none(), "cut short");
+        assert!(load(Some(b"not brotli")).is_none());
+        assert!(load(Some(&pack(&bundle[..bundle.len() - 1]))).is_none());
+        let mut longer = bundle.clone();
+        longer.push(0);
+        assert!(load(Some(&pack(&longer))).is_none());
+    }
 
     #[test]
     fn notices_load_only_when_the_manifest_advertises_them() {
