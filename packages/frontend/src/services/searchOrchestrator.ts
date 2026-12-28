@@ -114,6 +114,9 @@ export interface SearchQuery {
   destStopIds?: string[];
 }
 
+/** How long a search waits for the walking graph before it estimates walks. */
+export const STREET_WALKS_WAIT_MS = 2_000;
+
 /** The endpoint fields of a query: what entry and exit stops are found from. */
 export type EndpointStopsQuery = Pick<SearchQuery,
   "origin" | "destination" | "originStopId" | "destStopId" | "originStopIds" | "destStopIds">;
@@ -199,31 +202,32 @@ export class SearchOrchestrator {
   }
 
   /**
-   * Lazy OSRM init: try to initialize with a timeout so the first search can
-   * benefit from OSRM if it loads quickly. Falls back to radius-based stop
-   * lookup if init takes too long or fails.
+   * Walks to and from stops are measured along streets, on the city's walking
+   * graph. The first search may still be downloading it: after
+   * `STREET_WALKS_WAIT_MS` the search goes on with straight-line estimates, and
+   * its walks are marked as estimated.
    */
   private async awaitOsrm(query: EndpointStopsQuery): Promise<void> {
-    const streetWalks = import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && this.config.cityId;
-    if (streetWalks) {
+    const { cityId } = this.config;
+    if (cityId) {
       const { mobilityProfile, maxWalkSecs, walkSpeedMps, runToCatch, signal, assertCurrent } = this.config;
-      this.config.osrm = graphEndpointReach(streetWalks, mobilityProfile ?? "default", maxWalkSecs, walkSpeedMps,
+      this.config.osrm = graphEndpointReach(cityId, mobilityProfile ?? "default", maxWalkSecs, walkSpeedMps,
         !!runToCatch, signal, assertCurrent, [query.origin, query.destination]);
     }
     const { osrm } = this.config;
-    if (!osrm.isReady() && this.config.cityId) {
+    if (!osrm.isReady() && cityId) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        if (streetWalks) await osrm.init(streetWalks);
-        else await Promise.race([
-          osrm.init(this.config.cityId),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+        await Promise.race([
+          osrm.init(cityId),
+          new Promise<void>((resolve) => { timer = setTimeout(resolve, STREET_WALKS_WAIT_MS); }),
         ]);
       } catch (err) {
-        console.warn("OSRM lazy init failed, using radius fallback:", err);
+        console.warn("Walking graph failed to load, estimating walks:", err);
+      } finally {
+        clearTimeout(timer);
       }
-      if (!osrm.isReady()) {
-        console.warn("OSRM init timed out, using radius-based fallback");
-      }
+      if (!osrm.isReady()) console.warn("Walking graph is not ready, estimating walks");
     }
   }
 
@@ -241,7 +245,7 @@ export class SearchOrchestrator {
       maxWalkSecs, walkSpeedMps, radiusMeters: fallbackRadiusMeters,
       runToCatch: this.config.runToCatch,
       osmLookup,
-      ...(import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && this.config.cityId ? { graphExpected: true } : {}),
+      ...(this.config.cityId ? { graphExpected: true } : {}),
     };
     const [entryStops, exitStops] = await Promise.all([
       findReachableStops(

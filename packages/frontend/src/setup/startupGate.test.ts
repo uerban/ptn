@@ -24,6 +24,10 @@ vi.mock("../services/deviceCities.ts", () => ({
 }));
 
 const init = vi.fn(async (_cityId: string) => {});
+const ensureCity = vi.fn(async (_cityId: string) => "ready");
+const settings = { routingMode: "on-device" };
+vi.mock("../services/walkGraphClient.ts", () => ({ walkGraphClient: { ensureCity } }));
+vi.mock("../stores/settingsStore.ts", () => ({ useSettingsStore: { getState: () => settings } }));
 vi.mock("../stores/gtfsDataStore.ts", () => ({ useGtfsDataStore: { getState: () => ({ init }) } }));
 
 const city = (id: string): CityConfig =>
@@ -63,7 +67,7 @@ describe("startup gate", () => {
     expect(pendingDeepLink({ pathname: "/search", search: "?toStopId=1" })).toBe("/search?toStopId=1");
   });
 
-  it("starts loading the timetable early on Search only", async () => {
+  it("starts loading the timetable and the walking graph early on Search only", async () => {
     const { runStartupGate } = await import("./startupGate.ts");
     await completeSetup();
     localStorage.setItem("ptn-city", JSON.stringify({ state: { activeCity: { id: "riga" } }, version: 0 }));
@@ -72,11 +76,19 @@ describe("startup gate", () => {
       await runStartupGate({ cities: [city("vilnius"), city("riga")], catalogWasCached: false });
       await vi.dynamicImportSettled();
       expect(init).not.toHaveBeenCalled();
+      expect(ensureCity).not.toHaveBeenCalled();
       history.replaceState(null, "", "/search?toStopId=1");
       await runStartupGate({ cities: [city("vilnius"), city("riga")], catalogWasCached: false });
       await vi.waitFor(() => expect(init).toHaveBeenCalledWith("riga"));
+      await vi.waitFor(() => expect(ensureCity).toHaveBeenCalledExactlyOnceWith("riga"));
+      settings.routingMode = "remote-primary";
+      await runStartupGate({ cities: [city("vilnius"), city("riga")], catalogWasCached: false });
+      await vi.waitFor(() => expect(init).toHaveBeenCalledTimes(2));
+      await vi.dynamicImportSettled();
+      expect(ensureCity).toHaveBeenCalledTimes(1);
       expect(showSetupShell).not.toHaveBeenCalled();
     } finally {
+      settings.routingMode = "on-device";
       history.replaceState(null, "", "/");
     }
   });

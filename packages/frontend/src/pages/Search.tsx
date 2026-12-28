@@ -530,11 +530,9 @@ export function SearchPage() {
   // Keep one key per field so refreshes cannot replay old links over user edits.
   const stopPrefillKey = JSON.stringify([cityId, searchParams.get("fromStopId"), searchParams.get("toStopId")]);
   const manualEndpointKeysRef = useRef<Partial<Record<"from" | "to", string>>>({});
+  useEffect(() => openGraphEndpointReach(), [cityId]);
   useEffect(() => {
-    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1") return openGraphEndpointReach();
-  }, [cityId]);
-  useEffect(() => {
-    if (import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" && (!fromEndpoint || !toEndpoint)) clearGraphEndpointReach();
+    if (!fromEndpoint || !toEndpoint) clearGraphEndpointReach();
   }, [fromEndpoint, toEndpoint]);
   const routeGroupCity = useCityStore((s) => s.activeCity);
   const enabledRouteGroupsByCity = useSettingsStore((s) => s.enabledRouteGroupsByCity);
@@ -563,16 +561,12 @@ export function SearchPage() {
   // recovery affordance; the standing modes are NOT gated on it.
   const remoteRoutingAvailable = useRemoteRoutingAvailable(cityId);
   const raptorReady = useGtfsDataStore((s) => s.raptorIndex !== null);
-  // Walking the whole way needs the walking graph. Load it while the rider,
-  // with one end named, still chooses the other. A search that starts with both
-  // ends loads it only if the trip is short enough to walk.
-  const choosingOtherEnd = (fromEndpoint === null) !== (toEndpoint === null);
-  // A street-walk search always needs it; a stop link names an end before stops load.
-  const tripStarted = import.meta.env.VITE_PTN_GRAPH_ENDPOINT_WALKS === "1" &&
-    (fromEndpoint !== null || toEndpoint !== null || searchParams.has("fromStopId") || searchParams.has("toStopId"));
+  // Every search measures its walks on the walking graph. Load it as soon as one
+  // end is named; a stop link names an end before stops load.
+  const tripStarted = fromEndpoint !== null || toEndpoint !== null || searchParams.has("fromStopId") || searchParams.has("toStopId");
   useEffect(() => {
-    if ((choosingOtherEnd || tripStarted) && !remoteAllowed) void walkGraphClient.ensureCity(cityId);
-  }, [choosingOtherEnd, tripStarted, remoteAllowed, cityId]);
+    if (tripStarted && !remoteAllowed) void walkGraphClient.ensureCity(cityId);
+  }, [tripStarted, remoteAllowed, cityId]);
   const gtfsSyncing = useGtfsDataStore((s) => s.syncing);
   // Subscribe to ptRouter so the auto-search effect re-fires when the
   // wasm engine's PtRouter lands. A search that already settled with an

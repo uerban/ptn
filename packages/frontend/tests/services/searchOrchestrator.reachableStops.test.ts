@@ -2,7 +2,7 @@
 // for the opt-in arrive-by experiment. Both must give the same stops.
 import { afterEach, describe, it, expect, vi } from "vitest";
 import type { RaptorQuery } from "@pt/shared";
-import { SearchOrchestrator, type SearchConfig } from "../../src/services/searchOrchestrator.ts";
+import { STREET_WALKS_WAIT_MS, SearchOrchestrator, type SearchConfig } from "../../src/services/searchOrchestrator.ts";
 import type { RaptorIndex } from "../../src/services/raptorIndex.ts";
 import { walkGraphClient } from "../../src/services/walkGraphClient.ts";
 
@@ -25,9 +25,10 @@ const query = {
 };
 
 describe("SearchOrchestrator.reachableStops", () => {
-  it("returns the stops search plans from, after the same OSRM wait", async () => {
+  it("returns the stops search plans from, after the same wait for the walking graph", async () => {
     let planned: RaptorQuery | null = null;
-    const osrm = { isReady: () => false, table: vi.fn(), init: vi.fn(async () => { throw new Error("no osrm"); }) };
+    const load = vi.spyOn(walkGraphClient, "ensureCity").mockRejectedValue(new Error("no graph"));
+    const osrm = { isReady: () => false, table: vi.fn(), init: vi.fn() };
     const config: SearchConfig = {
       raptorIndex: index, allStops, getDelay: () => null, cityId: "vilnius", feedTz: "Europe/Vilnius",
       osrm: osrm as never, runToCatch: true,
@@ -35,9 +36,9 @@ describe("SearchOrchestrator.reachableStops", () => {
     };
     const orchestrator = new SearchOrchestrator(config);
     const { entryStops, exitStops } = await orchestrator.reachableStops(query);
-    expect(osrm.init).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(1);
     await orchestrator.search({ ...query, departureTime: new Date("2026-10-12T08:00:00+03:00"), ranking: "fastest" });
-    expect(osrm.init).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(2);
     expect(planned).not.toBeNull();
     const walks = (stops: { stopId: string; walkSecs: number }[]) => stops.map((s) => ({ stopId: s.stopId, walkSecs: s.walkSecs }));
     expect(walks(entryStops)).toEqual(planned!.entryStops);
@@ -47,8 +48,7 @@ describe("SearchOrchestrator.reachableStops", () => {
     expect(entryStops.concat(exitStops).some((s) => s.stopId === "FAR")).toBe(false);
   });
 
-  it("measures walks on the street graph when that is on", async () => {
-    vi.stubEnv("VITE_PTN_GRAPH_ENDPOINT_WALKS", "1");
+  it("measures walks on the street graph", async () => {
     const load = vi.spyOn(walkGraphClient, "ensureCity").mockResolvedValue("ready");
     vi.spyOn(walkGraphClient, "isReady").mockReturnValueOnce(false).mockReturnValue(true);
     const distances = vi.spyOn(walkGraphClient, "distanceFor").mockImplementation(async (_city, _from, points) => points.map(() => 400));
@@ -63,6 +63,24 @@ describe("SearchOrchestrator.reachableStops", () => {
     expect(entryStops).toEqual([
       { stopId: "S1", walkSecs: 320, distanceMeters: 400 }, { stopId: "S2", walkSecs: 320, distanceMeters: 400 },
     ]);
+  });
+
+  it("goes on with estimated walks when the walking graph takes too long", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(walkGraphClient, "ensureCity").mockReturnValue(new Promise(() => {}));
+      vi.spyOn(walkGraphClient, "isReady").mockReturnValue(false);
+      const stops = new SearchOrchestrator({
+        raptorIndex: index, allStops, getDelay: () => null, cityId: "vilnius", feedTz: "Europe/Vilnius",
+        osrm: { isReady: () => false, table: vi.fn(), init: vi.fn() } as never, walkSpeedMps: 1.25,
+      }).reachableStops({ origin: query.origin, destination: query.destination });
+      await vi.advanceTimersByTimeAsync(STREET_WALKS_WAIT_MS);
+      const { entryStops } = await stops;
+      expect(entryStops.map((s) => s.stopId)).toEqual(["S1", "S2"]);
+      expect(entryStops.filter((s) => s.walkSecs > 0).every((s) => s.distanceEstimated)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
