@@ -107,6 +107,13 @@ export function pendingDeepLink(loc: Pick<Location, "pathname" | "search">): str
 async function enterCity(cities: readonly CityConfig[], cityId: string): Promise<void> {
   const { useCityStore } = await import("../stores/cityStore.ts");
   useCityStore.getState().setActiveCity(cities.find((city) => city.id === cityId)!);
+  // Search needs the timetable first: load it while the app's code still loads.
+  // Search's own request joins this one. Other pages paint before they load it.
+  if (globalThis.location.pathname === "/search") {
+    void import("../stores/gtfsDataStore.ts")
+      .then(({ useGtfsDataStore }) => useGtfsDataStore.getState().init(cityId))
+      .catch(() => { /* Search loads it again and shows the error. */ });
+  }
 }
 
 export async function runStartupGate(input: StartupGateInput): Promise<void> {
