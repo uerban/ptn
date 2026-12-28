@@ -9,6 +9,7 @@ import { BackendStatus } from "./BackendStatus.tsx";
 import { GeocoderStatusChip } from "./GeocoderStatusChip.tsx";
 import { PersonalStorageNotice } from "../Privacy/PersonalStorageNotice.tsx";
 import { Icon } from "../Icon.tsx";
+import { ContinueJourney } from "../Guidance/ContinueJourney.tsx";
 import { usePresentationText } from "../../i18n/presentationStrings.ts";
 
 export function Layout() {
@@ -44,6 +45,7 @@ export function Layout() {
       <GeocoderStatusChip />
       {!fitSearchPicker && <PersonalStorageNotice />}
 
+      {!fitSearchPicker && <ContinueJourney />}
       <main id="main-content" tabIndex={-1} className="flex-1 overflow-hidden relative">
         <Outlet />
       </main>

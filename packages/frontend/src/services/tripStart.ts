@@ -73,8 +73,8 @@ export function withdrawnTripReason(itinerary: Itinerary): "cancelled" | "remove
 }
 
 /** Start guidance, asking for what it uses. Call from the user's action. */
-export function beginTrip(itinerary: Itinerary): void {
+export function beginTrip(itinerary: Itinerary, legIndex = 0, resume = false): void {
   liveLocation.request("navigation");
   if (useSettingsStore.getState().tripNotificationsEnabled) void requestNotificationPermission();
-  useGuidanceStore.getState().startNavigation(itinerary);
+  useGuidanceStore.getState().startNavigation(itinerary, legIndex, resume);
 }
