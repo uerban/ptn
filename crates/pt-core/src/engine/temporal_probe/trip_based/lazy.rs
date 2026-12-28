@@ -235,7 +235,12 @@ impl<'a, B: AsRef<[u8]> + Send + Sync + 'static> LazyPredecessors<'a, B> {
                 if !event.is_source() || !super::prefix::continues_in_seat(v2, event) {
                     continue;
                 }
-                for &target in &v2.derived[&(event.trip_idx, event.date_ordinal)] {
+                for &target in v2
+                    .derived
+                    .get(&(event.trip_idx, event.date_ordinal))
+                    .into_iter()
+                    .flatten()
+                {
                     charge(&mut diagnostics, config.max_work)?;
                     diagnostics.rule_candidate_edges += 1;
                     derived_sources

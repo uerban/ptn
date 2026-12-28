@@ -1526,7 +1526,7 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
             .v2
             .derived
             .get(&(src, l.inst.date))
-            .cloned()
+            .map(<[u32]>::to_vec)
             .unwrap_or_default();
         for tgt in derived {
             let ti = self.v2.trips[tgt as usize];

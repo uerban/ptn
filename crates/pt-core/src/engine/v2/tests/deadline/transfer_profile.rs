@@ -201,7 +201,7 @@ fn transfer_profile_restores_ordinary_credit_without_charging_inseat_as_transfer
                     .unwrap()
                     .derived
                     .iter()
-                    .any(|(&(trip, _), targets)| trip == a && targets.contains(&b)),
+                    .any(|(trip, _, target)| trip == a && target == b),
                 real_inseat
             );
             let events = build_event_index(
