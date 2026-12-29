@@ -441,7 +441,6 @@ describe("Arrive-by toolbar", () => {
 
 describe("Arrive-by results", () => {
   it("switches the applied search to closest arrival and renders its result", async () => {
-    vi.stubEnv("VITE_PTN_CLOSEST_ARRIVAL", "1");
     render(<Page />);
     await applyDefault();
     const control = screen.getByRole("button", { name: "Closest arrival" });
@@ -459,7 +458,7 @@ describe("Arrive-by results", () => {
     render(<Page />);
     await applyDefault();
     expect(screen.queryByTestId("normal-results")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Closest arrival" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Closest arrival" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("status")).toHaveTextContent("Finding the latest departure");
     expect(cardTexts()).toHaveLength(0);
     emit(state("latest", [LATEST]));

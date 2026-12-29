@@ -35,7 +35,7 @@ const STAGES = [
   { goal: "fastest", latestStage: "reverse-scan", walkingTransferBounds: true },
   { goal: "fewest-transfers", latestStage: "reverse-scan", walkingTransferBounds: true },
   { goal: "least-walking", latestStage: "reverse-scan", walkingTransferBounds: true },
-  // Opt-in in the app (VITE_PTN_CLOSEST_ARRIVAL); older engines do not have it.
+  // Runs when the rider asks for it; older engines do not have it.
   { goal: "closest-arrival", latestStage: "full-window", walkingTransferBounds: false },
 ];
 
