@@ -265,9 +265,9 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect }: {
 
   return (
     <div data-testid="arrive-by-results" data-status={view.kind === "search" ? view.state.status : view.kind}>
-      {import.meta.env.VITE_PTN_CLOSEST_ARRIVAL === "1" && <button type="button" aria-pressed={closest} className={ACTION_CLASS} onClick={() => setClosest((prev) => !prev)}>
+      <button type="button" aria-pressed={closest} className={ACTION_CLASS} onClick={() => setClosest((prev) => !prev)}>
         {t("arriveBy.closest_option", "Closest arrival")}
-      </button>}
+      </button>
       <p role="status" className="px-1 pt-2 pb-1 text-xs text-fg-secondary empty:hidden">{status}</p>
       {body}
     </div>
