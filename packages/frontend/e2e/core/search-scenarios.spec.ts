@@ -145,6 +145,31 @@ test.describe("Arrive by @mock-api", () => {
   });
 });
 
+test("a reload offers to continue the journey @mock-api", async ({ page }) => {
+  // The 08:00 ride leaves this minute; the next one can still be caught.
+  const { cards } = await search(page, "bridge", "gate", "08:01", TUESDAY, { scheduleMode: true, tripNotificationsEnabled: false });
+  await cards.first().click({ timeout: 20_000 });
+  const guidance = page.getByTestId("text-guidance");
+  const explainer = page.getByTestId("trip-start-explainer");
+  await expect(explainer.or(guidance).first()).toBeVisible();
+  if (await explainer.isVisible()) await page.getByTestId("trip-start-confirm").click();
+  await expect(guidance).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Continue journey" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByLabel("Current leg")).toContainText("Green Bridge → Market");
+  await page.getByRole("button", { name: "Continue journey" }).click();
+  if (await explainer.isVisible()) await page.getByTestId("trip-start-confirm").click();
+  await expect(guidance).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Continue journey" })).toHaveCount(0);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Discard saved journey" }).click();
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Settings" }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Continue journey" })).toHaveCount(0);
+});
+
 test("a day of travel works with the network off @offline", async ({ page, context }, testInfo) => {
   test.skip(testInfo.project.name !== "offline", "Requires built PWA with service workers enabled");
   test.setTimeout(90_000);

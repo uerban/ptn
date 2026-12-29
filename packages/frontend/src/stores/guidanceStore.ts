@@ -7,7 +7,9 @@ import type {
   WalkingProgress,
   TransitProgress,
 } from "@pt/shared";
+import { useCityStore } from "./cityStore.ts";
 import { useRtStore } from "./rtStore.ts";
+import { clearGuidanceRecovery, saveGuidanceRecovery } from "../services/guidanceRecovery.ts";
 
 interface GuidanceState {
   phase: GuidancePhase;
@@ -25,7 +27,8 @@ interface GuidanceState {
    */
   completedItinerary: Itinerary | null;
 
-  startNavigation: (itinerary: Itinerary) => void;
+  /** `resume` continues a journey saved before a reload, from `legIndex`. */
+  startNavigation: (itinerary: Itinerary, legIndex?: number, resume?: boolean) => void;
   stopNavigation: () => void;
   advanceLeg: () => void;
   enterRiderMode: (activation: RiderModeActivation, tripId: string) => void;
@@ -61,16 +64,21 @@ const initialState = {
   completedItinerary: null as Itinerary | null,
 };
 
+/** The city the journey was started in; the rider may look at another meanwhile. */
+let tripCityId = "";
+
 export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   ...initialState,
 
-  startNavigation: (itinerary: Itinerary) => {
+  startNavigation: (itinerary: Itinerary, legIndex = 0, resume = false) => {
+    if (!resume) clearGuidanceRecovery();
+    tripCityId = useCityStore.getState().activeCity.id;
     set({
       phase: "navigating",
       itinerary,
       completedItinerary: null,
-      currentLegIndex: 0,
-      legStatuses: computeLegStatuses(itinerary.legs.length, 0),
+      currentLegIndex: legIndex,
+      legStatuses: computeLegStatuses(itinerary.legs.length, legIndex),
       walkingProgress: null,
       transitProgress: null,
       riderModeActivation: null,
@@ -166,3 +174,10 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
     set({ ...initialState });
   },
 }));
+
+// A reload can offer to continue the journey at the leg reached.
+useGuidanceStore.subscribe((state, previous) => {
+  if (state.itinerary === previous.itinerary && state.currentLegIndex === previous.currentLegIndex) return;
+  if (state.itinerary) saveGuidanceRecovery(tripCityId, state.itinerary, state.currentLegIndex);
+  else clearGuidanceRecovery();
+});
