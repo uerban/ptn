@@ -195,7 +195,7 @@ describe("Search remote-primary flow", () => {
     fireEvent.click(transitousPrimary);
 
     await waitFor(() => expect(searchSpy).toHaveBeenCalled());
-    expect(searchSpy.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal), onLateWalk: expect.any(Function) });
     await waitFor(() =>
       expect(screen.queryByTestId("transitous-primary")).not.toBeInTheDocument(),
     );
@@ -427,7 +427,7 @@ describe("Search remote-primary flow", () => {
 
     await waitFor(() => expect(searchSpy).toHaveBeenCalled());
     // The on-device-first path ran: the first call has NO { remote: true }.
-    expect(searchSpy.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal) });
+    expect(searchSpy.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal), onLateWalk: expect.any(Function) });
     // The indicator is inert while remote routing is denied.
     expect(screen.queryByTestId("routing-mode-indicator")).not.toBeInTheDocument();
   });

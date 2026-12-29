@@ -149,6 +149,38 @@ describe("Search when the engine lands", () => {
     expect(searchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("adds a walk found late below the rides, but not after a new search began", async () => {
+    const searchSpy = vi.fn().mockImplementation(async () => {
+      useRoutingStore.setState({
+        results: oneResult, error: null, engineError: null, engineFailureKind: null, loading: false,
+      });
+    });
+    useRoutingStore.setState({
+      ranking: "fastest",
+      results: [], error: null, engineError: null, engineFailureKind: null, loading: false,
+      search: searchSpy,
+    });
+    renderSearch();
+    await waitFor(() => expect(screen.getAllByTestId("itinerary-card")).toHaveLength(1));
+    const { onLateWalk } = searchSpy.mock.calls[0][3];
+    const place = { lat: 50.1, lon: 19.9 };
+    const lateWalk = {
+      ...oneResult[0], totalSecs: 300, arrivalSecs: 300, totalWalkSecs: 300, totalWalkMeters: 375,
+      directWalk: { origin: place, destination: place, route: { distanceMeters: 375, coords: [[19.9, 50.1], [19.9, 50.1]], steps: [] } },
+    };
+    await act(async () => onLateWalk(lateWalk));
+    await waitFor(() => expect(screen.getAllByTestId("itinerary-card")).toHaveLength(2));
+    // It is the fastest, and still does not push the ride down.
+    expect(screen.getAllByTestId("itinerary-card")[1]).toHaveTextContent("375 m");
+
+    await act(async () => useRoutingStore.setState({ ranking: "least_walking" }));
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getAllByTestId("itinerary-card")).toHaveLength(1));
+    await act(async () => onLateWalk(lateWalk));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getAllByTestId("itinerary-card")).toHaveLength(1);
+  });
+
   it("re-runs a search that settled with an engine error when the engine lands", async () => {
     const searchSpy = vi.fn()
       .mockImplementationOnce(async () => {

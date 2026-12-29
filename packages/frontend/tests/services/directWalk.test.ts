@@ -7,7 +7,7 @@ vi.mock("../../src/services/wasmPlanner.ts", () => ({
 }));
 
 import type { RaptorItinerary } from "@pt/shared";
-import { DIRECT_WALK_WAIT_MS, findDirectWalk } from "../../src/services/directWalk.ts";
+import { DIRECT_WALK_WAIT_MS, LATE_WALK_WAIT_MS, findDirectWalk } from "../../src/services/directWalk.ts";
 import { findReachableStops } from "../../src/services/isochrone.ts";
 import type { RaptorIndex } from "../../src/services/raptorIndex.ts";
 import { SearchOrchestrator, type SearchConfig, type SearchQuery } from "../../src/services/searchOrchestrator.ts";
@@ -111,5 +111,27 @@ describe("a search offers walking the whole way", () => {
     const results = search({ directWalkRoute: () => new Promise(() => {}) });
     await vi.advanceTimersByTimeAsync(DIRECT_WALK_WAIT_MS);
     expect((await results).map((r) => !!r.directWalk)).toEqual([false]);
+  });
+
+  it("after the rides, when the page can add it and the route comes late", async () => {
+    vi.useFakeTimers();
+    stopsAtBothEnds();
+    let found!: (route: WalkRoute) => void;
+    const onLateWalk = vi.fn();
+    const results = search({ directWalkRoute: () => new Promise((resolve) => { found = resolve; }), onLateWalk });
+    await vi.advanceTimersByTimeAsync(LATE_WALK_WAIT_MS);
+    expect((await results).map((r) => !!r.directWalk)).toEqual([false]);
+    expect(onLateWalk).not.toHaveBeenCalled();
+    found(street(1000));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onLateWalk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ totalWalkMeters: 1000, legs: [] }));
+  });
+
+  it("only once, ranked with the rides, when the route comes in time", async () => {
+    stopsAtBothEnds();
+    const onLateWalk = vi.fn();
+    const results = await search({ directWalkRoute: async () => street(1000), onLateWalk });
+    expect(results.map((r) => !!r.directWalk)).toEqual([true, false]);
+    expect(onLateWalk).not.toHaveBeenCalled();
   });
 });
