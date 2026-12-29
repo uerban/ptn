@@ -113,6 +113,11 @@ async function enterCity(cities: readonly CityConfig[], cityId: string): Promise
     void import("../stores/gtfsDataStore.ts")
       .then(({ useGtfsDataStore }) => useGtfsDataStore.getState().init(cityId))
       .catch(() => { /* Search loads it again and shows the error. */ });
+    // Walks are measured on the walking graph, unless a server plans the trip.
+    void Promise.all([import("../services/walkGraphClient.ts"), import("../stores/settingsStore.ts")])
+      .then(([{ walkGraphClient }, { useSettingsStore }]) =>
+        useSettingsStore.getState().routingMode === "on-device" ? walkGraphClient.ensureCity(cityId) : undefined)
+      .catch(() => { /* Search asks again, and estimates walks without it. */ });
   }
 }
 
