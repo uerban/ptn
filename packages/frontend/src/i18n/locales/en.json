@@ -241,6 +241,7 @@
   "settings.run_to_catch_desc": "Reach stops at a running pace to catch departing vehicles",
   "search.filter_modes": "Filter by vehicle type",
   "search.origin_platform": "Starting platform",
+  "search.direct_arrives_later": "Direct · arrives {n} min later",
   "search.destination_platform": "Arrival platform",
   "search.any_platform": "Any platform",
   "search.pinned_saves": "Saved places",

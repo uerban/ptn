@@ -13,6 +13,8 @@ import {
   resetPersonalStorage,
 } from "../../src/test-helpers/personalStorage.ts";
 import { usePrivacyStore } from "../../src/stores/privacyStore.ts";
+import { useRtStore } from "../../src/stores/rtStore.ts";
+import { serverTime } from "../../src/services/serverTime.ts";
 
 function makeItinerary(overrides: Partial<Itinerary> = {}): Itinerary {
   return {
@@ -37,6 +39,43 @@ function makeItinerary(overrides: Partial<Itinerary> = {}): Itinerary {
 }
 
 describe("RouteResults", () => {
+  it("compares direct arrival against the earliest journey independent of the order", () => {
+    const direct = makeItinerary({ arrivalTime: "2026-03-03T10:19:00Z" });
+    const transfer = makeItinerary({ transfers: 2 });
+    direct.legs[0] = { ...direct.legs[0], tripId: "direct", arrivalTime: direct.arrivalTime };
+    transfer.legs[0] = { ...transfer.legs[0], tripId: "transfer" };
+    const now = vi.spyOn(serverTime, "now").mockReturnValue(Date.parse(direct.departureTime) - 60_000);
+    try {
+      render(<BrowserRouter><RouteResults itineraries={[direct, transfer]} onSelect={() => {}} feedTz="UTC" /></BrowserRouter>);
+      const [directCard, transferCard] = screen.getAllByTestId("itinerary-card");
+      expect(directCard).toHaveTextContent("Direct · arrives 4 min later");
+      expect(transferCard).not.toHaveTextContent("arrives 4 min later");
+      expect(directCard).toHaveAccessibleName(/Direct.*arrives 4 min later/i);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("excludes a journey with a cancelled onward ride from the direct arrival comparison", () => {
+    const direct = makeItinerary({ arrivalTime: "2026-03-03T10:19:00Z" });
+    Object.assign(direct.legs[0], { tripId: "direct", arrivalTime: direct.arrivalTime });
+    const transfer = makeItinerary({ transfers: 1 });
+    const [leg] = transfer.legs;
+    transfer.legs = [{ ...leg, tripId: "first" }, { ...leg, tripId: "onward" }];
+    const now = vi.spyOn(serverTime, "now").mockReturnValue(Date.parse(direct.departureTime) - 60_000);
+    const live = vi.spyOn(useRtStore.getState(), "getTripDelay").mockImplementation((tripId) =>
+      tripId === "onward" ? { delaySeconds: 0, cancelled: true } : null,
+    );
+    try {
+      render(<BrowserRouter><RouteResults itineraries={[direct, transfer]} onSelect={() => {}} feedTz="UTC" /></BrowserRouter>);
+      const [directCard] = screen.getAllByTestId("itinerary-card");
+      expect(directCard).not.toHaveTextContent("Direct · arrives 4 min later");
+    } finally {
+      live.mockRestore();
+      now.mockRestore();
+    }
+  });
+
   it("shows loading skeleton when loading", () => {
     const { container } = render(
       <BrowserRouter>

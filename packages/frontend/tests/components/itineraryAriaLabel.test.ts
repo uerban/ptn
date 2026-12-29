@@ -1,3 +1,4 @@
+import { makeMixedItinerary } from "../helpers/makeItinerary.ts";
 import { describe, it, expect } from "vitest";
 import type { Itinerary } from "@pt/shared";
 import { itineraryAriaLabel } from "../../src/components/RouteResults/shared/itineraryAriaLabel.ts";
@@ -79,6 +80,18 @@ describe("route distinctions", () => {
   it("only shows labels for metrics that differ between available routes", () => {
     expect(routeDistinctions([quick], t)).toEqual([[]]);
     expect(routeDistinctions([quick, { ...quick, transfers: 2 }], t)).toEqual([["Fewest transfers"], []]);
+  });
+
+  it("excludes a newly infeasible first boarding from comparative labels", () => {
+    const trip = buildItinerary([
+      { ...walk({ from: place("Home"), to: place("Stop A"), depart: "2026-03-03T09:50:00Z", arrive: "2026-03-03T09:58:00Z" }), runToCatch: true },
+      { ...ride({ from: place("Stop A"), to: place("Stop B"), depart: "2026-03-03T10:00:00Z", arrive: "2026-03-03T10:10:00Z", routeShortName: "30" }), tripId: "bus30" },
+    ]);
+    const pedestrian = buildItinerary([walk({ from: place("Home"), to: place("Stop B"), depart: "2026-03-03T09:50:00Z", arrive: "2026-03-03T10:20:00Z" })]);
+    const context = (delaySeconds: number) => ({ nowMs: NOW, runSpeedRatio: 2, getTripDelay: () => ({ delaySeconds, cancelled: false }) });
+    expect(routeDistinctions([trip, pedestrian], t, context(-180))).toEqual([[], []]);
+    expect(routeDistinctions([trip, pedestrian], t, context(120))[0]).toContain("Fastest");
+    expect(routeDistinctions([trip, pedestrian], t, { ...context(0), nowMs: ms("2026-03-03T10:00:00Z") })).toEqual([[], []]);
   });
 });
 
@@ -451,4 +464,17 @@ describe("itineraryAriaLabel — trip length", () => {
     ]);
     expect(label(trip)).toContain("29 min, arrives");
   });
+});
+
+it("updates direct comparisons with live arrival shifts and skips uncertain connections", () => {
+  const transfer = makeMixedItinerary();
+  const directRide = { ...transfer.legs[0], tripId: "direct", arrivalTime: "2026-04-23T12:24:00Z" };
+  const direct = { ...transfer, legs: [directRide], transfers: 0, arrivalTime: directRide.arrivalTime };
+  const nowMs = Date.parse(transfer.departureTime) - 60000;
+  const delayed = { delaySeconds: 120, cancelled: false };
+  const t = (_: string, fallback: string) => fallback;
+  const labels = routeDistinctions([direct, transfer], t, { nowMs, getTripDelay: (trip) => trip === "direct" ? delayed : null });
+  expect(labels[0]).toContain("Direct · arrives 6 min later");
+  expect(routeDistinctions([direct, transfer], t, { nowMs, getTripDelay: (trip) => trip === "direct" ? null : delayed })[0])
+    .not.toContain("Direct · arrives 4 min later");
 });
