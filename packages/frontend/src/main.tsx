@@ -1,9 +1,17 @@
 import {discoverCities, catalogWasCached} from "./config/discovery.ts";
 import {classifyInstallation} from "./services/installClassifier.ts";
 import {applyIosStandaloneBlurWorkaround} from "./utils/iosStandaloneBlur.ts";
+import {reloadForLostFile} from "./utils/lostFile.ts";
 import "./index.css";
 
 applyIosStandaloneBlurWorkaround();
+
+/** One lost answer must not leave a first visit without cities. */
+async function discoverAgain(): Promise<Awaited<ReturnType<typeof discoverCities>>> {
+  if (navigator.onLine === false) return [];
+  await new Promise(resolve => setTimeout(resolve, 500));
+  return discoverCities().catch(() => []);
+}
 
 async function start(): Promise<void> {
   // Before any store module loads: hydration rewrites the stored state the
@@ -14,7 +22,7 @@ async function start(): Promise<void> {
   // cities whose data is on this device, or a way to try again.
   const cities = import.meta.env.DEV
     ? (await import("./config/cities.ts")).getAvailableCities()
-    : await discoverCities().catch(() => []);
+    : await discoverCities().catch(discoverAgain);
   const {installCityCatalog} = await import("./config/cities.ts");
   if (cities.length) installCityCatalog(cities);
   // Register the app shell while setup is displayed too. The precache holds
@@ -30,6 +38,7 @@ async function start(): Promise<void> {
 }
 
 void start().catch(error => {
+  if (reloadForLostFile(error)) return;
   const root = document.getElementById("root")!;
   root.replaceChildren();
   const message = document.createElement("p");

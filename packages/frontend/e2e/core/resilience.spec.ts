@@ -40,7 +40,55 @@ async function refuseWrites(page: Page, keys: RegExp): Promise<void> {
   }, keys.source);
 }
 
+/** Lose the first answer to a matching request, as a poor connection does. */
+async function loseOnce(page: Page, url: RegExp): Promise<() => boolean> {
+  let lost = false;
+  await page.route(url, (route) => {
+    if (lost) return route.fallback();
+    lost = true;
+    return route.abort("connectionreset");
+  });
+  return () => lost;
+}
+
 test.describe("resilience @mock-api", () => {
+  test("losing a file while setup is confirmed lets the rider confirm again", async ({ page }) => {
+    test.skip(process.env.E2E_PREVIEW !== "1" && !process.env.E2E_BASE_URL, "The dev server has no built files");
+    await mockApi(page, { setup: "fresh" });
+    // Not fetched ahead, so that confirming has to ask for it.
+    await page.route(/\/$/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace(/<link rel="modulepreload"[^>]*>/g, "") });
+    });
+    const lost = await loseOnce(page, /\/assets\/onboardingStore-[^/]+\.js$/);
+    await page.goto("/");
+    const city = page.getByRole("button", { name: /^Vilnius/ });
+    const start = page.getByRole("button", { name: /^Continue with/ });
+    await expect(city.or(start).first()).toBeVisible();
+    if (await city.isVisible()) await city.click();
+    await start.click();
+    await expect.poll(lost).toBe(true);
+    await expect(start).toBeEnabled();
+    await start.click();
+    await expectInApp(page);
+  });
+
+  for (const [name, url] of [
+    ["the city list", /\/api\/cities$/],
+    ["a start-up file", /\/assets\/appMain-[^/]+\.js$/],
+    ["the search page", /\/assets\/Search-[^/]+\.js$/],
+    ["the search page's styles", /\/assets\/Search-[^/]+\.css$/],
+  ] as const) {
+    test(`losing ${name} once does not stop a journey search`, async ({ page }) => {
+      test.skip(process.env.E2E_PREVIEW !== "1" && !process.env.E2E_BASE_URL && name !== "the city list", "The dev server has no built files");
+      await mockApi(page, { routingFixture: "ptb-matched" });
+      await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
+      const lost = await loseOnce(page, url);
+      await expectPlanning(page);
+      expect(lost()).toBe(true);
+    });
+  }
+
   test("without WebGL, Map mode still opens and plans a journey", async ({ page }) => {
     await page.addInitScript(() => {
       const getContext = HTMLCanvasElement.prototype.getContext;
