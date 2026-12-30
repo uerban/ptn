@@ -32,3 +32,22 @@ it("passes each managed candidate's own decoded bound, including the last-good f
     expect(remember).toHaveBeenCalledWith(old);
   } finally { host.dispose(); }
 });
+
+it("is ready before the offline copy is saved", async () => {
+  const remember = vi.fn(() => new Promise<void>(() => {}));
+  const host = createWalkGraphHost({
+    fetch: vi.fn(),
+    artifacts: { load: async () => candidate(8, "b"), fallback: async () => null, remember },
+    decompress: async () => new Uint8Array(8),
+    loadModule: async () => ({ default: async () => {}, PtWalkGraph: class {
+      cityId() { return "oslo"; }
+      route() { return null; }
+      distances() { return new Float64Array(); }
+      free() {}
+    } }),
+  });
+  try {
+    expect(await host.handle({ id: 1, op: "load", cityId: "oslo" })).toMatchObject({ status: "ready", loadedCity: "oslo" });
+    expect(remember).toHaveBeenCalledOnce();
+  } finally { host.dispose(); }
+});

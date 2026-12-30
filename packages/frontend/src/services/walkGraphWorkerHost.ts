@@ -94,11 +94,14 @@ export function createWalkGraphHost(deps: WalkGraphHostDeps): WalkGraphHost {
     const started = performance.now();
     let candidate: WalkGraphCandidate | null;
     let mod: WalkWasmModule;
+    // The module compiles while the graph downloads; a failure is reported below.
+    const loadingModule = deps.loadModule();
+    loadingModule.catch(() => {});
     try {
       candidate = await artifacts.load(cityId, signal);
       if (superseded()) return { status: "superseded" };
       if (!candidate) return { status: "missing" };
-      mod = await deps.loadModule();
+      mod = await loadingModule;
     } catch (err) {
       if (superseded()) return { status: "superseded" };
       return { status: "transient", detail: errorText(err), network: true };
@@ -140,10 +143,10 @@ export function createWalkGraphHost(deps: WalkGraphHostDeps): WalkGraphHost {
       }
     }
     if (superseded()) { next.free(); return { status: "superseded" }; }
-    await artifacts.remember(candidate);
-    if (superseded()) { next.free(); return { status: "superseded" }; }
     graph = next;
     graphCity = cityId;
+    // Searches wait for this graph: save the offline copy after it is usable.
+    void artifacts.remember(candidate).catch(() => {});
     console.info(`[walk-graph] ${cityId} ready in ${Math.round(performance.now() - started)} ms`);
     return { status: "ready" };
   }
