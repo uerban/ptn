@@ -14,6 +14,8 @@ import { openSetupOptions, startWithLevel } from "../helpers/setup-step";
 
 test.use({ permissions: [] });
 
+const BUILT = process.env.E2E_PREVIEW === "1" || !!process.env.E2E_BASE_URL;
+
 async function expectPlanning(page: Page): Promise<void> {
   await page.goto(`/search?${PTB_MATCHED_STOP_QUERY}`);
   await expect(page.getByTestId("itinerary-card").first()).toBeVisible({ timeout: 20_000 });
@@ -53,7 +55,7 @@ async function loseOnce(page: Page, url: RegExp): Promise<() => boolean> {
 
 test.describe("resilience @mock-api", () => {
   test("losing a file while setup is confirmed lets the rider confirm again", async ({ page }) => {
-    test.skip(process.env.E2E_PREVIEW !== "1" && !process.env.E2E_BASE_URL, "The dev server has no built files");
+    test.skip(!BUILT, "The dev server loads this file at start-up");
     await mockApi(page, { setup: "fresh" });
     // Not fetched ahead, so that confirming has to ask for it.
     await page.route(/\/$/, async (route) => {
@@ -74,13 +76,13 @@ test.describe("resilience @mock-api", () => {
   });
 
   for (const [name, url] of [
+    ["a start-up file", /\/(assets\/appMain-[^/]+\.js|src\/appMain\.tsx)$/],
+    ["the search page", /\/(assets\/Search-[^/]+\.js|src\/pages\/Search\.tsx)$/],
     ["the city list", /\/api\/cities$/],
-    ["a start-up file", /\/assets\/appMain-[^/]+\.js$/],
-    ["the search page", /\/assets\/Search-[^/]+\.js$/],
     ["the search page's styles", /\/assets\/Search-[^/]+\.css$/],
   ] as const) {
     test(`losing ${name} once does not stop a journey search`, async ({ page }) => {
-      test.skip(process.env.E2E_PREVIEW !== "1" && !process.env.E2E_BASE_URL && name !== "the city list", "The dev server has no built files");
+      test.skip(!url.source.includes("src") && !BUILT, "The dev server needs neither the city list nor style files");
       await mockApi(page, { routingFixture: "ptb-matched" });
       await setFixedDate(page, PTB_MATCHED_FIXED_TIME);
       const lost = await loseOnce(page, url);
