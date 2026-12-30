@@ -197,7 +197,6 @@ function wireExactTimes(value: number, tripIdx: number): 0 | 1 {
 }
 
 interface TripRows {
-  tripIdx: number;
   // `pickupType`/`dropOffType` are derived from the decoded `0xFA` byte at the
   // GLOBAL stop_time row and attach to the decoded row so they ride the stopSeq
   // sort (else folded/lasso members desync). Default 0 when boarding is absent.
@@ -246,18 +245,31 @@ function bitmaskActive(bitmask: Uint8Array, day: number): boolean {
  * that gates this synthesis). `windowDays` is the runtime window from the loaded
  * PTB (default 90 when the `0x01` WindowMeta region is absent).
  */
-function deriveDays(bitmask: Uint8Array, feedStartDate: number, windowDays: number): boolean[] {
+function deriveDays(bitmask: Uint8Array, window: readonly WindowDay[]): boolean[] {
   const days: (boolean | null)[] = [null, null, null, null, null, null, null];
-  for (let n = 0; n < windowDays; n++) {
-    const date = addDays(feedStartDate, n);
-    const y = Math.floor(date / 10000);
-    const m = Math.floor((date % 10000) / 100);
-    const d = date % 100;
-    const jsDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
-    const monFirst = jsDay === 0 ? 6 : jsDay - 1; // 0=Mon..6=Sun
+  for (let n = 0; n < window.length; n++) {
+    const { monFirst } = window[n]!;
     if (days[monFirst] === null) days[monFirst] = bitmaskActive(bitmask, n);
   }
   return days.map((b) => b === true);
+}
+
+interface WindowDay {
+  /** YYYYMMDD. */
+  date: string;
+  /** Weekday, 0=Mon..6=Sun. */
+  monFirst: number;
+}
+
+/** The dates of the service window: the same for every service, so worked out once. */
+function windowDaysFrom(feedStartDate: number, windowDays: number): WindowDay[] {
+  return Array.from({ length: windowDays }, (_, n) => {
+    const date = addDays(feedStartDate, n);
+    const jsDay = new Date(
+      Date.UTC(Math.floor(date / 10000), Math.floor((date % 10000) / 100) - 1, date % 100),
+    ).getUTCDay(); // 0=Sun..6=Sat
+    return { date: ymdToString(date), monFirst: jsDay === 0 ? 6 : jsDay - 1 };
+  });
 }
 
 /**
@@ -634,8 +646,7 @@ export function ptbBundleToWire(
 
   // Group stop_times rows by trip via the tripStarts prefix-sum, preserving the
   // on-disk row order within each trip (Rust reads the same ranges).
-  const tripRows: TripRows[] = [];
-  for (let t = 0; t < ptb.trips.length; t++) {
+  const sortedRowsOf = (t: number): TripRows["rows"] => {
     const lo = ptb.tripStarts[t]!;
     const hi = ptb.tripStarts[t + 1]!;
     const rows: TripRows["rows"] = [];
@@ -655,8 +666,10 @@ export function ptbBundleToWire(
         dropOffType: (b >> 2) & 0b11,
       });
     }
-    tripRows.push({ tripIdx: t, rows });
-  }
+    // Rows are nearly always in order already; the sort is stable.
+    const ordered = rows.every((row, i) => i === 0 || rows[i - 1]!.stopSeq <= row.stopSeq);
+    return ordered ? rows : rows.sort((a, b) => a.stopSeq - b.stopSeq);
+  };
 
   // B1.4 cutover (Design A): when patterns are enabled (Unbounded/CoveringMerge —
   // NEVER Off) AND the pattern band is present, source the per-route GROUPING
@@ -688,8 +701,7 @@ export function ptbBundleToWire(
     // loadFromPtb.ts:420 / Pin 1 in the Rust Index.
     const sortedByTrip = new Map<number, TripRows["rows"]>();
     for (const t of tripIdxs) {
-      const rows = [...tripRows[t]!.rows].sort((a, b) => a.stopSeq - b.stopSeq);
-      sortedByTrip.set(t, rows);
+      sortedByTrip.set(t, sortedRowsOf(t));
     }
     const directionPatterns = options.includeDirectionPatterns
       ? buildDirectionPatterns(ptb, tripIdxs, sortedByTrip, stopIdOf)
@@ -788,23 +800,20 @@ export function ptbBundleToWire(
   // service — is a silent routing bug).
   const calendar: PtbBundleWire["calendar"] = [];
   const bytesPer = bytesPerService(ptb.windowDays);
+  const window = windowDaysFrom(ptb.feedStartDate, ptb.windowDays);
   const startDate = ymdToString(ptb.feedStartDate);
   const endDate = ymdToString(addDays(ptb.feedStartDate, ptb.windowDays - 1));
   for (let s = 0; s < ptb.numServices; s++) {
     const bitmask = ptb.serviceBitmasks.subarray(s * bytesPer, s * bytesPer + bytesPer);
-    const days = deriveDays(bitmask, ptb.feedStartDate, ptb.windowDays);
+    const days = deriveDays(bitmask, window);
     // Diff the per-day bitmask against the weekly base; record only the days that
     // disagree (the weekly base already covers the rest, keeping `exceptions` small).
     const exceptions: Record<string, number> = {};
     for (let n = 0; n < ptb.windowDays; n++) {
-      const date = addDays(ptb.feedStartDate, n);
-      const jsDay = new Date(
-        Date.UTC(Math.floor(date / 10000), (Math.floor((date % 10000) / 100)) - 1, date % 100),
-      ).getUTCDay(); // 0=Sun..6=Sat
-      const monFirst = jsDay === 0 ? 6 : jsDay - 1; // 0=Mon..6=Sun
+      const { date, monFirst } = window[n]!;
       const active = bitmaskActive(bitmask, n);
       if (active !== days[monFirst]) {
-        exceptions[ymdToString(date)] = active ? 1 : 2; // GTFS: 1=added, 2=removed
+        exceptions[date] = active ? 1 : 2; // GTFS: 1=added, 2=removed
       }
     }
     calendar.push({
