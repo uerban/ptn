@@ -56,6 +56,13 @@ export interface RoutingBundleRoute {
   directionPatterns?: RouteDirectionPattern[];
 }
 
+/**
+ * Seconds of the service day per stop, -1 where the trip does not stop. The
+ * browser's timetable decoder gives views into shared buffers, which reach the
+ * page without copying; other producers give plain arrays.
+ */
+export type TripTimes = number[] | Int32Array;
+
 /** A single trip within a routing-bundle route. */
 export interface RoutingBundleTrip {
   tripId: string;
@@ -72,7 +79,7 @@ export interface RoutingBundleTrip {
   /** PTB global trip ordinal, used to join GTFS frequencies.txt rows after route-local sorting. */
   ptbTripIdx?: number;
   /** Departure seconds since midnight at each stop, parallel to route's stopIds. -1 means the trip skips that stop. */
-  departureSecs: number[];
+  departureSecs: TripTimes;
   /**
    * Sparse per-stop dwell in seconds (`departure_time − arrival_time`),
    * parallel to `stopIds` when present. Absent means every stop has zero

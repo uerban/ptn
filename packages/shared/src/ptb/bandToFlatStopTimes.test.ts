@@ -23,8 +23,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadPtb, type PtbPatternBand } from "./loader.js";
-import { bandToFlatStopTimes } from "./bandToFlatStopTimes.js";
+import { loadPtb, type PtbPatternBand, stopTimeRows } from "./loader.js";
+import { bandToFlatStopTimes as decodeBand } from "./bandToFlatStopTimes.js";
 
 function findRepoRoot(): string {
   let dir = process.cwd();
@@ -48,6 +48,11 @@ const I32_PTB = resolve(
 
 const NOT_SERVED = 0xffffffff;
 const PATTERN_FLAG_ALL_REGULAR = 0b0000_0001;
+
+const bandToFlatStopTimes = (...args: Parameters<typeof decodeBand>) => {
+  const { columns, ...rest } = decodeBand(...args);
+  return { ...rest, stopTimes: stopTimeRows(columns) };
+};
 
 describe("bandToFlatStopTimes (shared) — TIMES materialize == flat carry (pattern-band-tiny v1)", () => {
   it("reproduces the flat carry's tripStarts prefix-sum exactly (trip_idx order)", () => {

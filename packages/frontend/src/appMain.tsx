@@ -23,11 +23,18 @@ import {
 } from "./stores/onboardingStore.ts";
 import { ensureDataSchemaUpToDate } from "./db/dataSchemaVersion.ts";
 import { scheduleIdle } from "./utils/idle.ts";
+import { preloadDepartures, preloadStops } from "./services/stopsPreload.ts";
 import "./index.css";
 
 installGlobalHandlers();
 
 async function bootApp(): Promise<void> {
+  const opensMap = globalThis.location.pathname === "/" && !useSettingsStore.getState().scheduleMode;
+  if (opensMap) {
+    preloadStops();
+    void import("./pages/Home.tsx").catch(() => {}); // Asked for again when shown.
+  }
+
   // Run before mounting React so the wipe completes before any store
   // hydration or loader reads from IndexedDB. Common case (matching
   // version) is a single localStorage read.
@@ -76,6 +83,7 @@ async function bootApp(): Promise<void> {
   }
   // The map reads its last area synchronously at start-up.
   await mapViewportItem.load().catch(() => {});
+  if (opensMap) void preloadDepartures().catch(() => {}); // The first tap asks again.
 
   // A committed setup journal must reach the preference stores before any
   // optional feature reads them.

@@ -139,6 +139,42 @@ function arriveByAliases() {
   ];
 }
 
+/**
+ * The entry imports these one after another, each needing a round trip before
+ * the next is known. Preload links fetch them, and what they import, at once.
+ * This downloads code only: nothing runs before setup is complete (main.tsx).
+ */
+const STARTUP_MODULES = ["src/config/cities.ts", "src/setup/startupGate.ts", "src/appMain.tsx"];
+
+function preloadStartup(): Plugin {
+  return {
+    name: "ptn-preload-startup",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, { bundle }) {
+        const chunks = Object.values(bundle ?? {}).filter((item) => item.type === "chunk");
+        const wanted = new Set<string>();
+        const add = (fileName: string): void => {
+          if (wanted.has(fileName)) return;
+          wanted.add(fileName);
+          for (const next of chunks.find((chunk) => chunk.fileName === fileName)?.imports ?? []) add(next);
+        };
+        for (const module of STARTUP_MODULES) {
+          const chunk = chunks.find(({ moduleIds }) => moduleIds.some((id) => id.endsWith(`/${module}`)));
+          if (!chunk) throw new Error(`preload startup: ${module} is in no chunk`);
+          add(chunk.fileName);
+        }
+        return [...wanted].filter((fileName) => !html.includes(`/${fileName}"`)).map((fileName) => ({
+          tag: "link",
+          attrs: { rel: "modulepreload", crossorigin: true, href: `/${fileName}` },
+          injectTo: "head" as const,
+        }));
+      },
+    },
+  };
+}
+
 const REFERRER_POLICY_HEADERS = { "Referrer-Policy": "strict-origin" };
 
 export default defineConfig({
@@ -156,6 +192,7 @@ export default defineConfig({
     serveBrotliBundlesRaw(),
     react(),
     tailwindcss(),
+    preloadStartup(),
     VitePWA({
       registerType: "prompt",
       includeAssets: [

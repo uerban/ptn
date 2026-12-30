@@ -9,7 +9,7 @@ import {activateCityData, CityDataContext, invalidateCityData} from "./cityData.
 
 const mocks = vi.hoisted(() => ({fetch: vi.fn(), decode: vi.fn()}));
 vi.mock("./verifiedCityCatalog.ts", () => ({fetchVerifiedPtb: mocks.fetch}));
-vi.mock("./ptbCatalogWorkerClient.ts", () => ({decodePtbCatalogInWorker: mocks.decode}));
+vi.mock("./ptbCatalogWorkerClient.ts", () => ({warmPtbCatalogWorker: () => {}, decodePtbCatalogInWorker: mocks.decode}));
 const initialCity = useCityStore.getState().activeCity;
 beforeEach(async () => { clearCityArtifactMemory(); invalidateCityData(); await db.delete(); await db.open(); vi.clearAllMocks(); });
 afterEach(() => { invalidateCityData(); useCityStore.setState({activeCity: initialCity}); vi.unstubAllGlobals(); });

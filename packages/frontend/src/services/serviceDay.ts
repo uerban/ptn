@@ -1,3 +1,4 @@
+import type { TripTimes } from "@pt/shared";
 import { unixToServiceDay } from "@pt/shared/time";
 import type { RaptorIndexService } from "./raptorIndex.ts";
 
@@ -96,6 +97,6 @@ export function resolveActiveServices(
 /** First non-sentinel departure of a trip — the frequency template's anchor
  *  (tolerant of covering-merge folded members whose leading columns are
  *  `-1`). Mirrors `hasUpcomingDeparture.ts`. */
-export function firstServedDeparture(departureSecs: readonly number[]): number | undefined {
+export function firstServedDeparture(departureSecs: TripTimes): number | undefined {
   return departureSecs.find(d => d >= 0);
 }

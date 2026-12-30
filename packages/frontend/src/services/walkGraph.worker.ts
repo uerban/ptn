@@ -4,7 +4,7 @@
 // wasm binaries are fetched only when first instantiated below.
 import initWasm, { PtWalkGraph } from "@pt/wasm";
 import initBrotli, { decompress as brotliDecompress, BrotliDecStream } from "brotli-dec-wasm/web";
-import { decodeBrotliBytes, type WasmBrotliDecoder } from "./brotliStream.ts";
+import { decodeBrotliBytes, startBrotli, type WasmBrotliDecoder } from "./brotliStream.ts";
 import type { WalkWasmModule } from "./walkGraphClient.ts";
 import { createWalkGraphHost, type WalkGraphRequest } from "./walkGraphWorkerHost.ts";
 
@@ -41,6 +41,7 @@ const host = createWalkGraphHost({
   fetch: (input, init) => fetch(input, init),
   loadModule: loadPtWasm,
   decompress: (buffer, maxOutputBytes) => decodeBrotliBytes(buffer, loadBrotli, maxOutputBytes),
+  startDecoder: (maxOutputBytes) => startBrotli(maxOutputBytes, loadBrotli),
 });
 
 scope.onmessage = (event) => {

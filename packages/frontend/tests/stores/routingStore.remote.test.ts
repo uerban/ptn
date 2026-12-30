@@ -24,7 +24,7 @@ vi.mock("../../src/services/api.ts", () => ({
 // keeps handing it a plain wire object.
 vi.mock("../../src/services/ptbCatalogWorkerClient.ts", async () => {
   const { ptbCatalogState } = await import("../helpers/ptbCatalog.ts");
-  return { decodePtbCatalogInWorker: async () => ptbCatalogState.wire };
+  return { warmPtbCatalogWorker: () => {}, decodePtbCatalogInWorker: async () => ptbCatalogState.wire };
 });
 
 vi.mock("../../src/services/routingSource.ts", async (orig) => ({

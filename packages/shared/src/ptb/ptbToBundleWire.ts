@@ -42,10 +42,13 @@
 
 import {
   bytesPerService,
+  stopTimeColumnsOf,
   type PtbBundle,
   type PtbPatternBand,
+  type PtbStopTimeColumns,
 } from "./loader.js";
 import type { TransportMode } from "../types/transit.js";
+import type { TripTimes } from "../types/routingBundle.js";
 import { PatternMode, patternsEnabled } from "../raptor/patternMode.js";
 import {
   coveringMergeFold,
@@ -114,7 +117,7 @@ export interface PtbBundleWire {
       directionId?: 0 | 1;
       /** PTB trip ordinal, used to join frequencies.txt rows after route-local trip sorting. */
       ptbTripIdx: number;
-      departureSecs: number[];
+      departureSecs: TripTimes;
       dwellSecs?: number[];
       /**
  * Sparse per-stop GTFS `pickup_type` / `drop_off_type`, aligned to canonical positions
@@ -181,6 +184,29 @@ export interface WireTransfer {
 export interface PtbBundleWireOptions {
   /** Emit display-only direction/headsign stop sequences for the browser catalog. */
   includeDirectionPatterns?: boolean;
+  /**
+   * Give `departureSecs` as views into a few shared buffers. A worker can hand
+   * those over, where copying a city's times one by one blocks the page.
+   */
+  packTimes?: boolean;
+}
+
+/** Makes one trip's times, all -1. */
+type NewTimes = (length: number) => TripTimes;
+
+const PACK_LENGTH = 1 << 18;
+
+function packedTimes(): NewTimes {
+  let block = new Int32Array(0);
+  let used = 0;
+  return (length) => {
+    if (used + length > block.length) {
+      block = new Int32Array(Math.max(PACK_LENGTH, length)).fill(-1);
+      used = 0;
+    }
+    used += length;
+    return block.subarray(used - length, used);
+  };
 }
 
 export interface WireFrequency {
@@ -196,19 +222,23 @@ function wireExactTimes(value: number, tripIdx: number): 0 | 1 {
   throw new Error(`ptbToBundleWire: frequency exact_times ${value} for tripIdx ${tripIdx} is not 0 or 1`);
 }
 
+/**
+ * One trip's rows as indexes into the global stop-time and `ptb.boarding`
+ * columns, in stopSeq order. Copying each row into an object of its own was the
+ * largest part of the decode on a phone.
+ */
 interface TripRows {
-  // `pickupType`/`dropOffType` are derived from the decoded `0xFA` byte at the
-  // GLOBAL stop_time row and attach to the decoded row so they ride the stopSeq
-  // sort (else folded/lasso members desync). Default 0 when boarding is absent.
-  rows: {
-    stopIdx: number;
-    stopSeq: number;
-    depSecs: number;
-    arrDiff: number;
-    pickupType: number;
-    dropOffType: number;
-  }[];
+  length: number;
+  /** First global row. */
+  start: number;
+  /** Global rows in stopSeq order; absent when they are stored in that order. */
+  order?: readonly number[];
 }
+
+const rowAt = (rows: TripRows, i: number): number => rows.order ? rows.order[i]! : rows.start + i;
+const rowsOf = (rows: TripRows): number[] => Array.from({ length: rows.length }, (_, i) => rowAt(rows, i));
+const stopIdxsOf = (columns: PtbStopTimeColumns, rows: TripRows): number[] => rowsOf(rows).map((r) => columns.stopIdx[r]!);
+const NO_ROWS: TripRows = { length: 0, start: 0 };
 
 /** Service-ordinal string id, matching `serviceIdFor` / pt-core-emit. */
 function serviceIdFor(ordinal: number): string {
@@ -400,12 +430,14 @@ function groupFromBand(
  * byte-sensitive cursor/dwell/alignment logic.*/
 function emitWireRoute(
   ptb: PtbBundle,
+  columns: PtbStopTimeColumns,
   route: PtbBundle["routes"][number],
   canonical: number[],
   tripIdxs: number[],
   offsets: number[],
-  sortedByTrip: Map<number, TripRows["rows"]>,
+  sortedByTrip: Map<number, TripRows>,
   stopIdOf: (idx: number) => string,
+  newTimes: NewTimes,
 ): PtbBundleWire["routes"][number] {
   // Parallel-array invariant guard (mirrors the Rust `build_one_index_route`
   // `debug_assert_eq!(member_pos.len(), offsets.len(), ...)`): `tripIdxs` and
@@ -435,101 +467,70 @@ function emitWireRoute(
     positions.push(pos);
   });
 
+  const { boarding } = ptb;
+  const { depSecs, arrDiff, stopIdx: stopIdxOf } = columns;
+  const width = canonical.length;
   const trips: PtbBundleWire["routes"][number]["trips"] = [];
   for (let mi = 0; mi < tripIdxs.length; mi++) {
     const t = tripIdxs[mi]!;
     const offset = offsets[mi]!;
-    const departureSecs = new Array<number>(canonical.length).fill(-1);
+    const rows = sortedByTrip.get(t)!;
+    // The canonical position of each row; undefined = row i lands at offset + i.
+    let positions: number[] | undefined;
+    // offset > 0: a CoveringMerge folded member. This shorter trip rides the
+    // longer pattern `canonical` at window [offset, offset+rowCount). Its own stop
+    // sequence IS `canonical[offset..offset+rowCount]` by the fold predicate (a
+    // contiguous subsequence), so its rows land POSITIONALLY: a cursor would
+    // re-seek from position 0 and mis-place rows when `canonical` repeats a stop.
+    // MUST mirror the Rust builder byte-for-byte.
+    // offset === 0: native members (every member under Off/Unbounded) AND prefix
+    // folds. Nearly all of them follow the canonical sequence exactly, where the
+    // cursor would give row i position i; only the others need it.
+    if (offset === 0) {
+      let same = rows.length <= width;
+      for (let i = 0; same && i < rows.length; i++) same = stopIdxOf[rowAt(rows, i)] === canonical[i];
+      if (!same) {
+        const cursor = new Map<number, number>();
+        positions = rowsOf(rows).map((r) => {
+          const stopIdx = stopIdxOf[r]!;
+          const k = cursor.get(stopIdx) ?? 0;
+          const pos = positionsByStop.get(stopIdx)?.[k];
+          if (pos === undefined) return -1; // not on the canonical, or visited more often than there
+          cursor.set(stopIdx, k + 1);
+          return pos;
+        });
+      }
+    }
+    const departureSecs = newTimes(width);
     let dwellSecs: number[] | undefined;
     // Parallel to dwellSecs: sparse, canonical-aligned, lazy-alloc, omitted when
-    // every value is default 0. The byte already rode the stopSeq sort on `row`.
+    // every value is default 0.
     let pickupTypes: number[] | undefined;
     let dropOffTypes: number[] | undefined;
-    if (offset > 0) {
-      // CoveringMerge folded member: this shorter trip rides the longer pattern `canonical` at
-      // window [offset, offset+rowCount). Its own stop sequence IS `canonical[offset..
-      // offset+rowCount]` by the fold predicate (a contiguous subsequence), so row i lands at
-      // position offset+i POSITIONALLY — no positionsByStop cursor (which would re-seek from
-      // position 0 and mis-place rows when `canonical` repeats a stop). Positions [0, offset) and
-      // [offset+rowCount, canonical.length) stay -1. MUST mirror the Rust builder byte-for-byte.
-      const rows = sortedByTrip.get(t)!;
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i]!;
-        const pos = offset + i;
-        // Occurrence slot consumed; a present-but-not-served row keeps the -1.
-        if (row.depSecs === MISSING_DEP_SENTINEL) continue;
-        departureSecs[pos] = row.depSecs;
-        if (row.arrDiff < 0) {
-          const dwell = -row.arrDiff;
-          if (dwell > 0) {
-            if (!dwellSecs) dwellSecs = new Array<number>(canonical.length).fill(0);
-            dwellSecs[pos] = dwell;
-          }
-        }
-        if (row.pickupType !== 0) {
-          (pickupTypes ??= new Array<number>(canonical.length).fill(0))[pos] = row.pickupType;
-        }
-        if (row.dropOffType !== 0) {
-          (dropOffTypes ??= new Array<number>(canonical.length).fill(0))[pos] = row.dropOffType;
-        }
-      }
-      const trip = ptb.trips[t]!;
-      trips.push({
-        tripId: trip.tripId,
-        serviceId: serviceIdFor(trip.serviceIdx),
-        headsign: trip.headsign,
-        ptbTripIdx: t,
-        departureSecs,
-        ...(dwellSecs ? { dwellSecs } : {}),
-        ...(pickupTypes ? { pickupTypes } : {}),
-        ...(dropOffTypes ? { dropOffTypes } : {}),
-        ...(trip.wheelchairAccessible !== undefined
-          ? { wheelchairAccessible: trip.wheelchairAccessible }
-          : {}),
-        ...(trip.bikesAllowed !== undefined
-          ? { bikesAllowed: trip.bikesAllowed }
-          : {}),
-        ...(trip.shapeId ? { shapeId: trip.shapeId } : {}),
-      });
-      continue;
-    }
-    // offset === 0: native members (every member under Off/Unbounded) AND prefix
-    // folds (offset 0) under CoveringMerge. A prefix fold's window starts at
-    // canonical position 0, so the from-position-0 cursor lands its rows on the
-    // SAME positions the positional branch would — they correctly take the cursor
-    // path (mirrors the index.rs comment for the offset > 0 / offset 0 split).
-    const cursor = new Map<number, number>();
-    for (const row of sortedByTrip.get(t)!) {
-      const positions = positionsByStop.get(row.stopIdx);
-      if (positions === undefined) continue;
-      const k = cursor.get(row.stopIdx) ?? 0;
-      if (k >= positions.length) continue; // trip visits this stop more often than canonical
-      const pos = positions[k]!;
-      cursor.set(row.stopIdx, k + 1);
-      // Occurrence slot consumed; a present-but-not-served row keeps the -1 so
-      // downstream repeats stay aligned (mirrors index.rs's per-trip cursor).
-      if (row.depSecs === MISSING_DEP_SENTINEL) continue;
-      departureSecs[pos] = row.depSecs;
-      if (row.arrDiff < 0) {
-        const dwell = -row.arrDiff;
-        if (dwell > 0) {
-          if (!dwellSecs) dwellSecs = new Array<number>(canonical.length).fill(0);
-          dwellSecs[pos] = dwell;
-        }
-      }
-      if (row.pickupType !== 0) {
-        (pickupTypes ??= new Array<number>(canonical.length).fill(0))[pos] = row.pickupType;
-      }
-      if (row.dropOffType !== 0) {
-        (dropOffTypes ??= new Array<number>(canonical.length).fill(0))[pos] = row.dropOffType;
-      }
+    for (let i = 0; i < rows.length; i++) {
+      const pos = positions ? positions[i]! : offset + i;
+      const r = rowAt(rows, i);
+      const dep = depSecs[r]!;
+      // A present-but-not-served row keeps the -1; its occurrence slot is still
+      // consumed, so later repeats stay aligned (mirrors index.rs).
+      if (pos < 0 || dep === MISSING_DEP_SENTINEL) continue;
+      departureSecs[pos] = dep;
+      const dwell = -arrDiff[r]!;
+      if (dwell > 0) (dwellSecs ??= new Array<number>(width).fill(0))[pos] = dwell;
+      if (boarding === undefined) continue; // Every row has the default, 0x50.
+      // `continuous_*` are not forwarded (YAGNI).
+      const pickupType = boarding[r]! & 0b11;
+      const dropOffType = (boarding[r]! >> 2) & 0b11;
+      if (pickupType !== 0) (pickupTypes ??= new Array<number>(width).fill(0))[pos] = pickupType;
+      if (dropOffType !== 0) (dropOffTypes ??= new Array<number>(width).fill(0))[pos] = dropOffType;
     }
     const trip = ptb.trips[t]!;
     trips.push({
       tripId: trip.tripId,
       serviceId: serviceIdFor(trip.serviceIdx),
       headsign: trip.headsign,
-      ...(trip.directionId === 0 || trip.directionId === 1
+      // Folded members have never carried their direction.
+      ...(offset === 0 && (trip.directionId === 0 || trip.directionId === 1)
         ? { directionId: trip.directionId }
         : {}),
       ptbTripIdx: t,
@@ -577,8 +578,9 @@ function emitWireRoute(
  */
 function buildDirectionPatterns(
   ptb: PtbBundle,
+  columns: PtbStopTimeColumns,
   tripIdxs: readonly number[],
-  sortedByTrip: ReadonlyMap<number, TripRows["rows"]>,
+  sortedByTrip: ReadonlyMap<number, TripRows>,
   stopIdOf: (idx: number) => string,
 ): NonNullable<PtbBundleWire["routes"][number]["directionPatterns"]> {
   const groups = new Map<string, {
@@ -604,10 +606,10 @@ function buildDirectionPatterns(
   const patterns: NonNullable<PtbBundleWire["routes"][number]["directionPatterns"]> = [];
   for (const group of groups.values()) {
     const bestTripIdx = group.tripIdxs[0]!;
-    let bestRows = sortedByTrip.get(bestTripIdx) ?? [];
+    let bestRows = sortedByTrip.get(bestTripIdx) ?? NO_ROWS;
     for (let i = 1; i < group.tripIdxs.length; i++) {
       const candidateIdx = group.tripIdxs[i]!;
-      const candidateRows = sortedByTrip.get(candidateIdx) ?? [];
+      const candidateRows = sortedByTrip.get(candidateIdx) ?? NO_ROWS;
       if (candidateRows.length > bestRows.length) {
         bestRows = candidateRows;
       }
@@ -616,7 +618,7 @@ function buildDirectionPatterns(
     patterns.push({
       key: group.key,
       headsign: group.headsign,
-      stopIds: bestRows.map((row) => stopIdOf(row.stopIdx)),
+      stopIds: stopIdxsOf(columns, bestRows).map(stopIdOf),
     });
   }
   return patterns;
@@ -638,6 +640,8 @@ export function ptbBundleToWire(
   mode: PatternMode = PatternMode.Off,
   options: PtbBundleWireOptions = {},
 ): PtbBundleWire {
+  const newTimes: NewTimes = options.packTimes ? packedTimes() : (length) => new Array<number>(length).fill(-1);
+  const columns = ptb.stopTimeColumns ?? stopTimeColumnsOf(ptb.stopTimes);
   const stopIdOf = (idx: number): string => {
     const s = ptb.stops[idx];
     if (!s) throw new Error(`ptbToBundleWire: stop idx ${idx} out of range`);
@@ -646,29 +650,17 @@ export function ptbBundleToWire(
 
   // Group stop_times rows by trip via the tripStarts prefix-sum, preserving the
   // on-disk row order within each trip (Rust reads the same ranges).
-  const sortedRowsOf = (t: number): TripRows["rows"] => {
-    const lo = ptb.tripStarts[t]!;
-    const hi = ptb.tripStarts[t + 1]!;
-    const rows: TripRows["rows"] = [];
-    for (let r = lo; r < hi; r++) {
-      const st = ptb.stopTimes[r]!;
-      // `ptb.boarding` is a flat column in the SAME global-row index space as
-      // `ptb.stopTimes[r]` (loader.ts). Absent region ⇒ default 0x50 (pickup 0 /
-      // drop_off 0 / continuous_* 1). Attach pickup/drop_off to the decoded row so
-      // they ride the stopSeq sort below; `continuous_*` are not forwarded (YAGNI).
-      const b = ptb.boarding?.[r] ?? 0x50;
-      rows.push({
-        stopIdx: st.stopIdx,
-        stopSeq: st.stopSeq,
-        depSecs: st.depSecs,
-        arrDiff: st.arrDiff,
-        pickupType: b & 0b11,
-        dropOffType: (b >> 2) & 0b11,
-      });
-    }
+  const sortedRowsOf = (t: number): TripRows => {
+    const start = ptb.tripStarts[t]!;
+    const length = ptb.tripStarts[t + 1]! - start;
+    const seq = (r: number): number => columns.stopSeq[r]!;
     // Rows are nearly always in order already; the sort is stable.
-    const ordered = rows.every((row, i) => i === 0 || rows[i - 1]!.stopSeq <= row.stopSeq);
-    return ordered ? rows : rows.sort((a, b) => a.stopSeq - b.stopSeq);
+    for (let r = start + 1; r < start + length; r++) {
+      if (seq(r - 1) > seq(r)) {
+        return { length, start, order: Array.from({ length }, (_, i) => start + i).sort((a, b) => seq(a) - seq(b)) };
+      }
+    }
+    return { length, start };
   };
 
   // B1.4 cutover (Design A): when patterns are enabled (Unbounded/CoveringMerge —
@@ -699,12 +691,12 @@ export function ptbBundleToWire(
 
     // Each trip's rows pre-sorted by stopSeq (stable) — mirrors
     // loadFromPtb.ts:420 / Pin 1 in the Rust Index.
-    const sortedByTrip = new Map<number, TripRows["rows"]>();
+    const sortedByTrip = new Map<number, TripRows>();
     for (const t of tripIdxs) {
       sortedByTrip.set(t, sortedRowsOf(t));
     }
     const directionPatterns = options.includeDirectionPatterns
-      ? buildDirectionPatterns(ptb, tripIdxs, sortedByTrip, stopIdOf)
+      ? buildDirectionPatterns(ptb, columns, tripIdxs, sortedByTrip, stopIdOf)
       : [];
     const networkId = ptb.routeSide?.routes[r]?.networkId;
     const withDirectionPatterns = (
@@ -736,14 +728,14 @@ export function ptbBundleToWire(
           : groupTripsByPattern(
               tripIdxs.map((t) => ({
                 tripIdx: t,
-                stopIdxs: sortedByTrip.get(t)!.map((row) => row.stopIdx),
-                boarding: sortedByTrip.get(t)!.map((row) => row.pickupType | (row.dropOffType << 2)),
+                stopIdxs: stopIdxsOf(columns, sortedByTrip.get(t)!),
+                boarding: rowsOf(sortedByTrip.get(t)!).map((r) => (ptb.boarding?.[r] ?? 0x50) & 0b1111),
               })),
               mode,
             );
       for (const g of groups) {
         routes.push(withDirectionPatterns(
-          emitWireRoute(ptb, route, g.stopIdxs, g.tripIdxs, g.offsets, sortedByTrip, stopIdOf),
+          emitWireRoute(ptb, columns, route, g.stopIdxs, g.tripIdxs, g.offsets, sortedByTrip, stopIdOf, newTimes),
         ));
       }
     } else {
@@ -754,12 +746,12 @@ export function ptbBundleToWire(
       for (const t of tripIdxs) {
         const rows = sortedByTrip.get(t)!;
         if (rows.length > canonical.length) {
-          canonical = rows.map((row) => row.stopIdx);
+          canonical = stopIdxsOf(columns, rows);
         }
       }
       const zeroOffsets = tripIdxs.map(() => 0);
       routes.push(withDirectionPatterns(
-        emitWireRoute(ptb, route, canonical, tripIdxs, zeroOffsets, sortedByTrip, stopIdOf),
+        emitWireRoute(ptb, columns, route, canonical, tripIdxs, zeroOffsets, sortedByTrip, stopIdOf, newTimes),
       ));
     }
   }

@@ -47,7 +47,7 @@ interface StopState {
 
   hydrate: () => Promise<void>;
   overlayBundleStops: () => Promise<void>;
-  upsertStops: (stops: ApiStop[], opts?: { isStale?: () => boolean; cityId?: string }) => Promise<void>;
+  upsertStops: (stops: ApiStop[], opts?: { isStale?: () => boolean; cityId?: string; storeAfter?: Promise<void> }) => Promise<void>;
   recordTap: (stopId: string) => Promise<void>;
   getPreloadScore: (stopId: string) => Promise<number>;
   reset: () => void;
@@ -277,7 +277,7 @@ export const useStopStore = create<StopState>((set, get) => ({
     }
   },
 
-  async upsertStops(newStops: ApiStop[], opts?: { isStale?: () => boolean; cityId?: string }) {
+  async upsertStops(newStops: ApiStop[], opts?: { isStale?: () => boolean; cityId?: string; storeAfter?: Promise<void> }) {
     const cityId = opts?.cityId ?? useCityStore.getState().activeCity.id;
     const signal = stopCacheAbort.signal;
     const isStale = () => signal.aborted || opts?.isStale?.() || useCityStore.getState().activeCity.id !== cityId;
@@ -338,6 +338,9 @@ export const useStopStore = create<StopState>((set, get) => ({
     if (meaningfulChange) {
       set({ stops: merged, cityId });
     }
+    // Storing a whole city keeps an old phone busy for half a second, right when
+    // the rider makes the first tap, and is not needed once a timetable is active.
+    await opts?.storeAfter;
     await waitForActivation(signal);
     if (isStale()) return;
     // The verified catalog already owns offline stop/route data. Persisting

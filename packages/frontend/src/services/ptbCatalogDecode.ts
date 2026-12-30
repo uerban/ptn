@@ -22,7 +22,7 @@ export function decodePtbCatalog(
   const wire = ptbBundleToWire(
     loadPtb(bytes),
     options.patternMode ?? PATTERN_MODE,
-    { includeDirectionPatterns: true },
+    { includeDirectionPatterns: true, packTimes: true },
   );
   return {
     ...wire,

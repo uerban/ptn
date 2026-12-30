@@ -1,6 +1,6 @@
 import {
   serviceDayToUnix,
-  unixToServiceDate,
+  unixToServiceDay,
   type Departure,
   type Leg,
   type RoutingBundleRoute,
@@ -91,6 +91,19 @@ export interface NoticeTripRun {
   startUnix: number;
 }
 
+const DAY_SECS = 24 * 60 * 60;
+
+/**
+ * Whether a trip's first departure can fall on this wall-clock time. The two
+ * differ only when the clocks change, by whole half hours. It rules out nearly
+ * every trip before the time zone conversion, which is slow: a tram line's trips
+ * took half a second on an old phone, just when the first journey was drawn.
+ */
+function mayStartAt(firstSecs: number, wallSecs: number): boolean {
+  const apart = Math.abs(firstSecs - wallSecs);
+  return apart <= 3 * 60 * 60 && apart % (30 * 60) === 0;
+}
+
 /**
  * Resolve each trip-level notice's first-stop starts to the bundle's trips:
  * a trip matches a start when it runs on that service date and leaves its
@@ -111,12 +124,12 @@ export function resolveNoticeTripRuns(
     const patterns = routes.filter(r => r.id === notice.routeIds![0]);
     for (const start of notice.trips) {
       const unix = Date.parse(start) / 1000;
-      const date = unixToServiceDate(unix, tz);
-      for (const ymd of [date, previousDay(date)]) {
+      const { serviceDateYmd: date, secsOfServiceDay } = unixToServiceDay(unix, tz);
+      for (const [ymd, wallSecs] of [[date, secsOfServiceDay], [previousDay(date), secsOfServiceDay + DAY_SECS]] as const) {
         for (const trip of patterns.flatMap(p => p.trips)) {
           const first = trip.departureSecs.find(secs => secs >= 0);
           const service = services.get(trip.serviceId);
-          if (first !== undefined && service && serviceDayToUnix(ymd, first, tz) === unix && serviceActive(service, ymd)) {
+          if (first !== undefined && service && mayStartAt(first, wallSecs) && serviceDayToUnix(ymd, first, tz) === unix && serviceActive(service, ymd)) {
             runs.push({ noticeId: notice.id, routeId: notice.routeIds![0]!, tripId: trip.tripId, serviceDate: ymd, startUnix: unix });
           }
         }

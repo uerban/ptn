@@ -94,7 +94,7 @@ export function CatchIt({ notice, runs, wire, line, nowMs, fmt }: {
                   {text("notices.tripAt", { stop: firstStop(run), time: fmt.time(run.startUnix) })}
                 </summary>
                 <ol className="list-none m-0 p-0 pl-3 text-xs text-fg-secondary">
-                  {trip.departureSecs.map((secs, i) => secs < 0 ? null : (
+                  {Array.from(trip.departureSecs, (secs, i) => secs < 0 ? null : (
                     <li key={route.stopIds[i]! + i}>
                       <span className="tabular-nums">{fmt.time(serviceDayToUnix(run.serviceDate, secs, tz))}</span>{" "}
                       {stopName(route.stopIds[i]!)}

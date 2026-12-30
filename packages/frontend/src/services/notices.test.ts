@@ -126,6 +126,19 @@ describe("trip-level notices", () => {
   });
 });
 
+describe("trip-level notices on the night the clocks go forward", () => {
+  it("still finds the trip timetabled in the hour that does not exist", () => {
+    // 03:30 on 2026-03-29 in Vilnius is skipped; it stands for 04:30 there, 01:30 UTC.
+    const night: RoutingBundleRoute = {
+      id: "1G", shortName: "1G", mode: "BUS", stopIds: ["s1"],
+      trips: [{ tripId: "n-0330", serviceId: "all", headsign: "N", departureSecs: [12600] }],
+    };
+    const daily: RoutingBundleService = { serviceId: "all", days: [true, true, true, true, true, true, true], startDate: "20260301", endDate: "20260430", exceptions: {} };
+    const skipped: ServiceNotice = { ...choirTrips, id: "skipped", trips: ["2026-03-29T01:30:00Z"] };
+    expect([...(resolveNoticeTrips([skipped], [night], [daily], TZ).get("skipped") ?? [])]).toEqual(["n-0330"]);
+  });
+});
+
 describe("noticesForDeparture", () => {
   const departure = (routeId: string, scheduledTime: string, extra: Partial<Departure> = {}): Departure => ({
     routeId, routeShortName: routeId, mode: "BUS", headsign: "X", scheduledTime, tripId: "t", ...extra,

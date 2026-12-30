@@ -22,6 +22,7 @@ import { getDecodedTile, pruneToBundleHash, ensureUnderBudget } from "./schedule
 import { isScheduleTileEnabled } from "./scheduleTileFlag.ts";
 import { reportTelemetry } from "./errorReporter.ts";
 import { useCityStore } from "../stores/cityStore.ts";
+import { useStopStore } from "../stores/stopStore.ts";
 import { liveTileOverlayAllowed } from "./departuresPolicy.ts";
 import {
   DEFAULT_SCHEDULE_TILE_LIMIT,
@@ -54,6 +55,11 @@ export async function resolveStopLatLon(stopId: string): Promise<{ lat: number; 
   const data = captureCityData(cityId);
   const g = await data.gtfsStops.get(stopId);
   if (g) return { lat: g.lat, lon: g.lon };
+  // The stop the rider tapped is on the map before it is stored, and the
+  // timetable may still be loading.
+  const { stops, cityId: shownCityId } = useStopStore.getState();
+  const shown = shownCityId === cityId ? stops.find((stop) => stop.id === stopId) : undefined;
+  if (shown) return { lat: shown.location.lat, lon: shown.location.lon };
   const s = await db.stops.get(stopId);
   data.assertCurrent();
   if (s?.cityId === cityId && s.location) return { lat: s.location.lat, lon: s.location.lon };
@@ -72,7 +78,10 @@ export interface DeparturesForStopOpts {
 }
 
 // Retain lightweight manifests by city; never send another city's ETag.
-type CachedManifest = { manifest: BundleManifest; etag: string | null; bundleHash: string };
+type CachedManifest = { manifest: BundleManifest; etag: string | null; bundleHash: string; checkedAt: number };
+/** A manifest checked this recently is used as is: opening a stop should not
+ * wait for the server to say that nothing changed. Under the 30 s poll. */
+export const MANIFEST_FRESH_MS = 20_000;
 const manifests = new Map<string, CachedManifest>();
 const manifestRequests = new Map<string, Promise<CachedManifest>>();
 const activeCityId = () => useCityStore.getState().activeCity.id;
@@ -80,12 +89,14 @@ const activeCityId = () => useCityStore.getState().activeCity.id;
 async function cityManifest(cityId: string): Promise<CachedManifest> {
   const pending = manifestRequests.get(cityId);
   if (pending) return pending;
+  const known = manifests.get(cityId);
+  if (known && Date.now() - known.checkedAt < MANIFEST_FRESH_MS) return known;
   const request = (async () => {
     // fetchManifest captures the current city's URL synchronously.
     if (activeCityId() !== cityId) throw new ManifestUnavailableError();
     const previous = manifests.get(cityId);
     const r = await fetchManifest(previous);
-    const entry = { manifest: r.manifest, etag: r.etag, bundleHash: r.bundleHash ?? r.manifest.bundleHash };
+    const entry = { manifest: r.manifest, etag: r.etag, bundleHash: r.bundleHash ?? r.manifest.bundleHash, checkedAt: Date.now() };
     if (previous && previous.bundleHash !== entry.bundleHash) {
       await pruneToBundleHash(entry.bundleHash, previous.bundleHash);
     }
@@ -249,7 +260,7 @@ export async function departuresForStop(
   // CityConfig.tz is required (cities.ts:20), so this is always a valid IANA string.
   const tz = city.tz;
   const r = getDeparturesFromTile({ tile, stopId: args.stopId, now: args.now, limit: lim, lookAheadHours: la, realtimeUpdates, tz });
-  await ensureUnderBudget();
+  void ensureUnderBudget().catch(() => {}); // Tidying the cache must not hold the answer back.
   return { state: "ok", departures: r.departures, serviceState: r.serviceState };
 }
 

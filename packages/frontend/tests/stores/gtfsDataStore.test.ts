@@ -22,7 +22,7 @@ const mockData: RoutingBundleData = {
 
 vi.mock("../../src/services/ptbCatalogWorkerClient.ts", async () => {
   const { ptbCatalogState } = await import("../helpers/ptbCatalog.ts");
-  return { decodePtbCatalogInWorker: async () => ptbCatalogState.wire };
+  return { warmPtbCatalogWorker: () => {}, decodePtbCatalogInWorker: async () => ptbCatalogState.wire };
 });
 
 // jsdom cannot build the wasm router, and the real attempt fails late — after

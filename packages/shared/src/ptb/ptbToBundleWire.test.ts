@@ -803,3 +803,19 @@ describe("ptbBundleToWire — current PTB v1 cohort decodes its pattern band (ba
     });
   }
 });
+
+describe("ptbBundleToWire — packTimes", () => {
+  it("gives the same times as views into shared buffers", () => {
+    const fixDir = resolve(findRepoRoot(), "packages/frontend/tests/services/__fixtures__");
+    const ptb = loadPtb(readFileSync(resolve(fixDir, "covering-merge.ptb")));
+    const plain = ptbBundleToWire(ptb, PatternMode.CoveringMerge);
+    const packed = ptbBundleToWire(ptb, PatternMode.CoveringMerge, { packTimes: true });
+    const times = packed.routes.flatMap((route) => route.trips.map((trip) => trip.departureSecs));
+    expect(times.every((secs) => secs instanceof Int32Array)).toBe(true);
+    expect(new Set(times.map((secs) => (secs as Int32Array).buffer)).size).toBe(1);
+    const unpacked = packed.routes.map((route) => ({
+      ...route, trips: route.trips.map((trip) => ({ ...trip, departureSecs: Array.from(trip.departureSecs) })),
+    }));
+    expect({ ...packed, routes: unpacked }).toEqual(plain);
+  });
+});

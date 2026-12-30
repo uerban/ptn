@@ -13,6 +13,7 @@ import {
 } from "./services/poiManifest.ts";
 import { createTileLoader } from "./services/tileLoader.ts";
 import { useCityStore } from "./stores/cityStore.ts";
+import { timetableSettled } from "./services/timetableSettled.ts";
 import { useSettingsStore } from "./stores/settingsStore.ts";
 import { geocoderRegistry } from "./services/geocoder/instance.ts";
 import { setSearchModeAccessor, setGeocoderPresentAccessor, setThirdPartyEgressAccessor, ADDR_AUG_ENABLED } from "./services/searchSuggestions.ts";
@@ -175,7 +176,12 @@ function runPoiSync(force: boolean): Promise<void> | null {
   // something, not on every POI-sync trigger — the previous unconditional
   // placement fired a fresh manifest fetch even on calls that otherwise
   // returned null as a total no-op.
-  void syncAddressSearch(frontendCityId);
+  // It is the largest download of a first visit, so it waits for the timetable:
+  // on a slow connection the two would share the line and delay the first
+  // departures and journeys.
+  void timetableSettled(frontendCityId).then(() => {
+    if (useCityStore.getState().activeCity.id === frontendCityId) return syncAddressSearch(frontendCityId);
+  });
 
   // augmentEligible: kill-switch ON AND geocoder present AND a LOCAL mode → augmentation is armed
   // (the visible "this city augments, not residency-pure" signal). False under server-side (mode is
@@ -194,7 +200,12 @@ function runPoiSync(force: boolean): Promise<void> | null {
   });
 
   return syncPoiForCity(frontendCityId, {
-    loadBundle: async (cityId) => { await loadPoiBundle(cityId, { includeLooseTier: loose, retainLooseCache: true }); },
+    // Storing the places blocks the page for a few hundred milliseconds on an old phone.
+    loadBundle: async (cityId) => {
+      await timetableSettled(frontendCityId);
+      if (useCityStore.getState().activeCity.id !== frontendCityId) return;
+      await loadPoiBundle(cityId, { includeLooseTier: loose, retainLooseCache: true });
+    },
     makeTileLoader: (opts) => {
       const tiling = getActiveCityPoiTiling(
         opts.cityId,
@@ -209,12 +220,13 @@ function runPoiSync(force: boolean): Promise<void> | null {
         onGenerationMismatch: forcePoiResync,
       });
       registerActiveTileLoader(opts.cityId, loader);
-      scheduleIdle(() => {
+      void timetableSettled(frontendCityId).then(() => scheduleIdle(() => {
         const c = useCityStore.getState().activeCity;
+        if (c.id !== frontendCityId) return;
         void loader.loadViewport({
           minLat: c.bbox.minLat, maxLat: c.bbox.maxLat, minLon: c.bbox.minLon, maxLon: c.bbox.maxLon,
         });
-      });
+      }));
       return loader;
     },
     resolveMode: resolvePoiFetchMode,

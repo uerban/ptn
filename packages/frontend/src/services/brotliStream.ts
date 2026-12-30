@@ -68,6 +68,66 @@ async function readBounded(stream: ReadableStream<Uint8Array>, limit: number): P
   }
 }
 
+/** A decoder fed while its input still downloads. */
+export interface IncrementalBrotli {
+  write(chunk: Uint8Array): void;
+  /** Ends the input. Null when the bytes were bad or gave more than the limit:
+   *  the caller then decodes the whole again and reports why. */
+  finish(): Promise<Uint8Array | null>;
+  cancel(): void;
+}
+
+/** Native where the browser has it, else wasm. Bounds the output as `decodeBrotliBytes` does. */
+export function startBrotli(limit: number, loadWasmDecoder: () => Promise<WasmBrotliDecoder>): IncrementalBrotli {
+  const stream = nativeBrotliStream();
+  if (!stream) return startWasmBrotli(limit, loadWasmDecoder);
+  const out = readBounded(stream.readable, limit).catch(() => null);
+  const writer = stream.writable.getWriter();
+  const ignore = () => {}; // `out` carries the error.
+  return {
+    write: (chunk) => { writer.write(chunk as Uint8Array<ArrayBuffer>).catch(ignore); },
+    finish: () => { writer.close().catch(ignore); return out; },
+    cancel: () => { writer.abort().catch(ignore); },
+  };
+}
+
+function startWasmBrotli(limit: number, loadWasmDecoder: () => Promise<WasmBrotliDecoder>): IncrementalBrotli {
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  let done = false;
+  let cancelled = false;
+  let stream: BrotliStreamDecoder | undefined;
+  const free = () => { stream?.free(); stream = undefined; };
+  let work: Promise<void> = loadWasmDecoder().then((decoder) => {
+    if (!decoder.BrotliDecStream) throw new Error("bounded Brotli decoder unavailable");
+    if (!cancelled) stream = new decoder.BrotliDecStream();
+  });
+  const decode = (input: Uint8Array): void => {
+    let offset = 0;
+    while (stream && !done) {
+      const result = stream.decompress(input.subarray(offset), Math.min(65536, limit - length + 1));
+      try {
+        const chunk = result.buf;
+        if (chunk.length > limit - length) throw new BrotliOutputLimitError();
+        chunks.push(chunk);
+        length += chunk.length;
+        offset += result.input_offset;
+        done = result.code === 1; // ResultSuccess
+        if (result.code === 2) { // NeedsMoreInput
+          if (offset !== input.length) throw new Error("stalled Brotli stream");
+          return;
+        }
+        if (!done && (result.code !== 3 || (chunk.length === 0 && result.input_offset === 0))) throw new Error("invalid Brotli stream");
+      } finally { result.free(); }
+    }
+  };
+  return {
+    write: (chunk) => { work = work.then(() => decode(chunk)); work.catch(() => {}); },
+    finish: () => work.then(() => done ? join(chunks, length) : null).catch(() => null).finally(free),
+    cancel: () => { cancelled = true; void work.catch(() => {}).then(free); },
+  };
+}
+
 function decodeBoundedWasm(bytes: Uint8Array, decoder: WasmBrotliDecoder, limit: number): Uint8Array {
   if (!decoder.BrotliDecStream) throw new Error("bounded Brotli decoder unavailable");
   const stream = new decoder.BrotliDecStream();
