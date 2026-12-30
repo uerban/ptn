@@ -1,8 +1,9 @@
 import type { RoutingBundleData } from "@pt/shared";
+import { unpackCatalog, type CatalogMessage } from "./catalogMessage.ts";
 import type { DecodePtbCatalogOptions } from "./ptbCatalogDecode.ts";
 
 type WorkerReply =
-  | { ok: true; data: RoutingBundleData }
+  | { ok: true; message: CatalogMessage }
   | { ok: false; error: string };
 
 let standby: Worker | undefined;
@@ -73,8 +74,8 @@ export async function decodePtbCatalogInWorker(
     signal?.addEventListener("abort", cancel, {once: true});
     worker.onmessage = (event: MessageEvent<WorkerReply>) => {
       if (!finish()) return;
-      if (event.data.ok) resolve(event.data.data);
-      else reject(new Error(event.data.error));
+      if (!event.data.ok) return reject(new Error(event.data.error));
+      try { resolve(unpackCatalog(event.data.message)); } catch (error) { reject(error); }
     };
     worker.onerror = (event) => {
       if (finish()) reject(new Error(event.message || "ptb catalog worker failed"));

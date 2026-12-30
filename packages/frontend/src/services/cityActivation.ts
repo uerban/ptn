@@ -71,12 +71,23 @@ export async function prepareCityActivation(cityId: string, options: {
     assertCurrent();
   }
   if (!wire) {
+    const decodeAbort = new AbortController();
+    options.signal?.addEventListener("abort", () => decodeAbort.abort(options.signal?.reason), {once: true});
     try {
       if (!options.requireNetwork) warmPtbCatalogWorker(); // A revalidation rarely brings a new timetable.
-      const {ptb, generation} = await measureCityStage(cityId, "catalog-fetch", () => fetchVerifiedPtb(cityId,
-        {persist: false, cached: revalidationCache}));
-      assertCurrent();
       const previous = installed?.artifact;
+      const decode = (ptb: CityArtifactRecord["ptb"], generation: CityArtifactRecord["generation"]) =>
+        measureCityStage(cityId, "catalog-decode", () => decodePtbCatalogInWorker(ptb.bytes,
+          {cityId, generation, ...(ptb.transfersArtifact ? {transfersArtifact: ptb.transfersArtifact} : {})}, decodeAbort.signal));
+      // A first timetable is decoded while its generation is confirmed.
+      let decoding: Promise<RoutingBundleData> | undefined;
+      const {ptb, generation} = await measureCityStage(cityId, "catalog-fetch", () => fetchVerifiedPtb(cityId,
+        {persist: false, cached: revalidationCache}, (bytes, unconfirmed) => {
+          if (previous) return;
+          decoding = decode(bytes, unconfirmed);
+          decoding.catch(() => {}); // Awaited below, unless the fetch fails first.
+        }));
+      assertCurrent();
       if (previous && useCityDataStore.getState().active === installed && installed.token.cityId === cityId && generation.generationId === previous.generation.generationId &&
           ptb.etag === previous.ptb.etag && generation.bundleSha256 === previous.generation.bundleSha256 &&
           generation.cityTzIana === previous.generation.cityTzIana &&
@@ -90,13 +101,13 @@ export async function prepareCityActivation(cityId: string, options: {
         // The index needs the walks between stops right after the decode.
         const walks = ptb.transfersArtifact;
         if (walks) void fetchTransfersArtifactBytes(walks.url, walks.hash, {signal: options.signal}).catch(() => {}); // Asked for again by the index.
-        wire = await measureCityStage(cityId, "catalog-decode", () => decodePtbCatalogInWorker(ptb.bytes,
-          {cityId, generation, ...(ptb.transfersArtifact ? {transfersArtifact: ptb.transfersArtifact} : {})}, options.signal));
+        wire = await (decoding ?? decode(ptb, generation));
         assertCurrent();
         artifact = await prepareCityArtifact(cityId, generation, ptb);
       }
       fresh = true;
     } catch (error) {
+      decodeAbort.abort();
       assertCurrent();
       if (options.requireNetwork) throw error;
       // Online startup can recover a retained download after a network

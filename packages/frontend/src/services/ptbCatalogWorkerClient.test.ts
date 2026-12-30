@@ -1,5 +1,9 @@
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import type {DecodePtbCatalogOptions} from "./ptbCatalogDecode.ts";
+import type {RoutingBundleData} from "@pt/shared";
+import {packCatalog} from "./catalogMessage.ts";
+
+const empty = {stops: [], calendar: [], routes: []} as unknown as RoutingBundleData;
 class FakeWorker {
   static instances: FakeWorker[] = [];
   onmessage: ((event: MessageEvent) => void) | null = null;
@@ -20,17 +24,17 @@ it("transfers a copy and reuses only an empty prestarted worker", async () => {
   expect(message.bytes).not.toBe(bytes.buffer);
   expect(new Uint8Array(message.bytes)).toEqual(bytes);
   expect(transfer).toEqual([message.bytes]);
-  first.onmessage!({data: {ok: true, data: {stops: []}}} as MessageEvent);
-  await expect(result).resolves.toEqual({stops: []});
+  first.onmessage!({data: {ok: true, message: packCatalog(empty).message}} as MessageEvent);
+  await expect(result).resolves.toEqual(empty);
   expect(first.terminate).toHaveBeenCalledOnce();
   await vi.runOnlyPendingTimersAsync();
-  const empty = FakeWorker.instances[1];
-  expect(empty.postMessage).not.toHaveBeenCalled();
+  const standby = FakeWorker.instances[1];
+  expect(standby.postMessage).not.toHaveBeenCalled();
   const next = decode(bytes, options);
   expect(FakeWorker.instances).toHaveLength(2);
-  empty.onmessage!({data: {ok: true, data: {stops: []}}} as MessageEvent);
+  standby.onmessage!({data: {ok: true, message: packCatalog(empty).message}} as MessageEvent);
   await next;
-  expect(empty.terminate).toHaveBeenCalledOnce();
+  expect(standby.terminate).toHaveBeenCalledOnce();
 });
 it("does not create a worker for pre-aborted work", async () => {
   const {decodePtbCatalogInWorker: decode} = await import("./ptbCatalogWorkerClient.ts");
@@ -45,7 +49,7 @@ it("terminates aborted work and ignores an already queued reply", async () => {
   const worker = FakeWorker.instances[0];
   const queued = worker.onmessage!;
   controller.abort();
-  queued({data: {ok: true, data: {}}} as MessageEvent);
+  queued({data: {ok: true, message: {}}} as MessageEvent);
   await expect(result).rejects.toMatchObject({name: "AbortError"});
   expect(worker.terminate).toHaveBeenCalledOnce();
   expect(worker.onmessage).toBeNull();

@@ -14,7 +14,23 @@ pub fn write_uvarint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
+#[inline]
 pub fn read_uvarint(buf: &[u8], pos: &mut usize) -> Result<u64, VarintError> {
+    // Nearly every value of a walk graph takes one or two bytes.
+    if let Some(&[a, b]) = buf.get(*pos..).and_then(|rest| rest.first_chunk()) {
+        if a < 0x80 {
+            *pos += 1;
+            return Ok(u64::from(a));
+        }
+        if b < 0x80 {
+            *pos += 2;
+            return Ok(u64::from(u32::from(a & 0x7f) | u32::from(b) << 7));
+        }
+    }
+    read_long_uvarint(buf, pos)
+}
+
+fn read_long_uvarint(buf: &[u8], pos: &mut usize) -> Result<u64, VarintError> {
     let mut v: u64 = 0;
     let mut shift = 0u32;
     loop {
