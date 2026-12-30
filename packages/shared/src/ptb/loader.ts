@@ -480,6 +480,27 @@ export interface PtbStopTime {
   stopSeq: number;
 }
 
+/** {@link PtbStopTime} rows as columns: element `i` of each belongs to row `i`. */
+export interface PtbStopTimeColumns {
+  depSecs: Uint32Array;
+  arrDiff: Int32Array;
+  stopIdx: Uint32Array;
+  stopSeq: Uint16Array;
+}
+
+export function stopTimeRows({ depSecs, arrDiff, stopIdx, stopSeq }: PtbStopTimeColumns): PtbStopTime[] {
+  return Array.from(depSecs, (dep, i) => ({ depSecs: dep, arrDiff: arrDiff[i]!, stopIdx: stopIdx[i]!, stopSeq: stopSeq[i]! }));
+}
+
+export function stopTimeColumnsOf(rows: readonly PtbStopTime[]): PtbStopTimeColumns {
+  return {
+    depSecs: Uint32Array.from(rows, (row) => row.depSecs),
+    arrDiff: Int32Array.from(rows, (row) => row.arrDiff),
+    stopIdx: Uint32Array.from(rows, (row) => row.stopIdx),
+    stopSeq: Uint16Array.from(rows, (row) => row.stopSeq),
+  };
+}
+
 /**
  * One GTFS `transfers.txt` rule decoded from the 32 B `0xF8 Transfers` record.
  *
@@ -613,7 +634,10 @@ export interface PtbBundle extends PtbHeader {
   stops: PtbStop[];
   routes: PtbRoute[];
   trips: PtbTrip[];
+  /** One object per row, made on first use. Prefer {@link stopTimeColumns} for whole-feed scans. */
   stopTimes: PtbStopTime[];
+  /** The same rows as typed columns. Absent on hand-built bundles. */
+  stopTimeColumns?: PtbStopTimeColumns;
   /**
    * TripStarts: `trips.length + 1` u32 prefix-sum offsets into
    * `stopTimes`, in sorted-trip order. `tripStarts[i]..tripStarts[i+1]` is
@@ -717,6 +741,8 @@ function assertRegionInBounds(name: string, region: PtbRegion, bufLen: number): 
 }
 
 const UTF8_DECODER = new TextDecoder("utf-8");
+/** One character per byte; only bytes below 0x80 are read from its output. */
+const ASCII_DECODER = new TextDecoder("windows-1252");
 const UTF8_ENCODER = new TextEncoder();
 
 /**
@@ -953,7 +979,7 @@ export function loadPtb(bytes: Uint8Array): PtbBundle {
   // mixed shape never occurs; this gate makes the two runtimes agree by construction.
   const carryAbsent =
     regions.stopTimes.length === 0 && regions.tripStarts.length === 0 && regions.csr.length === 0;
-  let stopTimes: PtbStopTime[];
+  let columns: PtbStopTimeColumns;
   let tripStarts: Uint32Array;
   let materializedBoarding: Uint8Array | undefined;
   let carryMaterializedFromBand = false;
@@ -967,7 +993,7 @@ export function loadPtb(bytes: Uint8Array): PtbBundle {
     // below (gated by `carryMaterializedFromBand`) — mirroring the Rust reader's
     // `synthesize_carry_from_band`.
     const mat = bandToFlatStopTimes(patternBand, bytes, trips.length);
-    stopTimes = mat.stopTimes;
+    columns = mat.columns;
     tripStarts = mat.tripStarts;
     materializedBoarding = mat.boarding;
     carryMaterializedFromBand = true;
@@ -979,7 +1005,7 @@ export function loadPtb(bytes: Uint8Array): PtbBundle {
     if (st.offset % 4 !== 0 || st.length % STOP_TIME_ROW_BYTES !== 0) {
       throw new Error(`ptb: malformed SoA StopTimes region (offset=${st.offset}, length=${st.length})`);
     }
-    stopTimes = decodeStopTimesSoA(buf, st);
+    columns = decodeStopTimesSoA(buf, st);
 
     // TripStarts: num_trips+1 u32 LE prefix-sum
     // into the StopTimes rows, in sorted-trip order. tripStarts[i]..tripStarts[i+1]
@@ -995,9 +1021,9 @@ export function loadPtb(bytes: Uint8Array): PtbBundle {
     // StopTimes columns) was mis-decoded, and we fail closed rather than ship a
     // silently-corrupt scan. (A carry-less bundle took the band-materialize branch
     // above and never reaches this check.)
-    if (tripStarts[tripStarts.length - 1] !== stopTimes.length) {
+    if (tripStarts[tripStarts.length - 1] !== columns.depSecs.length) {
       throw new Error(
-        `ptb: tripStarts[last]=${tripStarts[tripStarts.length - 1]} != stopTimes.length=${stopTimes.length} (mis-decoded StopTimes region)`,
+        `ptb: tripStarts[last]=${tripStarts[tripStarts.length - 1]} != stopTimes.length=${columns.depSecs.length} (mis-decoded StopTimes region)`,
       );
     }
   }
@@ -1193,7 +1219,7 @@ export function loadPtb(bytes: Uint8Array): PtbBundle {
   // contract as 0xFA), so reuse it verbatim. The 0xFA region is absent on a carry-less bundle.
   const boarding = carryMaterializedFromBand
     ? materializedBoarding
-    : decodeStopTimeBoarding(buf, stopTimeBoardingRegion, stopTimes.length);
+    : decodeStopTimeBoarding(buf, stopTimeBoardingRegion, columns.depSecs.length);
 
   // Optional 0x17 Frequencies region. Carry-only — no scan reads it yet.
   const decodedFrequencies = decodeFrequencies(buf, frequenciesRegion, isV2, numTrips);
@@ -1217,6 +1243,7 @@ export function loadPtb(bytes: Uint8Array): PtbBundle {
   // decodeStopsSoA (self-ref/bounds throws there).
   const stopParents: PtbStopParentEntry[] = decodedStops.stopParents;
 
+  let rows: PtbStopTime[] | undefined;
   return {
     magic,
     version,
@@ -1228,7 +1255,10 @@ export function loadPtb(bytes: Uint8Array): PtbBundle {
     stops,
     routes,
     trips,
-    stopTimes,
+    get stopTimes() { return rows ??= stopTimeRows(columns); },
+    // The backend drops the rows once it has read them, to free their memory.
+    set stopTimes(value) { rows = value; },
+    stopTimeColumns: columns,
     tripStarts,
     routeTripsOffsets,
     routeTripsValues,
@@ -1382,17 +1412,23 @@ function decodeStringPool(buf: PtbByteReader, region: PtbRegion): string[] {
     throw new Error(`ptb: stringPool length mismatch — region=${region.length} expected=${expected}`);
   }
   const pool: string[] = new Array(count);
+  // One decoder call per string is slow on a phone, and most strings are ids.
+  // Decode everything once, byte for character, and cut the plain ones from it.
+  const blob = buf.subarray(blobBase, blobBase + blobLen);
+  const ascii = ASCII_DECODER.decode(blob);
   for (let i = 0; i < count; i++) {
     const lo = buf.readUInt32LE(offsetsBase + i * 4);
     const hi = buf.readUInt32LE(offsetsBase + (i + 1) * 4);
-    pool[i] = buf.decode("utf8", blobBase + lo, blobBase + hi);
+    let plain = true;
+    for (let b = lo; plain && b < hi; b++) plain = blob[b]! < 0x80;
+    pool[i] = plain ? ascii.slice(lo, hi) : buf.decode("utf8", blobBase + lo, blobBase + hi);
   }
   return pool;
 }
 
-function poolAt(pool: string[], idx: number, ctx?: string): string {
+function poolAt(pool: string[], idx: number, ctx?: string, at?: number): string {
   if (idx < 0 || idx >= pool.length) {
-    const suffix = ctx ? ` (${ctx})` : "";
+    const suffix = ctx ? ` (${at === undefined ? ctx : `trip[${at}].${ctx}`})` : "";
     throw new Error(`ptb: string index out of range — idx=${idx} count=${pool.length}${suffix}`);
   }
   return pool[idx]!;
@@ -1527,33 +1563,33 @@ function decodeTrips(buf: PtbByteReader, region: PtbRegion, count: number, pool:
     // 24 B record: idIdx@0 | headsignIdx@4 | routeIdx@8 | serviceIdx@12 |
     //              wheelchairAccessible u8@16 | direction_id u8@17 | bikes_allowed u8@18 | reserved[19] | shapeIdIdx u32@20
     out[i] = {
-      tripId: poolAt(pool, buf.readUInt32LE(off), `trip[${i}].tripId`),
-      headsign: poolAt(pool, buf.readUInt32LE(off + 4), `trip[${i}].headsign`),
+      tripId: poolAt(pool, buf.readUInt32LE(off), "tripId", i),
+      headsign: poolAt(pool, buf.readUInt32LE(off + 4), "headsign", i),
       routeIdx: buf.readUInt32LE(off + 8),
       serviceIdx: buf.readUInt32LE(off + 12),
       wheelchairAccessible: buf.readUInt8(off + 16),
       directionId: buf.readUInt8(off + 17),
       bikesAllowed: buf.readUInt8(off + 18),
-      shapeId: poolAt(pool, buf.readUInt32LE(off + 20), `trip[${i}].shapeId`),
+      shapeId: poolAt(pool, buf.readUInt32LE(off + 20), "shapeId", i),
     };
   }
   return out;
 }
 
-function decodeStopTimesSoA(buf: PtbByteReader, region: PtbRegion): PtbStopTime[] {
+function decodeStopTimesSoA(buf: PtbByteReader, region: PtbRegion): PtbStopTimeColumns {
   const n = Math.floor(region.length / STOP_TIME_ROW_BYTES);
   const dep = region.offset;
   const sidx = region.offset + 4 * n;
   const arr = region.offset + 8 * n;
   const seq = region.offset + 10 * n;
-  const out: PtbStopTime[] = new Array(n);
+  const out: PtbStopTimeColumns = {
+    depSecs: new Uint32Array(n), arrDiff: new Int32Array(n), stopIdx: new Uint32Array(n), stopSeq: new Uint16Array(n),
+  };
   for (let i = 0; i < n; i++) {
-    out[i] = {
-      depSecs: buf.readUInt32LE(dep + 4 * i),
-      arrDiff: buf.readInt16LE(arr + 2 * i),
-      stopIdx: buf.readUInt32LE(sidx + 4 * i),
-      stopSeq: buf.readUInt16LE(seq + 2 * i),
-    };
+    out.depSecs[i] = buf.readUInt32LE(dep + 4 * i);
+    out.arrDiff[i] = buf.readInt16LE(arr + 2 * i);
+    out.stopIdx[i] = buf.readUInt32LE(sidx + 4 * i);
+    out.stopSeq[i] = buf.readUInt16LE(seq + 2 * i);
   }
   return out;
 }

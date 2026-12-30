@@ -7,8 +7,7 @@ import type {
   RoutingBundleFrequency,
   RouteDirectionPattern,
   TransportMode,
-  LineInfo,
-} from "@pt/shared";
+  LineInfo, TripTimes } from "@pt/shared";
 import type { EncryptedRecord } from "../services/cryptoBox.ts";
 import type { GbfsStationInformationRow } from "../services/gbfs/types.ts";
 import { migrationCoordinator } from "./migrationCoordinator.ts";
@@ -57,7 +56,7 @@ interface GtfsTripRecord {
   directionId?: 0 | 1;
   /** Optional PTB global trip ordinal carried by PTB-backed bundle paths. */
   ptbTripIdx?: number;
-  departureSecs: number[];
+  departureSecs: TripTimes;
   /**
    * Sparse per-stop dwell seconds, parallel to the enclosing route's
    * stopIds. Absent for the common zero-dwell case. Not indexed — Dexie

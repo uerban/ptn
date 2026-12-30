@@ -3,7 +3,7 @@ export {transferRuleKey, transferTripScopedKey, transferRouteScopedKey} from "./
 import { StaleCityDataError } from "./cityData.ts";
 import { canonicalCityId } from "../utils/cityId.ts";
 import { db } from "../db/index.ts";
-import type { DecodedTransfers, RouteDirectionPattern, TransportMode } from "@pt/shared";
+import type { DecodedTransfers, RouteDirectionPattern, TransportMode, TripTimes } from "@pt/shared";
 import { PatternMode, PATTERN_MODE, patternsEnabled } from "@pt/shared/raptor";
 import { readGtfsBundle, getTransfersManifest, type RaptorBundleWire } from "./gtfsBundle.ts";
 import { fetchTransfersArtifact } from "./transfersArtifact.ts";
@@ -31,7 +31,7 @@ export interface RaptorIndexRoute {
     directionId?: 0 | 1;
     /** PTB global trip ordinal, used to join GTFS frequencies.txt rows after route-local sorting. */
     ptbTripIdx?: number;
-    departureSecs: number[];
+    departureSecs: TripTimes;
     /**
      * Sparse per-stop dwell = `departure_time - arrival_time`. When present,
      * aligned to the enclosing route's `stopIds`. Absence means "zero dwell
@@ -224,8 +224,7 @@ export interface FrequencyWindow {
   exactTimes: 0 | 1;
 }
 
-/** The per-trip shape stored inline on a route record. Mirrors `tripRecords`
- *  element shape minus `routeId`, so `hydrate` can read trips per-record
+/** The per-trip shape stored inline on a route record, so `hydrate` can read trips per-record
  *  without re-grouping by id (which is ambiguous when records share a route_id
  *  under per-pattern wire). */
 type InlineTripRecord = {
@@ -234,7 +233,7 @@ type InlineTripRecord = {
   headsign: string;
   directionId?: 0 | 1;
   ptbTripIdx?: number;
-  departureSecs: number[];
+  departureSecs: TripTimes;
   dwellSecs?: number[];
   // Pattern-position-aligned pickup/drop_off types (re-aligned to canonical by
   // `realignTripsToCanonical`, parallel to `dwellSecs`). See RaptorIndexRoute.trips.
@@ -270,21 +269,6 @@ interface Raw {
      * trip data. Absent → treated as empty array in `hydrate`.
      */
     trips?: InlineTripRecord[];
-  }>;
-  tripRecords: Array<{
-    tripId: string;
-    routeId: string;
-    serviceId: string;
-    headsign: string;
-    directionId?: 0 | 1;
-    ptbTripIdx?: number;
-    departureSecs: number[];
-    dwellSecs?: number[];
-    pickupTypes?: number[];
-    dropOffTypes?: number[];
-    wheelchairAccessible?: number;
-    bikesAllowed?: number;
-    shapeId?: string;
   }>;
   serviceRecords: Array<{
     serviceId: string;
@@ -444,6 +428,8 @@ function realignTripsToCanonical(
   canonical: string[],
   canonicalPos: Map<string, number[]>,
 ): RaptorIndexRoute["trips"] {
+  // The canonical pattern's own trips are aligned already.
+  if (pattern.stopIds.length === canonical.length && pattern.stopIds.every((id, i) => id === canonical[i])) return pattern.trips;
   return pattern.trips.map((t) => {
     const departureSecs = new Array<number>(canonical.length).fill(-1);
     let dwellSecs: number[] | undefined;
@@ -764,8 +750,7 @@ export function hydrate(
  * Each `routeRecords[i]` carries its own inline `trips` from
  * `wire.routes[i].trips` — this is safe across both Off (one record per
  * route_id) and Unbounded (one record per pattern, multiple records may share
- * a route_id). The flat `tripRecords` is retained for the Dexie fallback
- * only; `hydrate` no longer reads it on the bundle path.
+ * a route_id).
  *
  * @param wire
  * - The decoded `RaptorBundleWire`.
@@ -810,30 +795,6 @@ export function rawFromBundle(
       };
     }),
   }));
-  // Flat tripRecords retained for the Dexie fallback path in
-  // `buildRaptorIndex` (which regrouped by routeId). `hydrate` no longer
-  // reads this on the bundle path — it reads routeRecords[i].trips directly.
-  let flatFallbackTripIdx = 0;
-  const tripRecords = wire.routes.flatMap((r) =>
-    r.trips.map((t) => {
-      const fallbackTripIdx = flatFallbackTripIdx++;
-      return {
-        tripId: t.tripId,
-        routeId: r.id,
-        serviceId: t.serviceId,
-        headsign: t.headsign,
-        directionId: t.directionId,
-        ptbTripIdx: t.ptbTripIdx ?? fallbackTripIdx,
-        departureSecs: t.departureSecs,
-        dwellSecs: t.dwellSecs,
-        pickupTypes: t.pickupTypes,
-        dropOffTypes: t.dropOffTypes,
-        wheelchairAccessible: t.wheelchairAccessible,
-        bikesAllowed: t.bikesAllowed,
-        shapeId: t.shapeId,
-      };
-    }),
-  );
   const serviceRecords = wire.calendar.map((s) => ({
     serviceId: s.serviceId,
     days: s.days,
@@ -872,7 +833,7 @@ export function rawFromBundle(
     headwaySecs: f.headwaySecs,
     exactTimes: f.exactTimes,
   }));
-  return { routeRecords, tripRecords, serviceRecords, stopRecords, transferRecords, frequencyRecords, networkRecords: wire.networks };
+  return { routeRecords, serviceRecords, stopRecords, transferRecords, frequencyRecords, networkRecords: wire.networks };
 }
 
 /**
@@ -970,7 +931,7 @@ export async function buildRaptorIndex(
     exactTimes: f.exactTimes,
   }));
 
-  return hydrate({ routeRecords, tripRecords, serviceRecords, stopRecords, frequencyRecords }, undefined, PatternMode.Off);
+  return hydrate({ routeRecords, serviceRecords, stopRecords, frequencyRecords }, undefined, PatternMode.Off);
 }
 
 async function loadFootTransfers(

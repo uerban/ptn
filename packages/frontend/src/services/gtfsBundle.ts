@@ -1,3 +1,4 @@
+import type { TripTimes } from "@pt/shared";
 import { useCityDataStore } from "./cityData.ts";
 import { canonicalCityId } from "../utils/cityId.ts";
 /**
@@ -68,7 +69,7 @@ export interface RaptorBundleWire {
       directionId?: 0 | 1;
       // PTB global trip ordinal, used to join GTFS frequencies.txt rows after route-local sorting.
       ptbTripIdx?: number;
-      departureSecs: number[];
+      departureSecs: TripTimes;
       // Sparse per-stop dwell, aligned to `stopIds`. Absent when every
       // stop is zero-dwell (the norm). See RoutingBundleTrip.dwellSecs
       // in @pt/shared for the wire-format contract; RAPTOR subtracts

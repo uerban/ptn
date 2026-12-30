@@ -91,7 +91,7 @@ function depInWindow(
 }
 
 /** Last non-sentinel departure of a trip (see {@link firstServedDeparture}). */
-function lastServedDeparture(departureSecs: readonly number[]): number | undefined {
+function lastServedDeparture(departureSecs: ArrayLike<number>): number | undefined {
   for (let i = departureSecs.length - 1; i >= 0; i--) {
     const d = departureSecs[i];
     if (d !== undefined && d !== -1) return d;

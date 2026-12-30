@@ -1,3 +1,4 @@
+import type { TripTimes } from "@pt/shared";
 import { captureCityData } from "../services/cityData.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
 import type { LinePattern } from "../stores/lineViewStore.ts";
@@ -29,7 +30,7 @@ export async function buildLinePatterns(
 
   type TripCandidate = {
     tripId: string;
-    departureSecs: number[];
+    departureSecs: TripTimes;
     shapeId?: string;
   };
   type DirectionCandidate = {

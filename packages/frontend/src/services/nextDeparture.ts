@@ -1,4 +1,4 @@
-import type { RouteDirectionPattern } from "@pt/shared";
+import type { RouteDirectionPattern, TripTimes } from "@pt/shared";
 import { departureServiceDays } from "./serviceDayFrame.ts";
 import { findStopIdxInRoute } from "./util/directionPatternIdx.ts";
 
@@ -31,7 +31,7 @@ export interface RaptorIndexRouteLite {
     // vias) shows the headsign of the *winning* trip rather than a
     // single representative.
     headsign: string;
-    departureSecs: number[];
+    departureSecs: TripTimes;
     // PTB trip index — the key into `frequenciesByTrip`. Absent on the
     // legacy Dexie-table path (no frequencies there either).
     ptbTripIdx?: number;

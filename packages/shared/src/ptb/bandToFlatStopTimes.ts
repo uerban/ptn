@@ -123,7 +123,7 @@
  * https://gtfs.org/documentation/schedule/reference/#stop_timestxt
  */
 
-import type { PtbPatternBand, PtbStopTime } from "./loader.js";
+import type { PtbPatternBand, PtbStopTimeColumns } from "./loader.js";
 // The single 0x13-slab byte-span formula, shared with loader.ts's
 // decodePatternBand length cross-check. Leaf module (no imports) → no cycle even
 // though loader.ts imports THIS module's bandToFlatStopTimes value.
@@ -163,7 +163,7 @@ export function bandToFlatStopTimes(
   band: PtbPatternBand,
   buf: Uint8Array,
   numTrips: number,
-): { stopTimes: PtbStopTime[]; tripStarts: Uint32Array; boarding: Uint8Array | undefined } {
+): { columns: PtbStopTimeColumns; tripStarts: Uint32Array; boarding: Uint8Array | undefined } {
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   // The i32-delta variant (bit1) IS decoded — its 4-byte width rides in
   // `deltaBytes` and only widens the dep/dwell stride. A ragged 0x13 (bit0), or
@@ -243,16 +243,27 @@ export function bandToFlatStopTimes(
     }
   }
 
-  const stopTimes: PtbStopTime[] = [];
   const tripStarts = new Uint32Array(numTrips + 1);
-  // Flat boarding column, 1:1 with stopTimes rows (= the 0xFA index space). Filled
-  // per row; collapsed to `undefined` below when every byte is the default 0x50
-  // (mirrors the 0xFA producer's omit-when-all-default + loadPtb's boarding===undefined).
-  const boarding: number[] = [];
+  let total = 0;
+  for (let trip = 0; trip < numTrips; trip++) {
+    tripStarts[trip] = total;
+    total += patterns[tripPattern[trip]!]!.stopCount;
+  }
+  tripStarts[numTrips] = total;
+  // Typed columns: an object per row made garbage collection the largest part
+  // of the decode on a phone.
+  const depSecsOf = new Uint32Array(total);
+  const arrDiffOf = new Int32Array(total);
+  const stopIdxOf = new Uint32Array(total);
+  const stopSeqOf = new Uint16Array(total);
+  // Flat boarding column, 1:1 with the rows (= the 0xFA index space). Collapsed
+  // to `undefined` below when every byte is the default 0x50 (mirrors the 0xFA
+  // producer's omit-when-all-default + loadPtb's boarding===undefined).
+  const boarding = new Uint8Array(total);
+  let row = 0;
   let anyNonDefaultBoarding = false;
 
   for (let trip = 0; trip < numTrips; trip++) {
-    tripStarts[trip] = stopTimes.length;
     const p = tripPattern[trip]!;
     const rec = patterns[p]!;
     const stopCount = rec.stopCount;
@@ -301,19 +312,22 @@ export function bandToFlatStopTimes(
       const semByte = semBase === undefined ? 0x00 : (semantics![semBase + pos] ?? 0x00);
       const boardingByte = expandSemanticsToBoarding(semByte);
       if (boardingByte !== BOARDING_DEFAULT) anyNonDefaultBoarding = true;
-      boarding.push(boardingByte);
+      boarding[row] = boardingByte;
       // stopSeq = canonical position (see the PatternStopSeq caveat above). Only
       // its ORDER is read downstream, so the canonical position is sufficient.
-      stopTimes.push({ depSecs, arrDiff, stopIdx, stopSeq: pos });
+      depSecsOf[row] = depSecs;
+      arrDiffOf[row] = arrDiff;
+      stopIdxOf[row] = stopIdx;
+      stopSeqOf[row] = pos;
+      row++;
     }
   }
-  tripStarts[numTrips] = stopTimes.length;
 
   return {
-    stopTimes,
+    columns: { depSecs: depSecsOf, arrDiff: arrDiffOf, stopIdx: stopIdxOf, stopSeq: stopSeqOf },
     tripStarts,
     // Omit-when-all-default: an all-0x50 column ⇒ undefined, byte-identical in
     // shape to the carry-bearing load whose 0xFA region is likewise absent.
-    boarding: anyNonDefaultBoarding ? Uint8Array.from(boarding) : undefined,
+    boarding: anyNonDefaultBoarding ? boarding : undefined,
   };
 }
