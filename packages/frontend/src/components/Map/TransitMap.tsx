@@ -49,6 +49,8 @@ import { captureCityData, useCityDataStore } from "../../services/cityData.ts";
 import { resolveLabelOverlaps, type LabelItem } from "./labelOverlap.ts";
 import { reportError } from "../../services/errorReporter.ts";
 import { createStopMarkerElement, findMarkerStopId } from "./markerClickDelegation.ts";
+import { BIKE_CIRCLE_LAYER } from "./bikeShareFeatures.ts";
+import { EARLY_TAP_MAX_AGE_MS, STOP_TAP_MIN_ZOOM, stopNearTap } from "./stopTap.ts";
 import { useSettingsStore } from "../../stores/settingsStore.ts";
 import { useGtfsDataStore } from "../../stores/gtfsDataStore.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
@@ -88,6 +90,8 @@ interface TransitMapProps {
   /** Full catalog geometry, independent of transient urban visibility/badges. */
   geometryStops?: StopWithLines[];
   onStopClick?: (stop: StopWithLines) => void;
+  /** Open the stop under a fingertip, not only the one hit exactly. */
+  forgivingStopTaps?: boolean;
   onMapClick?: (location: LatLon) => void;
   onGeolocate?: (position: LatLon) => void;
   /** Fired after the map's `load` event so overlays can safely add sources/layers. */
@@ -282,6 +286,7 @@ export const TransitMap = forwardRef<maplibregl.Map | null, TransitMapProps>(
       stops = [],
       geometryStops,
       onStopClick,
+      forgivingStopTaps = false,
       onMapClick,
       onGeolocate,
       onMapReady,
@@ -298,6 +303,11 @@ export const TransitMap = forwardRef<maplibregl.Map | null, TransitMapProps>(
     const mapRef = useRef<maplibregl.Map | null>(null);
     const onMapClickRef = useRef(onMapClick);
     const onStopClickRef = useRef(onStopClick);
+    const forgivingStopTapsRef = useRef(forgivingStopTaps);
+    // A tap made before the stops arrived; answered when they do.
+    const firstStopsRef = useRef(false);
+    const prewarmCentreRef = useRef<(() => void) | null>(null);
+    const earlyTapRef = useRef<{ lat: number; lon: number; at: number } | null>(null);
     const onGeolocateRef = useRef(onGeolocate);
     const onMapReadyRef = useRef(onMapReady);
     const autoLocateOnLoadRef = useRef(autoLocateOnLoad);
@@ -382,6 +392,7 @@ export const TransitMap = forwardRef<maplibregl.Map | null, TransitMapProps>(
     useEffect(() => {
       onMapClickRef.current = onMapClick;
       onStopClickRef.current = onStopClick;
+      forgivingStopTapsRef.current = forgivingStopTaps;
       onGeolocateRef.current = onGeolocate;
       onMapReadyRef.current = onMapReady;
       autoLocateOnLoadRef.current = autoLocateOnLoad;
@@ -1064,6 +1075,19 @@ export const TransitMap = forwardRef<maplibregl.Map | null, TransitMapProps>(
           if (features.some(feature => feature.layer.id === CITY_LAYER ||
             stopsRef.current.some(stop => stop.id === feature.properties?.id))) return;
         }
+        // Not on a dot, but maybe under the same fingertip. Cards and bike
+        // stations hit exactly keep their own handlers.
+        if (forgivingStopTapsRef.current && map.getZoom() >= STOP_TAP_MIN_ZOOM &&
+            !findMarkerStopId(e.originalEvent.target) &&
+            !(map.getLayer(BIKE_CIRCLE_LAYER) &&
+              map.queryRenderedFeatures(e.point, { layers: [BIKE_CIRCLE_LAYER] }).length)) {
+          const stop = stopNearTap(e.point, stopsRef.current, (at) => map.project([at.lon, at.lat]));
+          if (stop) {
+            onStopClickRef.current?.(stop);
+            return;
+          }
+          if (!stopsRef.current.length) earlyTapRef.current = { lat: e.lngLat.lat, lon: e.lngLat.lng, at: performance.now() };
+        }
         onMapClickRef.current?.({ lat: e.lngLat.lat, lon: e.lngLat.lng });
       });
 
@@ -1127,39 +1151,39 @@ export const TransitMap = forwardRef<maplibregl.Map | null, TransitMapProps>(
 
       // Phase 2 prewarm: after each moveend, speculatively fetch the schedule
       // tile under the viewport centre. Gated on the dot layer being visible
-      // (< MIN_DOTS_TO_PREWARM features → no-op) and the manifest being warm
-      // (Phase 1 may not have run yet). The getLayer guard inside prewarmPhase2
+      // (< MIN_DOTS_TO_PREWARM features → no-op). The getLayer guard inside prewarmPhase2
       // also no-ops while the dot layer is absent after a style reload; the
       // next moveend re-fires naturally. lastWarmed keys on bundleHash so a
       // bundle roll invalidates it without any extra reset here.
       let prewarmDebounce: ReturnType<typeof setTimeout> | null = null;
+      const prewarmCentre = async (): Promise<void> => {
+        const rp = await import("../../services/scheduleTileReadPath.ts");
+        const cache = await import("../../services/scheduleTileCache.ts");
+        if (!rp.currentManifest()) await rp.warmManifest();
+        const m = rp.currentManifest();
+        if (!m || mapRef.current !== map) return;
+        await prewarmPhase2(
+          {
+            getLayer: (id) => map.getLayer(id),
+            queryRenderedFeatures: (o) => map.queryRenderedFeatures(undefined, o),
+            getCenter: () => map.getCenter(),
+            getZoom: () => map.getZoom(),
+          },
+          {
+            dotLayerId: DOT_LAYER,
+            bundleHash: () => rp.currentBundleHash(),
+            resolveCoords: (lat, lng) => rp.resolveTileCoordsForLatLon(m, lat, lng),
+            fetchTile: async (hash, coords) => {
+              const got = await cache.getDecodedTile(hash, SCHEDULE_TILE_SIZE_LABEL, coords, { prewarm: true });
+              return "tile" in got ? got.bytesDownloaded : 0;
+            },
+          },
+        );
+      };
+      prewarmCentreRef.current = () => void prewarmCentre().catch(() => {});
       map.on("moveend", () => {
         if (prewarmDebounce) clearTimeout(prewarmDebounce);
-        prewarmDebounce = setTimeout(() => {
-          void (async () => {
-            const rp = await import("../../services/scheduleTileReadPath.ts");
-            const cache = await import("../../services/scheduleTileCache.ts");
-            const m = rp.currentManifest();
-            if (!m) return; // manifest not warmed yet (Phase 1 may not have run) — skip
-            await prewarmPhase2(
-              {
-                getLayer: (id) => map.getLayer(id),
-                queryRenderedFeatures: (o) => map.queryRenderedFeatures(undefined, o),
-                getCenter: () => map.getCenter(),
-                getZoom: () => map.getZoom(),
-              },
-              {
-                dotLayerId: DOT_LAYER,
-                bundleHash: () => rp.currentBundleHash(),
-                resolveCoords: (lat, lng) => rp.resolveTileCoordsForLatLon(m, lat, lng),
-                fetchTile: async (hash, coords) => {
-                  const got = await cache.getDecodedTile(hash, SCHEDULE_TILE_SIZE_LABEL, coords, { prewarm: true });
-                  return "tile" in got ? got.bytesDownloaded : 0;
-                },
-              },
-            );
-          })().catch(() => {});
-        }, 500);
+        prewarmDebounce = setTimeout(() => prewarmCentreRef.current?.(), 500);
       });
 
       // Pan-to-switch: detect when viewport enters another city's bbox
@@ -1433,6 +1457,23 @@ export const TransitMap = forwardRef<maplibregl.Map | null, TransitMapProps>(
             },
           });
         }
+      }
+
+      // The first stops on screen: fetch their departures now, so the first
+      // tap does not have to.
+      if (stops.length && !firstStopsRef.current) {
+        firstStopsRef.current = true;
+        map.once("render", () => prewarmCentreRef.current?.());
+      }
+
+      const earlyTap = earlyTapRef.current;
+      if (earlyTap && stops.length) {
+        earlyTapRef.current = null;
+        const project = (at: LatLon) => map.project([at.lon, at.lat]);
+        const stop = performance.now() - earlyTap.at < EARLY_TAP_MAX_AGE_MS
+          ? stopNearTap(project(earlyTap), stops, project)
+          : null;
+        if (stop) onStopClickRef.current?.(stop);
       }
 
       // Update markers after stops data changes

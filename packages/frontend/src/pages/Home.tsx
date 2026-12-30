@@ -411,6 +411,7 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
           stops={stops}
           geometryStops={allStops}
           onStopClick={handleStopClick}
+          forgivingStopTaps
           onMapClick={handleMapClick}
           onMapReady={handleMapReady}
           center={openedOn?.location}

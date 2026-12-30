@@ -184,6 +184,13 @@ async function clearStops(): Promise<void> {
   await db.gtfsStops.clear();
 }
 
+/** Make the next read check the manifest again. */
+function passManifestFreshness(): void {
+  const later = Date.now() + 60_000;
+  vi.spyOn(Date, "now").mockReturnValue(later);
+}
+afterEach(() => { vi.mocked(Date.now).mockRestore?.(); });
+
 beforeEach(async () => {
   vi.clearAllMocks();
   city.id = "paris";
@@ -490,6 +497,9 @@ describe("departuresForStop", () => {
 
     await departuresForStop({ stopId, now: NOW });
     expect(pruneToBundleHashMock).not.toHaveBeenCalled(); // first call: no prior hash
+    await departuresForStop({ stopId, now: NOW });
+    expect(fetchManifestMock).toHaveBeenCalledTimes(1); // just checked: used as is
+    passManifestFreshness();
     await departuresForStop({ stopId, now: NOW });
 
     expect(pruneToBundleHashMock).toHaveBeenCalledWith("h2", HASH);
@@ -835,6 +845,7 @@ describe("HEDGE_MS / resolveTileCoordsForLatLon / warmManifest / getters", () =>
       .mockResolvedValueOnce(manifestResult("h2"));  // second warm: rolled to h2
     await warmManifest();
     expect(pruneToBundleHashMock).not.toHaveBeenCalled(); // no prior hash
+    passManifestFreshness();
     await warmManifest();
     expect(pruneToBundleHashMock).toHaveBeenCalledWith("h2", HASH);
   });
@@ -1376,4 +1387,15 @@ it("never uses another city's API coordinate cache for a reused stop ID", async 
   expect(await resolveStopLatLon("reused")).toBeNull();
   await db.stops.put({id: "reused", cityId: city.id, name: "Current", location: {lat: 1, lon: 2}, lastSeen: Date.now()});
   expect(await resolveStopLatLon("reused")).toEqual({lat: 1, lon: 2});
+});
+
+it("finds a stop that is on the map but not stored yet", async () => {
+  vi.resetModules();
+  const {resolveStopLatLon} = await import("./scheduleTileReadPath.ts");
+  const {useStopStore} = await import("../stores/stopStore.ts");
+  const stop = {id: "shown", name: "Shown", location: {lat: 3, lon: 4}, lastSeen: 1};
+  useStopStore.setState({stops: [stop], cityId: city.id});
+  expect(await resolveStopLatLon("shown")).toEqual({lat: 3, lon: 4});
+  useStopStore.setState({stops: [stop], cityId: "another-city"});
+  expect(await resolveStopLatLon("shown")).toBeNull();
 });

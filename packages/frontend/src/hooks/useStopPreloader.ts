@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { LatLon, StopWithLines } from "@pt/shared";
 import { api, HttpError } from "../services/api.ts";
+import { takePreloadedStops } from "../services/stopsPreload.ts";
+import { timetableSettled } from "../services/timetableSettled.ts";
 import { reportError } from "../services/errorReporter.ts";
 import {useCityDataStore} from "../services/cityData.ts";
 import { useStopStore } from "../stores/stopStore.ts";
@@ -183,7 +185,7 @@ export function useStopPreloader(location: LatLon | null, requestId = 0) {
         // response. See `getAllStops` in services/api.ts for the mechanism.
         const all = attemptIdx > 0
           ? await api.getAllStops({ bypassCache: true })
-          : await api.getAllStops();
+          : await (takePreloadedStops(requestCityId) ?? api.getAllStops());
         if (isStale()) return;
         if (all.data.length === 0) {
           // Empty data on /stops/all is treated as a transient failure rather
@@ -192,7 +194,7 @@ export function useStopPreloader(location: LatLon | null, requestId = 0) {
           // race that the next attempt (with cache bypass) can recover from.
           throw new Error("/stops/all returned empty data");
         }
-        await useStopStore.getState().upsertStops(all.data, { isStale, cityId: requestCityId });
+        await useStopStore.getState().upsertStops(all.data, { isStale, cityId: requestCityId, storeAfter: timetableSettled(requestCityId) });
         if (isStale()) return;
         loadedCityRef.current = requestCityId;
       } catch (e) {
