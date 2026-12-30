@@ -16,6 +16,10 @@ interface ShouldShowArgs {
  * (300s buffer) raise the floor to 7 min so users with longer buffers still
  * get the banner for genuinely-far-away buses.
  *
+ * Hidden above an hour: the banner counts minutes from now, which helps a
+ * rider about to leave but not one planning this evening or tomorrow. The
+ * LeaveHint above it still gives the time to leave.
+ *
  * Priority: miss-risk > live-delay > leading-wait. When higher-priority
  * callouts are showing, suppress the banner — the LeaveHint and bar
  * segment still carry the info at lower priority.
@@ -23,7 +27,7 @@ interface ShouldShowArgs {
 export function shouldShowLeadingWaitBanner(args: ShouldShowArgs): boolean {
   if (args.missRisk || args.hasLiveDelay) return false;
   const floor = Math.max(300, args.bufferSeconds + 120);
-  return args.leadingWaitSeconds > floor;
+  return args.leadingWaitSeconds > floor && args.leadingWaitSeconds <= 3600;
 }
 
 interface Props {
