@@ -7,8 +7,10 @@ export const installBrowserProbe = ({at, fromStopId, toStopId}) => {
       super(url, options);
       if (/ptbCatalog\.worker/.test(String(url))) {
         this.addEventListener("message", ({data}) => {
-          if (data?.ok && data.data?.meta?.cityId === "vilnius" && Array.isArray(data.data.stops)) {
-            const stops = data.data.stops;
+          // The worker sends a CatalogMessage (packages/frontend/src/services/catalogMessage.ts).
+          const catalog = data?.ok ? data.message?.data : undefined;
+          if (catalog?.meta?.cityId === "vilnius" && Array.isArray(catalog.stops)) {
+            const stops = catalog.stops;
             globalThis.__PTN_HOST_CHECK__.catalogStops = stops.length;
             globalThis.__PTN_HOST_CHECK__.journeyStopsPresent =
               stops.some(stop => stop.id === fromStopId) && stops.some(stop => stop.id === toStopId);
