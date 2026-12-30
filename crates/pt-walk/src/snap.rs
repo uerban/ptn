@@ -55,11 +55,11 @@ fn cell(p: Xy) -> (i32, i32) {
     ((p.0 / CELL_M).floor() as i32, (p.1 / CELL_M).floor() as i32)
 }
 
-/// Cell rectangle `(x0, y0, x1, y1)` covered by segment a-b's bounding box.
-fn cell_box(a: Xy, b: Xy) -> (i32, i32, i32, i32) {
-    let (x0, y0) = cell((a.0.min(b.0), a.1.min(b.1)));
-    let (x1, y1) = cell((a.0.max(b.0), a.1.max(b.1)));
-    (x0, y0, x1, y1)
+/// Cell rectangle `(x0, y0, x1, y1)`, in a grid `w` cells wide, covered by the
+/// bounding box of a segment whose ends lie in cells number `a` and `b`.
+fn cell_box(a: u32, b: u32, w: u32) -> (u32, u32, u32, u32) {
+    let ((ax, ay), (bx, by)) = ((a % w, a / w), (b % w, b / w));
+    (ax.min(bx), ay.min(by), ax.max(bx), ay.max(by))
 }
 
 /// Dense uniform grid over the graph's bounding box, in CSR form: the
@@ -80,29 +80,7 @@ impl SegmentGrid {
     /// box touches, so the cell holding a segment's closest point to a query
     /// is always among the cells scanned around that query.
     pub fn build(g: &WalkGraph, proj: &Projection) -> Result<Self, FormatError> {
-        let each = |f: &mut dyn FnMut(u32, (i32, i32, i32, i32))| {
-            for c in 0..g.chain_count() as u32 {
-                let base = g.segment_base(c);
-                let mut a = proj.project_e7(g.chain_point_e7(c, 0));
-                for k in 0..g.chain_segments(c) {
-                    let b = proj.project_e7(g.chain_point_e7(c, k + 1));
-                    f(base + k, cell_box(a, b));
-                    a = b;
-                }
-            }
-        };
-        // Pass 1: extent and entry count, checked before any allocation.
-        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        let mut total = 0u64;
-        each(&mut |_, (ax, ay, bx, by)| {
-            x0 = x0.min(ax);
-            y0 = y0.min(ay);
-            x1 = x1.max(bx);
-            y1 = y1.max(by);
-            let span = (i64::from(bx) - i64::from(ax) + 1) * (i64::from(by) - i64::from(ay) + 1);
-            total = total.saturating_add(span as u64);
-        });
-        if x0 > x1 {
+        if g.chain_count() == 0 {
             return Ok(Self {
                 x0: 0,
                 y0: 0,
@@ -112,52 +90,101 @@ impl SegmentGrid {
                 entries: Packed::from_slice(&[]),
             });
         }
+        // The projection keeps the order of latitudes and of longitudes, so
+        // the outermost points give the outermost cells.
+        let (mut min, mut max) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for i in 0..g.point_count() {
+            let (lat, lon) = g.point_e7(i);
+            min = (min.0.min(lat), min.1.min(lon));
+            max = (max.0.max(lat), max.1.max(lon));
+        }
+        let ((x0, y0), (x1, y1)) = (cell(proj.project_e7(min)), cell(proj.project_e7(max)));
         let w = (i64::from(x1) - i64::from(x0) + 1) as u64;
         let h = (i64::from(y1) - i64::from(y0) + 1) as u64;
-        let cells = w.saturating_mul(h);
+        let ncell = w.saturating_mul(h);
         let max_cells = GRID_PER_ITEM * g.point_count() as u64 + GRID_ALLOWANCE;
         let max_entries = GRID_PER_ITEM * g.segment_count() as u64 + GRID_ALLOWANCE;
-        if cells > MAX_GRID_CELLS.min(max_cells) || total > MAX_GRID_ENTRIES.min(max_entries) {
+        if ncell > MAX_GRID_CELLS.min(max_cells) {
             return Err(FormatError::TooLarge("grid"));
         }
         let (w, h) = (w as u32, h as u32);
-        let ncell = w as usize * h as usize;
-        let at = |cx: i32, cy: i32| (cy - y0) as usize * w as usize + (cx - x0) as usize;
+        let ncell = ncell as usize;
 
-        // Pass 2: per-cell counts into offsets[i + 1].
-        let mut offsets = vec![0u32; ncell + 1];
-        each(&mut |_, (ax, ay, bx, by)| {
-            for cx in ax..=bx {
-                for cy in ay..=by {
-                    offsets[at(cx, cy) + 1] += 1;
-                }
+        // Projecting is the slow part, so each point is projected once:
+        // `cells` keeps the cell number of every chain point, chain by chain.
+        let mut cells: Vec<u32> = Vec::with_capacity(g.segment_count() + g.chain_count());
+        let cell_no = |at| {
+            let (cx, cy) = cell(proj.project_e7(at));
+            (cy - y0) as u32 * w + (cx - x0) as u32
+        };
+        let junctions: Vec<u32> = (0..g.junction_count() as u32)
+            .map(|j| cell_no(g.junction_e7(j)))
+            .collect();
+        let mut interior = g.junction_count();
+        for c in 0..g.chain_count() as u32 {
+            let (a, b) = g.chain_ends(c);
+            cells.push(junctions[a as usize]);
+            for _ in 1..g.chain_segments(c) {
+                cells.push(cell_no(g.point_e7(interior)));
+                interior += 1;
             }
+            cells.push(junctions[b as usize]);
+        }
+        drop(junctions);
+        // Calls `f` with each segment's id and the cells of its two ends.
+        let segments = |f: &mut dyn FnMut(u32, u32, u32)| {
+            let (mut id, mut first) = (0, 0);
+            for c in 0..g.chain_count() as u32 {
+                let next = first + g.chain_segments(c) as usize + 1;
+                for ends in cells[first..next].windows(2) {
+                    f(id, ends[0], ends[1]);
+                    id += 1;
+                }
+                first = next;
+            }
+        };
+        // Checked before anything is allocated for the entries.
+        let mut total = 0u64;
+        segments(&mut |_, a, b| {
+            let (x0, y0, x1, y1) = cell_box(a, b, w);
+            total += u64::from(x1 - x0 + 1) * u64::from(y1 - y0 + 1);
         });
+        if total > MAX_GRID_ENTRIES.min(max_entries) {
+            return Err(FormatError::TooLarge("grid"));
+        }
+        // Calls `f` for every cell each segment is listed in.
+        let each = |f: &mut dyn FnMut(u32, usize)| {
+            segments(&mut |id, a, b| {
+                if a == b {
+                    return f(id, a as usize);
+                }
+                let (x0, y0, x1, y1) = cell_box(a, b, w);
+                for cy in y0..=y1 {
+                    for cx in x0..=x1 {
+                        f(id, (cy * w + cx) as usize);
+                    }
+                }
+            });
+        };
+
+        // Per-cell counts into offsets[i + 1].
+        let mut offsets = vec![0u32; ncell + 1];
+        each(&mut |_, i| offsets[i + 1] += 1);
         for i in 0..ncell {
             offsets[i + 1] += offsets[i];
         }
-        // Pass 3: measure packed entry bounds using cell cursors, then reset
-        // the cursors for the final fill.
+        // Measure packed entry bounds using cell cursors, then reset the
+        // cursors for the final fill.
         let mut layout = Layout::new(total as usize);
-        each(&mut |id, (ax, ay, bx, by)| {
-            for cx in ax..=bx {
-                for cy in ay..=by {
-                    let i = at(cx, cy);
-                    layout.observe(offsets[i] as usize, id);
-                    offsets[i] += 1;
-                }
-            }
+        each(&mut |id, i| {
+            layout.observe(offsets[i] as usize, id);
+            offsets[i] += 1;
         });
         restore_offsets(&mut offsets);
         let mut entries = layout.allocate();
-        each(&mut |id, (ax, ay, bx, by)| {
-            for cx in ax..=bx {
-                for cy in ay..=by {
-                    let i = at(cx, cy);
-                    entries.write(offsets[i] as usize, id);
-                    offsets[i] += 1;
-                }
-            }
+        each(&mut |id, i| {
+            entries.write(offsets[i] as usize, id);
+            offsets[i] += 1;
         });
         restore_offsets(&mut offsets);
         Ok(Self {
@@ -320,7 +347,7 @@ mod tests {
             crossed.insert(c);
         }
         assert!(crossed.len() >= 19, "{}", crossed.len());
-        let (x0, y0, x1, y1) = cell_box(a, b);
+        let ((x0, y0), (x1, y1)) = (cell(a), cell(b));
         assert_eq!(grid.entry_count(), ((x1 - x0 + 1) * (y1 - y0 + 1)) as usize);
     }
 
