@@ -74,6 +74,8 @@ describe("last native-validated walk graph", () => {
     });
     let host = makeHost();
     expect(await host.handle({id: 1, op: "load", cityId: "oslo"})).toMatchObject({status: "ready"});
+    // The offline copy is saved in the background, after the graph is usable.
+    await vi.waitFor(async () => expect(await readLastGoodGraph("oslo")).not.toBeNull());
     const good = await readLastGoodGraph("oslo");
     repositoryState = await repository(BAD, 2);
     expect(await host.handle({id: 2, op: "load", cityId: "oslo"})).toMatchObject({status: "ready"});
