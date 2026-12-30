@@ -44,12 +44,12 @@ test("browser probe observes decoded journey stops and transit worker results", 
   const reply = (worker, data) => worker.dispatchEvent(new MessageEvent("message", {data}));
   reply(catalog, {ok: false});
   assert.equal(scope.__PTN_HOST_CHECK__.catalogStops, 0);
-  reply(catalog, {ok: true, data: {meta: {cityId: "other-city"}, stops: [{id: "origin"}]}});
+  reply(catalog, {ok: true, message: {data: {meta: {cityId: "other-city"}, stops: [{id: "origin"}]}}});
   assert.equal(scope.__PTN_HOST_CHECK__.catalogStops, 0);
-  reply(catalog, {ok: true, data: {meta: {cityId: "vilnius"}, stops: [{id: "origin"}]}});
+  reply(catalog, {ok: true, message: {data: {meta: {cityId: "vilnius"}, stops: [{id: "origin"}]}}});
   assert.equal(scope.__PTN_HOST_CHECK__.catalogStops, 1);
   assert.equal(scope.__PTN_HOST_CHECK__.journeyStopsPresent, false);
-  reply(catalog, {ok: true, data: {meta: {cityId: "vilnius"}, stops: [{id: "origin"}, {id: "destination"}]}});
+  reply(catalog, {ok: true, message: {data: {meta: {cityId: "vilnius"}, stops: [{id: "origin"}, {id: "destination"}]}}});
   assert.equal(scope.__PTN_HOST_CHECK__.catalogStops, 2);
   assert.equal(scope.__PTN_HOST_CHECK__.journeyStopsPresent, true);
   const router = new scope.Worker("/assets/ptRouter.worker-hash.js");
