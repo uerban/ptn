@@ -21,6 +21,7 @@ import type {
   WalkWasmModule,
 } from "./walkGraphClient.ts";
 import {managedWalkGraphArtifacts, type WalkGraphArtifacts, type WalkGraphCandidate} from "./walkGraphOffline.ts";
+import type { IncrementalBrotli } from "./brotliStream.ts";
 import type { LatLon } from "@pt/shared";
 
 export type WalkGraphRequest =
@@ -51,6 +52,8 @@ export interface WalkGraphHostDeps {
   loadModule: () => Promise<WalkWasmModule>;
   /** Managed candidates supply their declared decoded size as an output bound. */
   decompress: (buffer: ArrayBuffer, maxOutputBytes?: number) => Promise<Uint8Array>;
+  /** Decodes a managed graph while it downloads; without it, `decompress` runs afterwards. */
+  startDecoder?: (maxOutputBytes: number) => IncrementalBrotli;
 }
 
 export interface WalkGraphHost {
@@ -72,7 +75,7 @@ function errorText(err: unknown): string {
 type LoadOutcome = Pick<Extract<WalkGraphReply, { op: "load" }>, "status" | "detail" | "network">;
 
 export function createWalkGraphHost(deps: WalkGraphHostDeps): WalkGraphHost {
-  const artifacts = deps.artifacts ?? managedWalkGraphArtifacts(deps.fetch);
+  const artifacts = deps.artifacts ?? managedWalkGraphArtifacts(deps.fetch, deps.startDecoder);
   let graph: PtWalkGraphHandle | null = null;
   let graphCity: string | null = null;
   /** Bumped by every `load` on arrival and by `dispose()`; a load whose ticket
@@ -109,7 +112,7 @@ export function createWalkGraphHost(deps: WalkGraphHostDeps): WalkGraphHost {
     if (superseded()) return { status: "superseded" };
     async function construct(value: WalkGraphCandidate): Promise<PtWalkGraphHandle> {
       const head = new Uint8Array(value.compressed);
-      const bytes = hasMagic(head) ? head : await deps.decompress(value.compressed, value.resource?.decodedBytes);
+      const bytes = hasMagic(head) ? head : value.decoded ?? await deps.decompress(value.compressed, value.resource?.decodedBytes);
       if (value.resource && bytes.byteLength !== value.resource.decodedBytes) {
         throw new Error("walk graph decoded size mismatch");
       }
@@ -146,6 +149,7 @@ export function createWalkGraphHost(deps: WalkGraphHostDeps): WalkGraphHost {
     graph = next;
     graphCity = cityId;
     // Searches wait for this graph: save the offline copy after it is usable.
+    delete candidate.decoded;
     void artifacts.remember(candidate).catch(() => {});
     console.info(`[walk-graph] ${cityId} ready in ${Math.round(performance.now() - started)} ms`);
     return { status: "ready" };

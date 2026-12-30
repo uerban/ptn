@@ -40,14 +40,15 @@ const mockData: RoutingBundleData = {
 // inline rather than shared with `tests/helpers/ptbCatalog.ts` because this
 // suite lives under `src/`, whose tsconfig rootDir cannot reach `tests/`.
 vi.mock("../services/ptbCatalogWorkerClient.ts", () => ({
-  decodePtbCatalogInWorker: async () => mockData,
+  warmPtbCatalogWorker: () => {}, decodePtbCatalogInWorker: async () => mockData,
 }));
 
 // Real bytes and matching identity are required by activation's integrity gate.
 const PTB_BYTES = new Uint8Array(readFileSync(new NodeURL("../../../shared/src/ptb/__fixtures__/tiny-service-pool.ptb", import.meta.url)));
 const STUB_GENERATION_ID = createHash("sha256").update(PTB_BYTES).digest("hex");
 vi.mock("../services/osrmWasm.ts", () => ({osrmClient: {init: async () => {}}}));
-vi.mock("../services/wasmLifecycle.ts", () => ({initOrSwapPtRouter: () => new Promise(() => {})}));
+vi.mock("../services/wasmLifecycle.ts", () => ({
+  startPtRouterEarly: () => () => {},initOrSwapPtRouter: () => new Promise(() => {})}));
 
 /** Serve `/ready` + `/raptor-bundle` — the two halves of a catalog fetch. */
 function installCatalogFetch(cityId = "vilnius"): void {

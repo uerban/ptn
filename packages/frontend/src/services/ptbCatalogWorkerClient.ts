@@ -9,9 +9,13 @@ let standby: Worker | undefined;
 let warmTimer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
 const active = new Set<() => void>();
+/** Starting the next worker must not slow the first journey, which follows a decode. */
+const WARM_AFTER_MS = 10_000;
 const createWorker = (): Worker => new Worker(new URL("./ptbCatalog.worker.ts", import.meta.url), {type: "module"});
-function warmNext(): void {
-  if (disposed || standby || warmTimer !== undefined) return;
+/** Prestart the worker for the next decode, by default at once: call it when a timetable starts downloading. */
+export function warmPtbCatalogWorker(afterMs = 0): void {
+  if (disposed || standby || typeof Worker === "undefined") return;
+  clearTimeout(warmTimer);
   warmTimer = setTimeout(() => {
     warmTimer = undefined;
     if (disposed || standby) return;
@@ -23,7 +27,7 @@ function warmNext(): void {
         worker.terminate();
       };
     } catch { /* Optional prewarming must not fail an already completed decode. */ }
-  }, 0);
+  }, afterMs);
 }
 
 if (import.meta.hot) import.meta.hot.dispose(() => {
@@ -59,7 +63,7 @@ export async function decodePtbCatalogInWorker(
       worker.onmessage = null;
       worker.onerror = null;
       worker.terminate();
-      warmNext();
+      warmPtbCatalogWorker(WARM_AFTER_MS);
       return true;
     };
     const cancel = (): void => {

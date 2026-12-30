@@ -104,7 +104,7 @@ export function pendingDeepLink(loc: Pick<Location, "pathname" | "search">): str
   return loc.pathname === "/" && !loc.search ? null : `${loc.pathname}${loc.search}`;
 }
 
-async function enterCity(cities: readonly CityConfig[], cityId: string): Promise<void> {
+async function enterCity(cities: readonly CityConfig[], cityId: string, walkGraphStarted = false): Promise<void> {
   const { useCityStore } = await import("../stores/cityStore.ts");
   useCityStore.getState().setActiveCity(cities.find((city) => city.id === cityId)!);
   // Search needs the timetable first: load it while the app's code still loads.
@@ -113,16 +113,19 @@ async function enterCity(cities: readonly CityConfig[], cityId: string): Promise
     void import("../stores/gtfsDataStore.ts")
       .then(({ useGtfsDataStore }) => useGtfsDataStore.getState().init(cityId))
       .catch(() => { /* Search loads it again and shows the error. */ });
-    // Walks are measured on the walking graph, unless a server plans the trip.
-    void Promise.all([import("../services/walkGraphClient.ts"), import("../stores/settingsStore.ts")])
-      .then(([{ walkGraphClient }, { useSettingsStore }]) =>
-        useSettingsStore.getState().routingMode === "on-device" ? walkGraphClient.ensureCity(cityId) : undefined)
-      .catch(() => { /* Search asks again, and estimates walks without it. */ });
+    if (!walkGraphStarted) loadWalkGraph(cityId);
   }
 }
 
+/** Walks are measured on the walking graph, unless a server plans the trip. */
+function loadWalkGraph(cityId: string): void {
+  void Promise.all([import("../services/walkGraphClient.ts"), import("../stores/settingsStore.ts")])
+    .then(([{ walkGraphClient }, { useSettingsStore }]) =>
+      useSettingsStore.getState().routingMode === "on-device" ? walkGraphClient.ensureCity(cityId) : undefined)
+    .catch(() => { /* Search asks again, and estimates walks without it. */ });
+}
+
 export async function runStartupGate(input: StartupGateInput): Promise<void> {
-  await prepareDb();
   const read = readOnboardingRecord();
   const offline = navigator.onLine === false;
   const record = read.status === "ok" ? read.record : null;
@@ -130,10 +133,14 @@ export async function runStartupGate(input: StartupGateInput): Promise<void> {
   // A returning rider with a usable city enters without enumerating downloads
   // or cloning live city data: online, any available catalog city opens;
   // offline, only the stored city is checked.
+  const prepared = prepareDb();
   const savedCityId = input.cities.length ? restoredCityId(input.cities) : null;
   let quick: DeviceCities | null = null;
   if (savedCityId) {
-    if (offline) quick = await readDeviceCities(input.cities, savedCityId, true);
+    if (offline) {
+      await prepared;
+      quick = await readDeviceCities(input.cities, savedCityId, true);
+    }
     const plan = planStartup({
       cities: input.cities,
       record,
@@ -141,8 +148,15 @@ export async function runStartupGate(input: StartupGateInput): Promise<void> {
       installedCityIds: quick?.installed ?? new Set<string>(),
       offline,
     });
-    if (plan.kind === "enter") return enterCity(input.cities, plan.cityId);
+    if (plan.kind === "enter") {
+      // The largest download of a search, in a store of its own: it need not wait for the database.
+      const early = globalThis.location.pathname === "/search";
+      if (early) loadWalkGraph(plan.cityId);
+      await prepared;
+      return enterCity(input.cities, plan.cityId, early);
+    }
   }
+  await prepared;
 
   const device = quick?.complete ? quick : await readDeviceCities(input.cities, savedCityId);
   let cities = input.cities;

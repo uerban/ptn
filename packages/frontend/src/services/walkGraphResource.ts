@@ -21,7 +21,7 @@ export type WalkGraphDiscovery =
   | {kind: "present"; resource: WalkGraphResource}
   | {kind: "unavailable"; release?: string; revision?: number};
 
-export async function boundedResponseBytes(response: Response, cap: number): Promise<ArrayBuffer> {
+export async function boundedResponseBytes(response: Response, cap: number, onChunk?: (chunk: Uint8Array) => void): Promise<ArrayBuffer> {
   if (!response.body) throw new Error("artifact response has no body");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -33,6 +33,7 @@ export async function boundedResponseBytes(response: Response, cap: number): Pro
       length += value.byteLength;
       if (length > cap) throw new Error("artifact response exceeds byte limit");
       chunks.push(value);
+      onChunk?.(value);
     }
   } finally {
     await reader.cancel();
@@ -97,9 +98,10 @@ export async function discoverWalkGraph(
 }
 
 /** PTWG is opaque Brotli, never HTTP Content-Encoding. Verify compressed bytes
- * before decoding; native validation still decides whether the graph is usable. */
+ * before using them; native validation still decides whether the graph is usable.
+ * `onChunk` sees them as they arrive, not yet verified. */
 export async function fetchWalkGraphBytes(
-  resource: WalkGraphResource, fetcher: typeof fetch = fetch, signal?: AbortSignal,
+  resource: WalkGraphResource, fetcher: typeof fetch = fetch, signal?: AbortSignal, onChunk?: (chunk: Uint8Array) => void,
 ): Promise<ArrayBuffer> {
   if (!CITY.test(resource.cityId) || !validHash(resource.release) || !validHash(resource.sha256) ||
       resource.url !== `/osm/releases/${resource.release}/walk-graph.ptwg.br` ||
@@ -112,7 +114,7 @@ export async function fetchWalkGraphBytes(
   if (!response.ok) throw new Error(`walk graph HTTP ${response.status}`);
   const encoding = response.headers.get("content-encoding");
   if (encoding && encoding !== "identity") throw new Error("walk graph must use opaque Brotli");
-  const bytes = await boundedResponseBytes(response, resource.bytes);
+  const bytes = await boundedResponseBytes(response, resource.bytes, onChunk);
   if (bytes.byteLength !== resource.bytes || await artifactSha256(bytes) !== resource.sha256) {
     throw new Error("walk graph checksum/size mismatch");
   }

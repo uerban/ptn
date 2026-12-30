@@ -1,6 +1,7 @@
 /** Last native-validated graph per city. Failed downloads/decodes never replace
  * this record. Revision checks and bytes commit together across browser tabs. */
 import {getStoredWalkGraph, putStoredWalkGraph, type WalkGraphArtifactRecord} from "./walkGraphStore.ts";
+import type {IncrementalBrotli} from "./brotliStream.ts";
 import {artifactSha256, discoverWalkGraph, fetchWalkGraphBytes, type WalkGraphResource} from "./walkGraphResource.ts";
 
 export async function readLastGoodGraph(cityId: string): Promise<WalkGraphArtifactRecord | null> {
@@ -22,6 +23,8 @@ export async function rememberGoodGraph(resource: WalkGraphResource, compressed:
 
 export interface WalkGraphCandidate {
   compressed: ArrayBuffer;
+  /** `compressed`, decoded while it downloaded. */
+  decoded?: Uint8Array;
   resource?: WalkGraphResource;
 }
 
@@ -33,7 +36,8 @@ export interface WalkGraphArtifacts {
 
 /** Discovery failures may use the last fully validated local graph. A candidate
  * that fails native validation is handled separately by the worker host. */
-export function managedWalkGraphArtifacts(fetcher: typeof fetch): WalkGraphArtifacts {
+export function managedWalkGraphArtifacts(fetcher: typeof fetch,
+  startDecoder?: (maxOutputBytes: number) => IncrementalBrotli): WalkGraphArtifacts {
   const fallback = async (cityId: string): Promise<WalkGraphCandidate | null> => {
     try {
       const cached = await readLastGoodGraph(cityId);
@@ -64,8 +68,12 @@ export function managedWalkGraphArtifacts(fetcher: typeof fetch): WalkGraphArtif
             previous.resource.decodedBytes === resource.decodedBytes) {
           return {compressed: previous.compressed, resource};
         }
-        const compressed = await fetchWalkGraphBytes(resource, fetcher, signal);
-        return {compressed, resource};
+        const decoder = startDecoder?.(resource.decodedBytes);
+        try {
+          const compressed = await fetchWalkGraphBytes(resource, fetcher, signal, chunk => decoder?.write(chunk));
+          const decoded = await decoder?.finish();
+          return {compressed, resource, ...(decoded ? {decoded} : {})};
+        } catch (error) { decoder?.cancel(); throw error; }
       } catch (error) {
         if (signal.aborted) throw error;
         const cached = await fallback(cityId);

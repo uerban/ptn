@@ -3,9 +3,10 @@ import {CityDataContext, StaleCityDataError, useCityDataStore} from "./cityData.
 import {canonicalCityId} from "../utils/cityId.ts";
 import {useCityStore} from "../stores/cityStore.ts";
 import {fetchVerifiedPtb} from "./verifiedCityCatalog.ts";
-import {decodePtbCatalogInWorker} from "./ptbCatalogWorkerClient.ts";
+import {decodePtbCatalogInWorker, warmPtbCatalogWorker} from "./ptbCatalogWorkerClient.ts";
 import {cityArtifactPointer, prepareCityArtifact, publishCityArtifact, readCityArtifact, readCityArtifactSnapshot,
   collectCityArtifacts} from "./cityArtifacts.ts";
+import {fetchTransfersArtifactBytes} from "./transfersArtifact.ts";
 import {measureCityStage} from "./cityPerformance.ts";
 import type {CityArtifactRecord} from "../db/index.ts";
 import {readLegacyCityArtifact} from "./legacyCityArtifact.ts";
@@ -71,6 +72,7 @@ export async function prepareCityActivation(cityId: string, options: {
   }
   if (!wire) {
     try {
+      if (!options.requireNetwork) warmPtbCatalogWorker(); // A revalidation rarely brings a new timetable.
       const {ptb, generation} = await measureCityStage(cityId, "catalog-fetch", () => fetchVerifiedPtb(cityId,
         {persist: false, cached: revalidationCache}));
       assertCurrent();
@@ -85,6 +87,9 @@ export async function prepareCityActivation(cityId: string, options: {
         unchanged = true;
       } else {
         options.onTimetable?.(generation.bundleSha256, ptb.bytes);
+        // The index needs the walks between stops right after the decode.
+        const walks = ptb.transfersArtifact;
+        if (walks) void fetchTransfersArtifactBytes(walks.url, walks.hash, {signal: options.signal}).catch(() => {}); // Asked for again by the index.
         wire = await measureCityStage(cityId, "catalog-decode", () => decodePtbCatalogInWorker(ptb.bytes,
           {cityId, generation, ...(ptb.transfersArtifact ? {transfersArtifact: ptb.transfersArtifact} : {})}, options.signal));
         assertCurrent();

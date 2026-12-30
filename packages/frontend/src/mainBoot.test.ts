@@ -43,6 +43,7 @@ describe("boot POI wiring (AC-5c / AC-12 order / AC-13)", () => {
     const fm = await import("./services/poiFetchMode.ts");
     vi.spyOn(fm, "resolvePoiFetchMode").mockReturnValue("server-side");
 
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     const { geocoderRegistry } = await import("./services/geocoder/instance.ts");
     expect(geocoderRegistry).toBeDefined();
@@ -158,6 +159,7 @@ describe("boot POI wiring (AC-5c / AC-12 order / AC-13)", () => {
     // both legs to server-side.
     const fm = await import("./services/poiFetchMode.ts");
     vi.spyOn(fm, "resolvePoiFetchMode").mockReturnValue("server-side");
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     await boot.loadGeocoderConfig();
 
@@ -342,6 +344,7 @@ describe("POI corpus dispatch is config-independent (defer retirement, AC-DR)", 
     )));
     const reg = await import("./services/geocoder/registerSelfHosted.ts");
     const setSpy = vi.spyOn(reg, "setRuntimeGeocoderConfig");
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     await boot.loadGeocoderConfig();
     expect(setSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: "self-hosted" }));
@@ -351,6 +354,7 @@ describe("POI corpus dispatch is config-independent (defer retirement, AC-DR)", 
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
     const reg = await import("./services/geocoder/registerSelfHosted.ts");
     const setSpy = vi.spyOn(reg, "setRuntimeGeocoderConfig");
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     await boot.loadGeocoderConfig();
     expect(setSpy).toHaveBeenCalledWith(null);
@@ -371,6 +375,7 @@ describe("POI corpus dispatch is config-independent (defer retirement, AC-DR)", 
     const reg = await import("./services/geocoder/registerSelfHosted.ts");
     const setSpy = vi.spyOn(reg, "setRuntimeGeocoderConfig");
     const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     await boot.loadGeocoderConfig();
     expect(setSpy).toHaveBeenCalledWith(null);          // failed fetch → geocoder absent
@@ -396,6 +401,7 @@ describe("POI corpus dispatch is config-independent (defer retirement, AC-DR)", 
     const reg = await import("./services/geocoder/registerSelfHosted.ts");
     const setSpy = vi.spyOn(reg, "setRuntimeGeocoderConfig");
     const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     const p = boot.loadGeocoderConfig();
     await vi.advanceTimersByTimeAsync(GEOCODER_CONFIG_TIMEOUT_MS_LOCAL);   // trip the one-shot abort
@@ -429,6 +435,7 @@ describe("POI corpus dispatch is config-independent (defer retirement, AC-DR)", 
     const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
     const fm = await import("./services/poiFetchMode.ts");
     vi.spyOn(fm, "resolvePoiFetchMode").mockReturnValue("server-side");
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     await boot.loadGeocoderConfig();
     boot.syncPoi();
@@ -458,6 +465,7 @@ describe("POI corpus dispatch is config-independent (defer retirement, AC-DR)", 
     vi.stubGlobal("fetch", fetchSpy);
     const poiLoader = await import("./services/poiLoader.ts");
     const bundleSpy = vi.spyOn(poiLoader, "fetchPoiBundle").mockResolvedValue(undefined as never);
+    vi.doMock("./services/timetableSettled.ts", () => ({ timetableSettled: () => Promise.resolve() }));
     const boot = await import("./bootPoi.ts");
     await boot.loadGeocoderConfig();
     boot.syncPoi();
