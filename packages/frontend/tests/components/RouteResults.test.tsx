@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
 import "@testing-library/jest-dom";
 import "fake-indexeddb/auto";
 import { RouteResults } from "../../src/components/RouteResults/RouteResults.tsx";
+import { ArriveByResultsContext } from "../../src/components/RouteResults/shared/routeDistinctions.ts";
 import type { BaseEndpoint, Itinerary } from "@pt/shared";
 import { db } from "../../src/db/index.ts";
 import { listSaves } from "../../src/services/saves.ts";
@@ -51,6 +52,10 @@ describe("RouteResults", () => {
       expect(directCard).toHaveTextContent("Direct · arrives 4 min later");
       expect(transferCard).not.toHaveTextContent("arrives 4 min later");
       expect(directCard).toHaveAccessibleName(/Direct.*arrives 4 min later/i);
+      cleanup();
+      // Arrive-by results all meet the deadline; the comparison says nothing there.
+      render(<BrowserRouter><ArriveByResultsContext.Provider value={true}><RouteResults itineraries={[direct, transfer]} onSelect={() => {}} feedTz="UTC" /></ArriveByResultsContext.Provider></BrowserRouter>);
+      expect(screen.getAllByTestId("itinerary-card")[0]).not.toHaveTextContent("min later");
     } finally {
       now.mockRestore();
     }
