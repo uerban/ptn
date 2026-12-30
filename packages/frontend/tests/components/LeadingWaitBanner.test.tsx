@@ -57,6 +57,12 @@ describe("shouldShowLeadingWaitBanner", () => {
     ).toBe(true);
   });
 
+  it("hides the banner when leaving is more than an hour away", () => {
+    const args = { bufferSeconds: 180, missRisk: false, hasLiveDelay: false };
+    expect(shouldShowLeadingWaitBanner({ ...args, leadingWaitSeconds: 3600 })).toBe(true);
+    expect(shouldShowLeadingWaitBanner({ ...args, leadingWaitSeconds: 3601 })).toBe(false);
+  });
+
   it("returns false when missRisk is set (priority: miss > banner)", () => {
     expect(
       shouldShowLeadingWaitBanner({
