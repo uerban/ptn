@@ -176,7 +176,12 @@ export async function writeGtfsBundle(
   cityId: string,
   data: RaptorBundleWire,
 ): Promise<{ compressedSize: number; decompressedSize: number }> {
-  const { compressed, decompressedSize } = await encodeGzipJson(data);
+  const { compressed, decompressedSize } = await encodeGzipJson({
+    ...data,
+    routes: data.routes.map((route) => ({ // JSON has no typed arrays.
+      ...route, trips: route.trips.map((trip) => ({ ...trip, departureSecs: Array.from(trip.departureSecs) })),
+    })),
+  });
   await db.gtfsBundle.put({
     cityId,
     compressedBytes: compressed,

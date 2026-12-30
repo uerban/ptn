@@ -151,7 +151,7 @@ export async function syncGtfsData(cityId: string, opts: {requireNetwork?: boole
 
   const trips = data.routes.flatMap((r) => r.trips.map((t) => ({
     tripId: t.tripId, routeId: r.id, serviceId: t.serviceId,
-    headsign: t.headsign, departureSecs: t.departureSecs,
+    headsign: t.headsign, departureSecs: Array.from(t.departureSecs), // A view would store its whole shared buffer with every trip.
     directionId: t.directionId,
     ptbTripIdx: t.ptbTripIdx,
     dwellSecs: t.dwellSecs,
