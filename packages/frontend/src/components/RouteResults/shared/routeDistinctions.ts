@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import type { Itinerary } from "@pt/shared";
 import { firstRideBoardable } from "./itineraryDisplay.ts";
 import { useRtStore } from "../../../stores/rtStore.ts";
@@ -7,6 +8,10 @@ const COMPARISONS = [
   ["transfers", "search.fewest_transfers", "Fewest transfers"],
 ] as const;
 
+/** True for arrive-by results: every journey meets the deadline, so arriving
+ * later than another one is no drawback worth a label. */
+export const ArriveByResultsContext = createContext(false);
+
 /** What sets each route apart in this list, kept in step with live times. */
 export function useRouteDistinctions(
   itineraries: readonly Itinerary[],
@@ -15,13 +20,14 @@ export function useRouteDistinctions(
   runSpeedRatio?: number,
 ): string[][] {
   useRtStore((state) => state.updates);
-  return routeDistinctions(itineraries, t, { nowMs, runSpeedRatio, getTripDelay: useRtStore.getState().getTripDelay });
+  const arriveBy = useContext(ArriveByResultsContext);
+  return routeDistinctions(itineraries, t, { nowMs, runSpeedRatio, arriveBy, getTripDelay: useRtStore.getState().getTripDelay });
 }
 
 export function routeDistinctions(
   itineraries: readonly Itinerary[],
   t: (key: string, fallback: string) => string,
-  liveContext?: { nowMs: number; runSpeedRatio?: number; getTripDelay: ReturnType<typeof useRtStore.getState>["getTripDelay"] },
+  liveContext?: { nowMs: number; runSpeedRatio?: number; arriveBy?: boolean; getTripDelay: ReturnType<typeof useRtStore.getState>["getTripDelay"] },
 ): string[][] {
   const labels = itineraries.map((): string[] => []);
   const eligible = itineraries.map(it => !it.cancelled && !it.timingUnreliable &&
@@ -37,7 +43,7 @@ export function routeDistinctions(
       if (value === best) labels[index].push(label);
     });
   }
-  if (liveContext) {
+  if (liveContext && !liveContext.arriveBy) {
     const { getTripDelay } = liveContext;
     // A direct ride that arrives later than a ride with changes says by how much.
     const arrivals = itineraries.map((it, i) => {

@@ -22,6 +22,7 @@ import type { ArriveBySearchState } from "../../services/temporalArriveByClient.
 import type { ArriveByJourneyOption, ArriveByMovementScope } from "../../services/temporalArriveByJourneys.ts";
 import { RouteResults } from "../RouteResults/RouteResults.tsx";
 import { formatTime } from "../RouteResults/shared/format.ts";
+import { ArriveByResultsContext } from "../RouteResults/shared/routeDistinctions.ts";
 import { arriveByCards, orderArriveByCards, type ArriveByCard } from "./arriveByItineraries.ts";
 import { ARRIVE_BY_MARKS, markArriveBy } from "./arriveByMarks.ts";
 import { prepareArriveBy, type ArriveByPrepared } from "./arriveByQuery.ts";
@@ -253,8 +254,10 @@ function AppliedArriveBy({ origin, destination, deadlineMs, onSelect }: {
           .replace("{time}", deadlineText);
     body = (
       <>
-        <RouteResults itineraries={ordered.map((c) => c.itinerary)} onSelect={onSelect} loading={pending}
-          origin={origin} destination={destination} feedTz={tz} />
+        <ArriveByResultsContext.Provider value={true}>
+          <RouteResults itineraries={ordered.map((c) => c.itinerary)} onSelect={onSelect} loading={pending}
+            origin={origin} destination={destination} feedTz={tz} />
+        </ArriveByResultsContext.Provider>
         {view.kind === "search" && view.state.status === "limited" && notice(
           view.state.failure?.code === "RequestTimeout" ? t("search.route_timeout", "Route search timed out.") : t("arriveBy.limited_recovery", "Change the deadline or search settings to try a different search."),
           view.state.failure?.code === "RequestTimeout" ? <button type="button" className={ACTION_CLASS} onClick={() => setAttempt(n => n + 1)}>{t("arriveBy.retry", "Try again")}</button> : leaveNow,
