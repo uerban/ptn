@@ -40,13 +40,16 @@ const OWNER_REQUEST_TIMEOUT_MS = 30_000;
 
 function message(err: unknown): string { return err instanceof Error ? err.message : String(err); }
 
-export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByOwnerBundle, deferStart = false): ArriveByLink {
+/** `deferStart` waits for the first request; `startAfterMs` starts then or at that time, whichever is first. */
+export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByOwnerBundle, deferStart = false,
+  startAfterMs?: number): ArriveByLink {
   const retainForRelease = import.meta.env.VITE_PTN_SEARCH_POWER_MODES === "1";
   const pending = new Map<number, { op: ArriveByOwnerWorkerRequest["op"]; resolve: (value: unknown) => void; reject: (err: Error) => void }>();
   let nextId = 0;
   let freed = false;
   let crashed: Error | null = null;
   let worker: Worker | null = null;
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let sourceBytes: ArrayBuffer | null = bundle.bytes.slice().buffer;
   const { mode, city } = bundle;
@@ -117,6 +120,7 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
   };
 
   const start = (): void => {
+    clearTimeout(startTimer);
     if (worker || freed || crashed || !sourceBytes) return;
     try {
       worker = createWorker();
@@ -175,6 +179,7 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
   });
   invalidateChannel = () => channel.invalidateInputs();
   if (!deferStart) start();
+  else if (startAfterMs !== undefined) startTimer = setTimeout(start, startAfterMs);
 
   return {
     channel,
@@ -195,6 +200,7 @@ export function createArriveByLink(createWorker: () => Worker, bundle: ArriveByO
     free(): void {
       if (freed) return;
       freed = true;
+      clearTimeout(startTimer);
       sourceBytes = null;
       deferredTransfers = undefined;
       channel.invalidateInputs();

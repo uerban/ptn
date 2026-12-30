@@ -43,12 +43,34 @@ it("prepares a cached city without a network request or any legacy projection re
 it("returns a fresh decoded context before publishing its durable pointer", async () => {
   const {artifact, wire} = await fixture();
   const prepared = await prepareCityActivation(initialCity.id);
-  expect(mocks.fetch).toHaveBeenCalledWith(initialCity.id, {persist: false, cached: undefined});
+  expect(mocks.fetch).toHaveBeenCalledWith(initialCity.id, {persist: false, cached: undefined}, expect.any(Function));
   expect(prepared.context.wire).toBe(wire);
   expect(await db.cityCachePointers.count()).toBe(0);
   expect(await db.gtfsTrips.count()).toBe(0);
   expect(await prepared.persist()).toBe(true);
   expect((await db.cityCachePointers.get(initialCity.id))?.artifactKey).toBe(artifact.key);
+});
+
+it("decodes a first timetable once, while its generation is confirmed", async () => {
+  const {artifact, wire} = await fixture();
+  mocks.fetch.mockImplementationOnce(async (_city, _options, onBytes) => {
+    onBytes(artifact.ptb, artifact.generation);
+    expect(mocks.decode).toHaveBeenCalledOnce();
+    return {ptb: artifact.ptb, generation: artifact.generation};
+  });
+  const prepared = await prepareCityActivation(initialCity.id);
+  expect(prepared.context.wire).toBe(wire);
+  expect(mocks.decode).toHaveBeenCalledOnce();
+});
+
+it("throws an early decode away when the generation changed meanwhile", async () => {
+  const {artifact} = await fixture();
+  mocks.fetch.mockImplementationOnce(async (_city, _options, onBytes) => {
+    onBytes(artifact.ptb, artifact.generation);
+    throw new Error("generation changed");
+  });
+  await expect(prepareCityActivation(initialCity.id)).rejects.toThrow("generation changed");
+  expect(mocks.decode.mock.calls[0]![2].aborted).toBe(true);
 });
 
 it("revalidates installed bytes without decoding or replacing an unchanged context", async () => {
@@ -57,7 +79,7 @@ it("revalidates installed bytes without decoding or replacing an unchanged conte
     generationId: artifact.generation.generationId, etag: artifact.ptb.etag, generatedAt: "today", lastSynced: 1}, [], artifact);
   activateCityData(context);
   const prepared = await prepareCityActivation(initialCity.id, {requireNetwork: true});
-  expect(mocks.fetch).toHaveBeenCalledWith(initialCity.id, {persist: false, cached: artifact.ptb});
+  expect(mocks.fetch).toHaveBeenCalledWith(initialCity.id, {persist: false, cached: artifact.ptb}, expect.any(Function));
   expect(mocks.decode).not.toHaveBeenCalled();
   expect(prepared.unchanged).toBe(true);
   expect(prepared.context).toBe(context);

@@ -1,9 +1,12 @@
 import { fetchPtbBytes, type FetchPtbBytesOptions } from "./gtfsBundleBytes.ts";
-import { fetchPtbCatalogGeneration } from "./ptbCatalog.ts";
+import { fetchPtbCatalogGeneration, type PtbCatalogGeneration } from "./ptbCatalog.ts";
 
 /** Bracket PTB acquisition with authoritative ready generations so neither
- * a replica switch nor a sidecar-only publication mixes provenance. */
-export async function fetchVerifiedPtb(cityId: string, options?: FetchPtbBytesOptions) {
+ * a replica switch nor a sidecar-only publication mixes provenance.
+ * `onBytes` may start work on the bytes while the second one is asked for;
+ * that work must be thrown away when this rejects. */
+export async function fetchVerifiedPtb(cityId: string, options?: FetchPtbBytesOptions,
+  onBytes?: (ptb: Awaited<ReturnType<typeof fetchPtbBytes>>, generation: PtbCatalogGeneration) => void) {
   const [before, ptb] = await Promise.all([
     fetchPtbCatalogGeneration(cityId),
     options ? fetchPtbBytes(cityId, options) : fetchPtbBytes(cityId),
@@ -21,6 +24,7 @@ export async function fetchVerifiedPtb(cityId: string, options?: FetchPtbBytesOp
       `ptb catalog: bundle timezone does not match ready generation (${ptb.cityTzIana} != ${before.cityTzIana})`,
     );
   }
+  onBytes?.(ptb, before);
   const after = await fetchPtbCatalogGeneration(cityId);
   if (
     before.generationId !== after.generationId ||
