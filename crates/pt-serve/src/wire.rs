@@ -35,6 +35,12 @@ pub struct PlanRequest {
     /// absent is 120. Above 3600 → 400.
     #[serde(default)]
     pub min_transfer_secs: Option<u32>,
+    /// Plan with the live times of late, early and cancelled trips. The reply
+    /// then names the delay already in each ride (`appliedDelaySeconds`), so a
+    /// client that does not know the field never adds it twice: it does not
+    /// ask. Without live data, or on a v1 bundle, the timetable is used.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// One stop + walk_secs entry in the inbound request.
@@ -75,7 +81,13 @@ pub enum WireLeg {
         intermediate_stops: u32,
         #[serde(rename = "inSeat", skip_serializing_if = "is_false")]
         in_seat: bool,
+        #[serde(rename = "appliedDelaySeconds", skip_serializing_if = "is_zero")]
+        applied_delay_seconds: i64,
     },
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 fn is_false(value: &bool) -> bool {
@@ -90,6 +102,22 @@ pub struct WireItinerary {
     pub board_secs: i64,
     pub alight_secs: i64,
     pub transfers: u32,
+}
+
+impl WireItinerary {
+    /// Name the live delay already in each leg's times.
+    pub fn with_live_delays(mut self, delays: &[i64]) -> Self {
+        for (leg, &delay) in self.legs.iter_mut().zip(delays) {
+            if let WireLeg::Transit {
+                applied_delay_seconds,
+                ..
+            } = leg
+            {
+                *applied_delay_seconds = delay;
+            }
+        }
+        self
+    }
 }
 
 impl From<ProjectedItinerary> for WireItinerary {
@@ -117,6 +145,7 @@ impl From<ProjectedItinerary> for WireItinerary {
                     alight_stop_idx: t.alight_stop_idx,
                     intermediate_stops: t.intermediate_stops,
                     in_seat: t.in_seat,
+                    applied_delay_seconds: 0,
                 },
             })
             .collect();

@@ -56,6 +56,16 @@ describe("applyRtOverlay — consistency under RT delay", () => {
     expect(result.arrivalSecs).toBe(5 * 3600 + 60 * 60);
   });
 
+  it("moves a ride planned with live times only by what changed since", () => {
+    const itin = twoLegItinerary();
+    Object.assign(itin.legs[0], { appliedDelaySeconds: 60 });
+    const delay = (seconds: number | null) => applyRtOverlay([itin], (trip) =>
+      trip === "tripA" && seconds !== null ? { delaySeconds: seconds, cancelled: false } : null)[0].legs[0];
+    expect(delay(60)).toMatchObject({ departSecs: 5 * 3600 + 8 * 60, appliedDelaySeconds: 60 });
+    expect(delay(90)).toMatchObject({ departSecs: 5 * 3600 + 8 * 60 + 30, appliedDelaySeconds: 90 });
+    expect(delay(null)).toMatchObject({ departSecs: 5 * 3600 + 8 * 60, appliedDelaySeconds: 60 });
+  });
+
   it("shifts each leg by its own delay when connections remain viable", () => {
     const itins = [twoLegItinerary()];
     // tripA runs 60s late — transfer buffer shrinks to 2 min but survives.

@@ -19,7 +19,7 @@ type Finder = typeof import("../../services/replanJourney.ts");
  * When a ride ahead can no longer be taken, the best way to finish the
  * journey from where the rider is, with a button to follow it. Nothing
  * changes until they tap. It plans once for each ride that fails, and again
- * only when the way it offered fails too.
+ * when the rider boards or the way it offered fails too.
  */
 export function ReplanBanner() {
   const { t, formattingLocale } = useTranslation();
@@ -37,7 +37,9 @@ export function ReplanBanner() {
 
   const state: JourneyState = { nowMs, runSpeedRatio, delayOf: useRtStore.getState().getTripDelay, remainingFraction: walking?.remainingFraction ?? 1 };
   const problem = active ? journeyProblem(itinerary, legIndex, state) : null;
-  const key = problem ? `${legIndex}:${problem.kind}:${problem.ride.tripId}` : "";
+  // A way found at the stop is no way once the rider has boarded.
+  const boarded = problem !== null && isOnBoard(itinerary?.legs[legIndex], nowMs, state.delayOf);
+  const key = problem ? `${legIndex}:${boarded}:${problem.kind}:${problem.ride.tripId}` : "";
   const answer = found?.key === key && found.itinerary === itinerary ? found : null;
   const best = answer?.holds ? answer.plans.find((plan) => answer.holds!(plan, state)) : undefined;
   const needed = problem !== null && (answer === null || (answer.plans.length > 0 && !best));

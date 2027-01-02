@@ -109,13 +109,15 @@ export function applyRtOverlay(
       }
 
       if (rt.cancelled) anyCancelled = true;
-      rideDelay = rt.delaySeconds;
-      rideArrival = leg.arriveSecs + rt.delaySeconds;
+      // A server that planned with live times has put a delay in already.
+      const shift = rt.delaySeconds - (leg.appliedDelaySeconds ?? 0);
+      rideDelay = shift;
+      rideArrival = leg.arriveSecs + shift;
 
       return {
         ...leg,
-        departSecs: leg.departSecs + rt.delaySeconds,
-        arriveSecs: leg.arriveSecs + rt.delaySeconds,
+        departSecs: leg.departSecs + shift,
+        arriveSecs: leg.arriveSecs + shift,
         appliedDelaySeconds: rt.delaySeconds,
       };
     });

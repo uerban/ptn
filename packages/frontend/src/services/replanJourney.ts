@@ -1,6 +1,8 @@
 /**
  * The rest of a journey planned again, for a rider who cannot take a ride
- * ahead. Everything happens on the device. Loaded only when it is needed.
+ * ahead. The device always plans it. A rider who allowed searching on the
+ * server gets its answer too, which knows the live times of every vehicle.
+ * Loaded only when it is needed.
  */
 import type { BaseEndpoint, Itinerary, LatLon, Leg, LegPlace } from "@pt/shared";
 import { DEFAULT_WALK_SPEED_MPS } from "@pt/shared/constants";
@@ -8,13 +10,14 @@ import { minTransferSecsFor, riderWalkSpeedMps } from "@pt/shared/routing";
 import { plannedTrip } from "../hooks/useGuidanceLegProgress.ts";
 import { useCityStore } from "../stores/cityStore.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
-import { findJourneysOnDevice } from "../stores/routingStore.ts";
+import { findJourneysOnDevice, findJourneysOnServer } from "../stores/routingStore.ts";
 import { useSettingsStore } from "../stores/settingsStore.ts";
 import { captureCityData } from "./cityData.ts";
 import { isOnBoard, journeyProblem, rideShiftMs, type JourneyState } from "./journeyProblem.ts";
 import { convertRaptorResults, serviceDateYmdFor, type EndpointLabels } from "./raptorItinerary.ts";
 import type { RaptorIndex } from "./raptorIndex.ts";
 import type { ReachableStop } from "./stopFinder.ts";
+import { isRemoteRoutingAllowed } from "./routingSource.ts";
 import { planUntilUsable } from "./usableJourneys.ts";
 
 /** The legs already travelled, then the new way; the rider is on leg `legIndex`. */
@@ -107,6 +110,34 @@ function rideTo(leg: Leg, stop: StopAhead, place: LegPlace): Leg {
   };
 }
 
+/** The device's answer waits no longer than this for the server's. */
+const SERVER_WAIT_MS = 3_000;
+
+/** What `find` answers in time, or nothing: the device's answer stands alone. */
+async function fromServer(find: (signal: AbortSignal) => Promise<Itinerary[]>, signal: AbortSignal): Promise<Itinerary[]> {
+  if (!isRemoteRoutingAllowed() || !navigator.onLine) return [];
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal.addEventListener("abort", stop, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Itinerary[]>((resolve) => { timer = setTimeout(() => { stop(); resolve([]); }, SERVER_WAIT_MS); });
+  try {
+    return await Promise.race([find(controller.signal).catch(() => []), late]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+const ridesOf = (plan: Replan) => plan.itinerary.legs.filter((leg) => leg.mode !== "WALK")
+  .map((leg) => `${leg.tripId}:${leg.boardStopIdx}:${leg.alightStopIdx}`).join();
+
+/** `first`, then what `others` adds to it. */
+function merged(first: Replan[], others: Replan[]): Replan[] {
+  const known = new Set(first.map(ridesOf));
+  return [...first, ...others.filter((plan) => !known.has(ridesOf(plan)))];
+}
+
 /** Whether `plan` still works, going by live data. */
 export function replanHolds(plan: Replan, state: JourneyState): boolean {
   const current = plan.itinerary.legs[plan.legIndex];
@@ -136,18 +167,23 @@ export async function replanJourney(
   const names = { ...labels, destination: final.name };
   const done = itinerary.legs.slice(0, legIndex);
   const start = state();
-  const plan = async (from: BaseEndpoint, at: Date, entry?: ReachableStop[]) => convertRaptorResults(
-    await findJourneysOnDevice(from, endpointOf(final), at, signal, entry),
+  const planWith = (search: typeof findJourneysOnDevice, within: AbortSignal) => async (from: BaseEndpoint, at: Date, entry?: ReachableStop[]) => convertRaptorResults(
+    await search(from, endpointOf(final), at, within, entry),
     at, { lat: from.lat, lon: from.lon }, final.location, feedTz, serviceDateYmdFor(at, feedTz), names);
+  const plan = planWith(findJourneysOnDevice, signal);
 
   if (!isOnBoard(current, start.nowMs, start.delayOf)) {
     const here = current.mode === "WALK" ? current.to : current.from;
     const from: BaseEndpoint = position ? { kind: "mappoint", ...position, label: labels.origin } : endpointOf(here);
     const restOfWalk = !position && current.mode === "WALK" ? current.durationSeconds * start.remainingFraction * 1000 : 0;
     const toReplan = (found: Itinerary): Replan => ({ itinerary: joined(done, found.legs), legIndex });
-    const plans = await planUntilUsable((at) => plan(from, at), start.nowMs + restOfWalk,
-      (found) => found.legs.length > 0 && replanHolds(toReplan(found), state()), signal);
-    return plans.filter((found) => found.legs.length > 0).map(toReplan);
+    const startMs = start.nowMs + restOfWalk;
+    const holds = (found: Itinerary) => found.legs.length > 0 && replanHolds(toReplan(found), state());
+    const [live, plans] = await Promise.all([
+      fromServer((within) => planWith(findJourneysOnServer, within)(from, new Date(startMs)), signal),
+      planUntilUsable((at) => plan(from, at), startMs, holds, signal),
+    ]);
+    return merged(live.filter(holds).map(toReplan), plans.filter((found) => found.legs.length > 0).map(toReplan));
   }
 
   const ahead = stopsAhead(current, index, start.nowMs, start.delayOf);
@@ -171,14 +207,23 @@ export async function replanJourney(
     }];
     return { itinerary: joined([...done, rideTo(current, change.from, place)], [...walk, ...rest]), legIndex };
   };
-  const plans = await planUntilUsable((at) => plan(endpointOf(current.to), at, [...boarding].map(([stopId, { readyMs }]) => ({
+  const entryAt = (at: Date) => [...boarding].map(([stopId, { readyMs }]) => ({
     stopId, walkSecs: Math.max(0, Math.ceil((readyMs - at.getTime()) / 1000)), distanceMeters: 0,
-  }))), start.nowMs, (found) => {
+  }));
+  const holds = (found: Itinerary) => {
     const replan = toReplan(found);
     return replan !== null && replanHolds(replan, state());
-  }, signal);
+  };
+  const [live, plans] = await Promise.all([
+    fromServer((within) => {
+      const at = new Date(start.nowMs);
+      return planWith(findJourneysOnServer, within)(endpointOf(current.to), at, entryAt(at));
+    }, signal),
+    planUntilUsable((at) => plan(endpointOf(current.to), at, entryAt(at)), start.nowMs, holds, signal),
+  ]);
+  const replans = (found: Itinerary[]) => found.map(toReplan).filter((replan) => replan !== null);
   // The wait on board is not walking, so the rider's order of preference
   // cannot be applied here: the earliest arrival comes first.
-  return plans.map(toReplan).filter((replan) => replan !== null)
+  return merged(replans(live.filter(holds)), replans(plans))
     .sort((a, b) => Date.parse(a.itinerary.arrivalTime) - Date.parse(b.itinerary.arrivalTime));
 }

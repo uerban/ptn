@@ -14,6 +14,7 @@
 //! extra staleness, unobservable at the 12 s cadence.
 
 use crate::ops::config::ServerConfig;
+use crate::rt::live_trips::LiveTripsCache;
 use crate::rt::parser::TripUpdate;
 use crate::rt::poller::{FeedHealth, RtPoller};
 use crate::rt::resolve::TimePredictionStats;
@@ -45,6 +46,8 @@ pub struct RtSnapshot {
     /// How this cycle's time-only predictions fared (`rt::resolve`), for
     /// `/health/rt`.
     pub time_predictions: TimePredictionStats,
+    /// The planner's view of `merged` (see [`crate::rt::live_trips`]).
+    pub(crate) live_trips: LiveTripsCache,
 }
 
 impl RtSnapshot {
@@ -64,6 +67,7 @@ impl RtSnapshot {
             health,
             by_trip,
             time_predictions: TimePredictionStats::default(),
+            live_trips: LiveTripsCache::default(),
         }
     }
 

@@ -65,6 +65,7 @@ export function planRequestFromQuery(query: RaptorQuery, date: string): PlanRequ
     date,
     maxRounds: query.maxRounds,
     mobilityProfile: engineMobilityProfile(query.mobilityProfile),
+    live: true,
   };
 }
 

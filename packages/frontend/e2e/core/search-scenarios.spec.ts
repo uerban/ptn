@@ -6,6 +6,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { mockApi } from "../helpers/mock-api";
+import { decideAfterSetup } from "../helpers/setup-complete";
 import { waitForActiveServiceWorker } from "../helpers/service-worker";
 
 test.use({ timezoneId: "Europe/Vilnius", locale: "en-GB" });
@@ -152,16 +153,50 @@ test.describe("Replanning during guidance @mock-api", () => {
     expect(remotePlans).toEqual([]);
   });
 
+  test("offers a late bus the server knows about, once the rider allowed asking it", async ({ page }) => {
+    const { cards } = await search(page, "bridge", "station", "07:55");
+    await decideAfterSetup(page, { "operator.remote-routing": "allowed" });
+    const asked: Record<string, unknown>[] = [];
+    await page.route(/\/api\/[^/]+\/plan$/, (route) => {
+      asked.push(route.request().postDataJSON());
+      // The 07:50 is 14 minutes late: its timetabled time has passed.
+      return route.fulfill({ json: [{ boardSecs: 29_040, alightSecs: 29_580, transfers: 0, legs: [{
+        type: "transit", from_stop_id: "bridge", to_stop_id: "station", depart_secs: 29_040, arrive_secs: 29_580,
+        route_id: "7", trip_id: "7-weekday-470", mode: "BUS", board_stop_idx: 0, alight_stop_idx: 2,
+        intermediate_stops: 1, appliedDelaySeconds: 840 }] }] });
+    });
+    await startFirst(page, cards);
+    expect(asked).toEqual([]);
+    await report(page, "7", "7-weekday-480", { cancelled: true });
+    const replan = page.getByTestId("guidance-replan");
+    await expect(replan).toContainText(/7 at 08:04.*arrive 08:13/);
+    expect(asked).toEqual([expect.objectContaining({ live: true, date: "20261222" })]);
+    await replan.getByRole("button", { name: "Switch" }).click();
+    await expect(page.getByTestId("guidance-step-list")).toContainText("08:13");
+  });
+
+  test("keeps the phone's own answer when the server does not reply", async ({ page }) => {
+    const { cards } = await search(page, "bridge", "station", "07:55");
+    await decideAfterSetup(page, { "operator.remote-routing": "allowed" });
+    await page.route(/\/api\/[^/]+\/plan$/, () => { /* never answered */ });
+    await startFirst(page, cards);
+    await report(page, "7", "7-weekday-480", { cancelled: true });
+    await expect(page.getByTestId("guidance-replan")).toContainText(/7 at 08:10.*arrive 08:19/, { timeout: 15_000 });
+  });
+
   test("keeps the ride under way and plans the rest when a late bus loses the change", async ({ page }) => {
     const { cards, remotePlans } = await search(page, "university", "outlet", "08:00");
     await startFirst(page, cards);
     await page.clock.setFixedTime(new Date(`${TUESDAY}T08:02:00+02:00`));
     // Line 33 now reaches the hospital at 08:11; line 34 left at 08:09.
     await report(page, "33", "33-weekday-480", { delaySeconds: 300 });
-    await page.clock.setFixedTime(new Date(`${TUESDAY}T08:06:00+02:00`));
     const replan = page.getByTestId("guidance-replan");
     await expect(replan).toContainText("You'll likely miss 34", { timeout: 15_000 });
-    await expect(replan).toContainText("Get off at Hospital");
+    await expect(replan).toContainText("Best way now");
+    await expect(replan).not.toContainText("Get off at");
+    // It leaves at 08:05. What was offered at the stop no longer fits.
+    await page.clock.setFixedTime(new Date(`${TUESDAY}T08:06:00+02:00`));
+    await expect(replan).toContainText("Get off at Hospital", { timeout: 15_000 });
     await expect(replan).toContainText(/34 at 08:19.*arrive 08:26/);
     await replan.getByRole("button", { name: "Switch" }).click();
     await expect(replan).toHaveCount(0);
