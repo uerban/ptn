@@ -295,6 +295,7 @@ pub fn dispatch(
                 &gen,
                 scan_state,
                 ctx,
+                &pt_shared::clock::SystemClock,
                 timed_out.as_deref(),
             ))
         }

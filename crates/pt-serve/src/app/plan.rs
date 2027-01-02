@@ -18,8 +18,18 @@
 use crate::app::response::Resp;
 use crate::bundle::Generation;
 use crate::ops::ServerCtx;
+use crate::rt::live_trips::live_trips;
 use crate::wire::{PlanRequest, WireItinerary};
+use pt_core::engine::v2::plan_v2_live;
 use pt_core::{Mobility, Query, ScanState, StopWalk};
+use pt_shared::clock::Clock;
+
+fn unix_secs(clock: &dyn Clock) -> i64 {
+    clock
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
 
 fn json_response(status: u16, body: String) -> Resp {
     Resp::Json { status, body }
@@ -57,7 +67,8 @@ pub fn plan(
     body: &[u8],
     gen: &Generation,
     scan_state: &mut Option<ScanState>,
-    _ctx: &ServerCtx,
+    ctx: &ServerCtx,
+    clock: &dyn Clock,
     abort: Option<&std::sync::atomic::AtomicBool>,
 ) -> Resp {
     // Epoch protocol — reallocate scratch state if this worker last ran against a different
@@ -131,15 +142,18 @@ pub fn plan(
     };
 
     // --- Run engine ---
-    let itins = match pt_core::plan_with_abort(
-        &gen.reader,
-        &gen.index,
-        gen.transfers.as_ref(),
-        st,
-        &query,
-        abort,
-    ) {
-        Ok(i) => i,
+    let transfers = gen.transfers.as_ref();
+    let live = (req.live && gen.reader.is_v2())
+        .then(|| live_trips(&ctx.rt.load(), gen, unix_secs(clock)))
+        .filter(|live| !live.is_empty());
+    let planned = match &live {
+        Some(live) => plan_v2_live(&gen.reader, &gen.index, transfers, &query, live, abort)
+            .map(|found| found.into_iter().unzip()),
+        None => pt_core::plan_with_abort(&gen.reader, &gen.index, transfers, st, &query, abort)
+            .map(|found| (found, Vec::new())),
+    };
+    let (itins, delays): (Vec<_>, Vec<Vec<i64>>) = match planned {
+        Ok(found) => found,
         Err(pt_core::EngineError::Aborted) => return json_err(503, "plan timed out"),
         Err(e) => return json_err(500, &format!("engine error: {e:?}")),
     };
@@ -153,7 +167,13 @@ pub fn plan(
         Err(e) => return json_err(500, &format!("projection error: {e:?}")),
     };
 
-    let wire: Vec<WireItinerary> = projected.into_iter().map(WireItinerary::from).collect();
+    let mut delays = delays.into_iter();
+    let wire: Vec<WireItinerary> = projected
+        .into_iter()
+        .map(|found| {
+            WireItinerary::from(found).with_live_delays(&delays.next().unwrap_or_default())
+        })
+        .collect();
     match serde_json::to_string(&wire) {
         Ok(s) => json_response(200, s),
         Err(e) => json_err(500, &format!("serialization error: {e}")),

@@ -52,6 +52,7 @@ describe("planRequestFromQuery", () => {
       date: "20260624",
       maxRounds: 5,
       mobilityProfile: "wheelchair",
+      live: true,
     });
   });
 });

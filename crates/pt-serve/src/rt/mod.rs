@@ -25,6 +25,7 @@ pub mod alerts;
 pub mod alerts_state;
 pub mod encode;
 pub mod fetch;
+pub mod live_trips;
 pub mod parser;
 pub mod poller;
 pub mod protobuf;

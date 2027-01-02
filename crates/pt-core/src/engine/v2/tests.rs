@@ -14,7 +14,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::scan::{plan_v2, plan_v2_with};
+use super::live::LiveTrips;
+use super::scan::{plan_v2, plan_v2_live, plan_v2_with};
 use super::time::{resolve_time, ROUTING_HORIZON_SECS};
 use crate::engine::index::Index;
 use crate::engine::patterns::PatternMode;
@@ -72,6 +73,8 @@ struct Net {
     boarding: Vec<u8>,
     /// Stops without wheelchair boarding.
     closed: Vec<u32>,
+    /// `(trip, service-date ordinal, delay or not running)`.
+    live: Vec<(u32, u32, Option<i64>)>,
 }
 
 impl Net {
@@ -90,7 +93,21 @@ impl Net {
             origins: None,
             boarding: Vec::new(),
             closed: Vec::new(),
+            live: Vec::new(),
         }
+    }
+
+    fn live_trips(&self, reader: &Reader<Vec<u8>>) -> LiveTrips {
+        let mut live = LiveTrips::default();
+        for &(trip, day, delay) in &self.live {
+            live.set(
+                reader,
+                trip,
+                crate::reader::days_add(START, day as i64),
+                delay,
+            );
+        }
+        live
     }
 
     fn trip(&mut self, route: u32, rows: &[(u32, u32)]) -> u32 {
@@ -1681,7 +1698,14 @@ fn with_oracle<R>(net: &Net, q: &Query, f: impl FnOnce(&mut Oracle<'_>) -> R) ->
                             .unwrap()
                             != 2
                 };
+                let delay = net
+                    .live
+                    .iter()
+                    .find(|l| windows.is_empty() && (l.0, l.1) == (rt.trip_idx, d as u32))
+                    .map_or(Some(0), |l| l.2);
+                let Some(delay) = delay else { continue };
                 for &sh in &shifts {
+                    let sh = sh + delay;
                     let evs = served
                         .iter()
                         .map(|&p| Ev {
@@ -1863,6 +1887,131 @@ fn the_boarding_shortcuts_never_change_an_itinerary() {
         }
     }
     assert!(nonempty > 1500, "corpus too sparse: {nonempty}");
+}
+
+#[test]
+fn live_delays_match_the_oracle() {
+    // Continuations on one vehicle carry their delay along, which the oracle
+    // does not model: they have their own tests below.
+    const CASES: usize = 1500;
+    let mut rng = Rng(0x1F83_D9AB_FB41_BD6B);
+    let (mut nonempty, mut moved) = (0usize, 0usize);
+    for case in 0..CASES {
+        let mut net = if case % 2 == 0 {
+            random_net(&mut rng)
+        } else {
+            random_net_short_turns(&mut rng)
+        };
+        net.derive = false;
+        net.transfers.retain(|t| t.7 < 4);
+        let from = rng.below(5) as u32;
+        let to = (from + 1 + rng.below(4) as u32) % 5;
+        let q = query(from, to, 68_000 + rng.below(8_000) as i64, 3);
+        let without = oracle(&net, &q);
+        for trip in 0..net.trips.len() as u32 {
+            for day in 2..5 {
+                if rng.chance(50) {
+                    let delay = (!rng.chance(20)).then(|| rng.below(7_200) as i64 - 900);
+                    net.live.push((trip, day, delay));
+                }
+            }
+        }
+        let want = oracle(&net, &q);
+        let reader = Reader::from_bytes(net.bytes()).unwrap();
+        let live = net.live_trips(&reader);
+        for mode in [
+            PatternMode::Off,
+            PatternMode::Unbounded,
+            PatternMode::CoveringMerge,
+        ] {
+            let index = Index::build(&reader, mode).unwrap();
+            let tr = net.ptft_table();
+            let got = plan_v2_live(&reader, &index, tr.as_ref(), &q, &live, None).unwrap();
+            let mut pts: Vec<(i64, u32)> = got
+                .iter()
+                .map(|(i, _)| (i.alight_secs, i.transfers))
+                .collect();
+            pts.sort_unstable();
+            assert_eq!(pts, want, "case {case} mode {mode:?}");
+            for (journey, delays) in &got {
+                assert_eq!(journey.legs.len(), delays.len());
+            }
+        }
+        nonempty += (!want.is_empty()) as usize;
+        moved += (want != without) as usize;
+    }
+    assert!(
+        nonempty > 400 && moved > 300,
+        "corpus too sparse: {nonempty} {moved}"
+    );
+}
+
+fn run_live(net: &Net, q: &Query) -> Vec<(i64, i64, Vec<i64>)> {
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let index = Index::build(&reader, PatternMode::Off).unwrap();
+    let live = net.live_trips(&reader);
+    plan_v2_live(&reader, &index, None, q, &live, None)
+        .unwrap()
+        .into_iter()
+        .map(|(i, delays)| (i.board_secs, i.alight_secs, delays))
+        .collect()
+}
+
+#[test]
+fn a_late_vehicle_past_its_timetabled_time_is_boarded() {
+    let mut net = Net::new(2, 1);
+    net.trip(0, &[(0, 36_000), (1, 36_600)]);
+    net.trip(0, &[(0, 39_600), (1, 40_200)]);
+    let q = query(0, 1, 36_300, 2);
+    assert_eq!(run_live(&net, &q), [(39_600, 40_200, vec![])]);
+    net.live = vec![(0, 3, Some(600))];
+    assert_eq!(run_live(&net, &q), [(36_600, 37_200, vec![600])]);
+    // Another day's run is not moved by it.
+    net.live = vec![(0, 4, Some(600))];
+    assert_eq!(run_live(&net, &q), [(39_600, 40_200, vec![0])]);
+    net.live = vec![(1, 3, None)];
+    assert!(run_live(&net, &q)[0].0 > 86_400);
+}
+
+#[test]
+fn a_vehicle_late_past_midnight_is_boarded_from_the_day_before() {
+    let mut net = Net::new(2, 1);
+    net.trip(0, &[(0, 85_000), (1, 86_000)]);
+    net.live = vec![(0, 2, Some(3_600))];
+    assert_eq!(
+        run_live(&net, &query(0, 1, 600, 1))[0],
+        (2_200, 3_200, vec![3_600])
+    );
+}
+
+#[test]
+fn a_block_continuation_is_as_late_as_the_run_before_it() {
+    let mut net = Net::new(3, 2);
+    net.trip(0, &[(0, 36_000), (1, 36_600)]);
+    net.trip(1, &[(1, 36_700), (2, 37_300)]);
+    net.trips[0].block = Some("A");
+    net.trips[1].block = Some("A");
+    net.derive = true;
+    net.live = vec![(0, 3, Some(600))];
+    let q = query(0, 2, 35_900, 2);
+    assert_eq!(run_live(&net, &q), [(36_600, 37_900, vec![600, 600])]);
+    // With a time of its own it keeps that one.
+    net.live.push((1, 3, Some(540)));
+    assert_eq!(run_live(&net, &q), [(36_600, 37_840, vec![600, 540])]);
+}
+
+#[test]
+fn an_undated_update_belongs_to_the_run_on_the_road() {
+    let mut net = Net::new(2, 1);
+    net.trip(0, &[(0, 86_000), (1, 88_000)]);
+    let reader = Reader::from_bytes(net.bytes()).unwrap();
+    let noon = |day: usize| reader.service_day_origin(day).unwrap() + 43_200;
+    for (now, date) in [(noon(3), 3), (noon(3) - 43_200 + 1_000, 2)] {
+        let mut live = LiveTrips::default();
+        live.set_undated(&reader, 0, now, Some(300)).unwrap();
+        assert_eq!(live.shift(0, date), Some(300));
+        assert_eq!(live.shift(0, date ^ 1), Some(0));
+    }
 }
 
 struct Rng(u64);

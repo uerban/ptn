@@ -37,6 +37,7 @@ type OperatorPlanLeg = {
     alight_stop_idx: number;
     intermediate_stops: number;
     inSeat?: boolean;
+    appliedDelaySeconds?: number;
   }
 );
 
@@ -59,6 +60,7 @@ function readPlanLeg(leg: OperatorPlanLeg | RaptorLeg): RaptorLeg {
     alightStopIdx: leg.alight_stop_idx,
     intermediateStops: leg.intermediate_stops,
     inSeat: leg.inSeat,
+    ...(leg.appliedDelaySeconds !== undefined ? { appliedDelaySeconds: leg.appliedDelaySeconds } : {}),
   };
 }
 

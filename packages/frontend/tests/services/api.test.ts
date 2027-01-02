@@ -208,7 +208,7 @@ describe("api.plan — POST /plan to pt-serve", () => {
             type: "transit", from_stop_id: "A", to_stop_id: "B",
             depart_secs: 32400, arrive_secs: 33000, mode: "BUS",
             route_id: "R1", trip_id: "T1", board_stop_idx: 0, alight_stop_idx: 1,
-            intermediate_stops: 0, inSeat: true,
+            intermediate_stops: 0, inSeat: true, appliedDelaySeconds: 60,
           },
           {
             type: "walk", from_stop_id: "B", to_stop_id: "C",
@@ -220,7 +220,7 @@ describe("api.plan — POST /plan to pt-serve", () => {
 
     await expect(api.plan(REQ)).resolves.toEqual([{
       ...ITINERARY,
-      legs: [{ ...ITINERARY.legs[0], mode: "BUS", intermediateStops: 0, inSeat: true }, walk],
+      legs: [{ ...ITINERARY.legs[0], mode: "BUS", intermediateStops: 0, inSeat: true, appliedDelaySeconds: 60 }, walk],
     }]);
   });
 

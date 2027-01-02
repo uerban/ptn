@@ -139,6 +139,9 @@ export interface PlanRequest {
   /** The engine profile (`engineMobilityProfile`), never the rider's own
    *  profile name: the request describes the journey, not the rider. */
   mobilityProfile?: EngineMobilityProfile;
+  /** Plan with the trips' live times; each ride then names the delay already
+   *  in its times (`appliedDelaySeconds`). A server that cannot ignores it. */
+  live?: boolean;
 }
 
 export interface SearchPreferences {

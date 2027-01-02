@@ -24,7 +24,7 @@ name = "pt-serve"
 path = "src/main.rs"
 
 [dependencies]
-pt-core = { path = "../pt-core" }
+pt-core = { path = "../pt-core", features = ["live-trips"] }
 # Reuse authenticated offline transit selection validation for installed-source serving.
 pt-artifacts = { path = "../pt-artifacts" }
 pt-geocode = { path = "../pt-geocode" }
@@ -91,7 +91,7 @@ brotli = "7"
 
 [dev-dependencies]
 ed25519-dalek = "3"
-pt-core = { path = "../pt-core", features = ["test-helpers"] }
+pt-core = { path = "../pt-core", features = ["test-helpers", "live-trips"] }
 flate2 = "1" # gzip decompression in raptor_bundle_etag_and_gzip test
 url = "2"    # URL parsing in ureq_get_gzip raw-TCP helper
 

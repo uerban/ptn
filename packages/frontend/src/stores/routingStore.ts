@@ -217,12 +217,30 @@ async function planJourneys(
  * device only: nothing is sent, and the list and its errors stay as they are.
  * Empty when they cannot be planned now.
  */
-export async function findJourneysOnDevice(
+export function findJourneysOnDevice(...args: JourneyQuery): Promise<RtComposedItinerary[]> {
+  return findJourneys(false, ...args);
+}
+
+/**
+ * The same search on the server, which plans with live times and so finds
+ * late vehicles the timetable says have left. Only for a rider who allowed
+ * searching there: it rejects, and sends nothing, for anyone else.
+ */
+export function findJourneysOnServer(...args: JourneyQuery): Promise<RtComposedItinerary[]> {
+  return findJourneys(true, ...args);
+}
+
+type JourneyQuery = [
   origin: BaseEndpoint,
   destination: BaseEndpoint,
   departureTime: Date,
   signal: AbortSignal,
   entryStops?: ReachableStop[],
+];
+
+async function findJourneys(
+  remote: boolean,
+  ...[origin, destination, departureTime, signal, entryStops]: JourneyQuery
 ): Promise<RtComposedItinerary[]> {
   const data = captureCityData();
   const { raptorIndex, loadedCityId } = useGtfsDataStore.getState();
@@ -233,6 +251,7 @@ export async function findJourneysOnDevice(
     const { itineraries } = await planJourneys(data, raptorIndex, origin, destination, departureTime, {
       signal,
       isCurrent: () => !signal.aborted,
+      remote,
       backendAssist: false,
       ranking: useRoutingStore.getState().ranking,
       entryStops,

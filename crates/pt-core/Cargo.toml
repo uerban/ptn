@@ -7,6 +7,9 @@ publish = false
 license = "MIT OR Apache-2.0"
 
 [features]
+# Plan with live trip delays (`engine::v2::plan_v2_live`). Only the server has
+# them, so the browser engine leaves the code out.
+live-trips = []
 # Test/benchmark-only dated entry-event enumeration. OFF by default and never
 # included by the production engine, WASM, or serving crates unless explicitly
 # requested by an experiment build.

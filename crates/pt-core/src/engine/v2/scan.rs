@@ -31,6 +31,7 @@ use hashbrown::HashMap;
 use rustc_hash::FxBuildHasher;
 
 use super::index::V2Index;
+use super::live::{LiveTrips, LIVE};
 use super::rules::{ordinary_floor, synthetic_elapsed, Selected, Transition};
 use super::time;
 use crate::engine::consts::{rescale_walk_secs, RAPTOR_MAX_ROUNDS};
@@ -47,8 +48,8 @@ type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
 
 const NONE: u32 = u32::MAX;
 
-/// A concrete trip instance: `(trip_idx, service-date ordinal, frequency
-/// shift)`. The shift is 0 for a scheduled trip and the occurrence's offset
+/// A concrete trip instance: `(trip_idx, service-date ordinal, shift)`. The
+/// shift is a scheduled trip's live delay (0 without one) and the occurrence's offset
 /// from the template's first departure for a frequency trip (rows of one trip
 /// never overlap, so the shift identifies the occurrence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -184,6 +185,7 @@ struct Ctx<'a, B: AsRef<[u8]> + Send + Sync + 'static> {
     excluded_mask: u32,
     origin_unix: i64,
     deadline: i64,
+    live: &'a LiveTrips,
     /// `origin[d] - origin[Query.date]` per routable date ordinal.
     date_shift: Vec<i64>,
     dates: core::ops::Range<usize>,
@@ -298,9 +300,36 @@ pub(crate) fn plan_v2_with<B>(
 where
     B: AsRef<[u8]> + Send + Sync + 'static,
 {
+    let live = LiveTrips::default();
     complete_sync(plan_impl(
-        reader, index, transfers, query, abort, cutoff, shortcuts, None,
+        reader, index, transfers, query, &live, abort, cutoff, shortcuts, None,
     ))
+    .map(|(out, _, labels)| (out, labels))
+}
+
+/// An itinerary with the live delay already in the times of each of its legs,
+/// in seconds (0 for a walk and for a ride without live data).
+pub type LiveItinerary = (Itinerary, Vec<i64>);
+
+/// [`plan_v2`] with every run in `live` at its live time, and without the runs
+/// that are not running. A linked or block continuation without live data of
+/// its own is as late as the run before it: they are one vehicle.
+#[cfg(any(test, feature = "live-trips"))]
+pub fn plan_v2_live<B>(
+    reader: &Reader<B>,
+    index: &Index,
+    transfers: Option<&Transfers>,
+    query: &Query,
+    live: &LiveTrips,
+    abort: Option<&core::sync::atomic::AtomicBool>,
+) -> Result<Vec<LiveItinerary>, EngineError>
+where
+    B: AsRef<[u8]> + Send + Sync + 'static,
+{
+    complete_sync(plan_impl(
+        reader, index, transfers, query, live, abort, true, true, None,
+    ))
+    .map(|(out, delays, _)| out.into_iter().zip(delays).collect())
 }
 
 fn complete_sync<F: core::future::Future>(future: F) -> F::Output {
@@ -330,18 +359,20 @@ pub async fn plan_v2_interruptible<'a, B>(
 where
     B: AsRef<[u8]> + Send + Sync + 'static,
 {
+    let live = LiveTrips::default();
     plan_impl(
         reader,
         index,
         transfers,
         query,
+        &live,
         None,
         true,
         true,
         Some(&mut check),
     )
     .await
-    .map(|(out, _)| out)
+    .map(|(out, _, _)| out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -350,11 +381,12 @@ async fn plan_impl<'a, 'callback, B>(
     index: &'a Index,
     transfers: Option<&'a Transfers>,
     query: &Query,
+    live: &'a LiveTrips,
     abort: Option<&core::sync::atomic::AtomicBool>,
     cutoff: bool,
     shortcuts: bool,
     mut check: Option<&mut dyn FnMut() -> RoundCheck<'callback>>,
-) -> Result<(Vec<Itinerary>, usize), EngineError>
+) -> Result<(Vec<Itinerary>, Vec<Vec<i64>>, usize), EngineError>
 where
     B: AsRef<[u8]> + Send + Sync + 'static,
 {
@@ -374,8 +406,8 @@ where
         reader,
         frame.departure_unix,
         deadline_unix,
-        v2.min_event_secs,
-        v2.max_event_secs,
+        v2.min_event_secs + live.range().0,
+        v2.max_event_secs + live.range().1,
     )?;
     let mut excluded_mask = 0u32;
     for &rt in &query.excluded_modes {
@@ -394,6 +426,7 @@ where
         excluded_mask,
         origin_unix: frame.origin_unix,
         deadline: frame.timeline(deadline_unix)?,
+        live,
         date_shift,
         dates,
         labels: Vec::new(),
@@ -543,10 +576,15 @@ where
     let mut targets = core::mem::take(&mut cx.targets);
     targets.sort_by_key(|&(a, t, _)| (a, t));
     let mut out = Vec::with_capacity(targets.len());
+    let mut delays = Vec::new();
     for &(_, _, li) in &targets {
         out.push(cx.reconstruct(li)?);
+        if !live.is_empty() {
+            delays.push(cx.leg_delays(li));
+        }
     }
-    Ok((out, cx.labels.len()))
+    delays.resize_with(out.len(), Vec::new);
+    Ok((out, delays, cx.labels.len()))
 }
 
 impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
@@ -776,7 +814,13 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
             let shift_d = self.date_shift[d];
             match self.v2.freq.get(&trip) {
                 None => {
-                    let t = shift_d.checked_add(dep).ok_or(EngineError::TimeOverflow)?;
+                    let Some(shift) = self.live.shift(trip, d as u32) else {
+                        continue;
+                    };
+                    let t = shift_d
+                        .checked_add(dep)
+                        .and_then(|t| t.checked_add(shift))
+                        .ok_or(EngineError::TimeOverflow)?;
                     if t < ready || t > self.deadline {
                         continue;
                     }
@@ -786,7 +830,7 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
                         Inst {
                             trip,
                             date: d as u32,
-                            shift: 0,
+                            shift,
                         },
                         false,
                     );
@@ -1165,7 +1209,10 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
                 let fd = self.v2.first_dep[trip as usize];
                 match self.v2.freq.get(&trip) {
                     None => {
-                        let t = shift_d.checked_add(dep)?;
+                        let Some(shift) = self.live.shift(trip, d as u32) else {
+                            continue;
+                        };
+                        let t = shift_d.checked_add(dep)?.checked_add(shift)?;
                         if t < from || t > self.deadline {
                             continue;
                         }
@@ -1175,7 +1222,7 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
                             inst: Inst {
                                 trip,
                                 date: d as u32,
-                                shift: 0,
+                                shift,
                             },
                             approximate: false,
                             all,
@@ -1409,6 +1456,25 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
         Ok(())
     }
 
+    /// The live delay in an instance's times; a frequency occurrence has none.
+    fn delay_of(&self, inst: Inst) -> i64 {
+        if !LIVE || self.v2.freq.contains_key(&inst.trip) {
+            0
+        } else {
+            inst.shift
+        }
+    }
+
+    /// The shift of the run `trip` that continues `from`, or `None` when it is
+    /// not running.
+    fn continued_shift(&self, from: Inst, trip: u32, date: u32) -> Option<i64> {
+        if self.live.has(trip, date) {
+            self.live.shift(trip, date)
+        } else {
+            Some(self.delay_of(from).max(0))
+        }
+    }
+
     /// Explicit type-4/5 and derived in-seat continuations at the source
     /// trip's terminal row.
     fn linked_from(&mut self, li: u32, k: u32, created: &mut Vec<u32>) -> Result<(), EngineError> {
@@ -1486,7 +1552,7 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
             // the link.
             let arrive_unix = self
                 .origin_unix
-                .checked_add(l.time)
+                .checked_add(l.time - self.delay_of(l.inst))
                 .ok_or(EngineError::TimeOverflow)?;
             let Some(j) = time::first_date_at_or_after(self.reader, fd, arrive_unix)? else {
                 continue;
@@ -1494,8 +1560,12 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
             if !self.reader.service_active_on_day(rt.service_idx, j as u32) {
                 continue;
             }
+            let Some(shift) = self.continued_shift(l.inst, tgt, j as u32) else {
+                continue;
+            };
             let dep = self.date_shift[j]
                 .checked_add(fd)
+                .and_then(|t| t.checked_add(shift))
                 .ok_or(EngineError::TimeOverflow)?;
             // The minimum transfer time and walk are a feasibility floor on that
             // same instance. A scheduled layover shorter than the floor makes the
@@ -1506,7 +1576,7 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
             let inst = Inst {
                 trip: tgt,
                 date: j as u32,
-                shift: 0,
+                shift,
             };
             self.ride(
                 li,
@@ -1539,8 +1609,12 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
                 continue;
             }
             let d = l.inst.date as usize;
+            let Some(shift) = self.continued_shift(l.inst, tgt, d as u32) else {
+                continue;
+            };
             let dep = self.date_shift[d]
                 .checked_add(self.v2.first_dep[tgt as usize])
+                .and_then(|t| t.checked_add(shift))
                 .ok_or(EngineError::TimeOverflow)?;
             if dep < l.time || dep > self.deadline {
                 continue;
@@ -1548,7 +1622,7 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
             let inst = Inst {
                 trip: tgt,
                 date: d as u32,
-                shift: 0,
+                shift,
             };
             self.ride(
                 li,
@@ -1625,6 +1699,23 @@ impl<B: AsRef<[u8]> + Send + Sync + 'static> Ctx<'_, B> {
             }
         }
         Ok(())
+    }
+
+    /// The live delay in the times of each leg [`Ctx::reconstruct`] returns.
+    fn leg_delays(&self, li: u32) -> Vec<i64> {
+        let mut delays = Vec::new();
+        let mut cur = li;
+        while cur != NONE {
+            let l = &self.labels[cur as usize];
+            match l.kind {
+                Kind::Origin => break,
+                Kind::Transit => delays.push(self.delay_of(l.inst)),
+                Kind::WalkPtft | Kind::WalkSynthetic => delays.push(0),
+            }
+            cur = l.parent;
+        }
+        delays.reverse();
+        delays
     }
 
     fn reconstruct(&self, li: u32) -> Result<Itinerary, EngineError> {
