@@ -98,6 +98,25 @@ test.describe("Leave now @mock-api", () => {
   });
 });
 
+test("a cancelled first ride offers the best way from now @mock-api", async ({ page }) => {
+  test.skip(process.env.E2E_PREVIEW === "1" || !!process.env.E2E_BASE_URL, "Live data is set through the dev server's modules");
+  const { cards, remotePlans } = await search(page, "bridge", "station", "07:55");
+  await expect(cards.first()).toContainText(span("08:00", "08:09"), { timeout: 20_000 });
+  const help = page.getByTestId("missed-departure-help");
+  await expect(help).toHaveCount(0);
+
+  await page.evaluate(async () => {
+    const store = "/src/stores/rtStore.ts";
+    const { useRtStore } = await import(/* @vite-ignore */ store);
+    useRtStore.setState({ updates: new Map([["7", [
+      { tripId: "7-weekday-480", delaySeconds: 0, cancelled: true, receivedAt: Date.now() }]]]) });
+  });
+  await expect(help).toContainText(/7 at 08:10.*arrive 08:19/);
+  expect(remotePlans).toEqual([]);
+  await help.click();
+  await expect(page.getByTestId("trip-start-confirm").or(page.getByTestId("guidance-step-list")).first()).toBeVisible();
+});
+
 /** Ask to arrive by a time and wait for the finished answer. */
 async function arriveBy(page: Page, time: string, date = TUESDAY) {
   const when = page.getByTestId("when-summary");

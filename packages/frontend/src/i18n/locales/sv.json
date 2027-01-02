@@ -233,6 +233,7 @@
   "route.leave_now_tight": "Åk nu · du hinner till hållplatsen i sista minuten",
   "route.leave_hurry": "Åk nu och skynda dig · gå fort eller spring för att hinna",
   "route.likely_miss": "Du missar troligen den här avgången",
+  "route.best_way_now": "Bästa vägen nu: {line} kl. {time}, framme {arrival}",
   "route.likely_miss_next": "Du missar troligen den här avgången · nästa om ~{n} min",
   "route.cancelled": "Den här avgången är inställd",
   "route.cancelled_next": "Den här avgången är inställd · nästa om ~{n} min",

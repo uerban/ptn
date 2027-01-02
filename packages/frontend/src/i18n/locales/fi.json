@@ -231,6 +231,7 @@
   "route.leave_now_tight": "Lähde nyt · ehdit pysäkille viime hetkellä",
   "route.leave_hurry": "Lähde nyt ja pidä kiirettä · kävele reippaasti tai juokse ehtiäksesi",
   "route.likely_miss": "Et todennäköisesti ehdi tähän lähtöön",
+  "route.best_way_now": "Paras reitti nyt: {line} klo {time}, perillä {arrival}",
   "route.likely_miss_next": "Et todennäköisesti ehdi tähän lähtöön · seuraava ~{n} min kuluttua",
   "route.cancelled": "Tämä lähtö on peruttu",
   "route.cancelled_next": "Tämä lähtö on peruttu · seuraava ~{n} min kuluttua",

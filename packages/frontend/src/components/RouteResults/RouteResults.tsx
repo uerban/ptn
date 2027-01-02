@@ -18,6 +18,7 @@ import { RouteResultsConsumer } from "./RouteResultsConsumer.tsx";
 import { RouteResultsPower } from "./RouteResultsPower.tsx";
 import { RouteResultsAccessible } from "./RouteResultsAccessible.tsx";
 import { BranchDepartureWarning } from "./shared/BranchDepartureWarning.tsx";
+import { MissedDepartureHelp } from "./shared/MissedDepartureHelp.tsx";
 import { LeaveFloorContext } from "./shared/leaveFloor.ts";
 import { ServiceAlertsPanel } from "../ServiceAlerts/ServiceAlertsPanel.tsx";
 import { legTargets } from "../../hooks/useServiceAlertSelection.ts";
@@ -66,6 +67,8 @@ interface RouteResultsProps {
   onNext?: () => void;
   /** The leave time the rider chose, when it is not now. Cards never recommend leaving before it. */
   departAt?: Date | null;
+  /** Plans the same trip again from a later moment, for a rider who will miss the first journey. */
+  findJourneysFrom?: (at: Date, signal: AbortSignal) => Promise<Itinerary[]>;
   /** Origin endpoint; when set alongside `destination`, enables "Save this pair". */
   origin?: BaseEndpoint | null;
   /** Destination endpoint; see `origin`. */
@@ -103,6 +106,7 @@ export function RouteResults({
   onLater,
   onNext,
   departAt,
+  findJourneysFrom,
   origin,
   destination,
   feedTz,
@@ -299,6 +303,17 @@ export function RouteResults({
         listAlerts={false}
       />
       <BranchDepartureWarning itinerary={itineraries[0]} nowMs={referenceNowMs} feedTz={feedTz} />
+      {findJourneysFrom && (
+        <MissedDepartureHelp
+          itineraries={itineraries}
+          findJourneysFrom={findJourneysFrom}
+          onSelect={onSelect}
+          nowMs={referenceNowMs}
+          runSpeedRatio={runSpeedRatio}
+          departAtMs={departAt?.getTime()}
+          feedTz={feedTz}
+        />
+      )}
       <LeaveFloorContext.Provider value={departAt?.getTime()}>
       {variant === "power" ? (
         <RouteResultsPower

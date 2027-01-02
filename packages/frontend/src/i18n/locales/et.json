@@ -232,6 +232,7 @@
   "route.leave_now_tight": "Väljuge kohe · jõuate peatusesse viimasel minutil",
   "route.leave_hurry": "Väljuge kohe ja kiirustage · kõndige kiiresti või jookske, et jõuda",
   "route.likely_miss": "Tõenäoliselt jääte sellest väljumisest maha",
+  "route.best_way_now": "Parim viis praegu: {line} kell {time}, kohal {arrival}",
   "route.likely_miss_next": "Tõenäoliselt jääte sellest väljumisest maha · järgmine ~{n} min pärast",
   "route.cancelled": "See väljumine on tühistatud",
   "route.cancelled_next": "See väljumine on tühistatud · järgmine ~{n} min pärast",
