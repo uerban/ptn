@@ -190,10 +190,13 @@ test.describe("Replanning during guidance @mock-api", () => {
     await page.clock.setFixedTime(new Date(`${TUESDAY}T08:02:00+02:00`));
     // Line 33 now reaches the hospital at 08:11; line 34 left at 08:09.
     await report(page, "33", "33-weekday-480", { delaySeconds: 300 });
-    await page.clock.setFixedTime(new Date(`${TUESDAY}T08:06:00+02:00`));
     const replan = page.getByTestId("guidance-replan");
     await expect(replan).toContainText("You'll likely miss 34", { timeout: 15_000 });
-    await expect(replan).toContainText("Get off at Hospital");
+    await expect(replan).toContainText("Best way now");
+    await expect(replan).not.toContainText("Get off at");
+    // It leaves at 08:05. What was offered at the stop no longer fits.
+    await page.clock.setFixedTime(new Date(`${TUESDAY}T08:06:00+02:00`));
+    await expect(replan).toContainText("Get off at Hospital", { timeout: 15_000 });
     await expect(replan).toContainText(/34 at 08:19.*arrive 08:26/);
     await replan.getByRole("button", { name: "Switch" }).click();
     await expect(replan).toHaveCount(0);
