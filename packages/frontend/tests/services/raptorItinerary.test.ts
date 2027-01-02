@@ -1,6 +1,6 @@
 import { directWalkItinerary } from "../../src/services/directWalk.ts";
 import { describe, it, expect, beforeEach } from "vitest";
-import { convertRaptorResults } from "../../src/pages/Search.tsx";
+import { convertRaptorResults } from "../../src/services/raptorItinerary.ts";
 import { db } from "../../src/db/index.ts";
 import type { RtComposedItinerary } from "../../src/services/rtOverlay.ts";
 

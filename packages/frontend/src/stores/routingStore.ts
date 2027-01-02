@@ -10,6 +10,7 @@ import {
   type SearchConfig,
 } from "../services/searchOrchestrator.ts";
 import type { RtComposedItinerary } from "../services/rtOverlay.ts";
+import type { ReachableStop } from "../services/stopFinder.ts";
 import { resolveToEntryStops } from "../services/resolveEndpoint.ts";
 import { makeOsmTransferLookup, type RaptorIndex } from "../services/raptorIndex.ts";
 import { useGtfsDataStore } from "./gtfsDataStore.ts";
@@ -106,6 +107,8 @@ interface PlanJourneysOptions {
   onLateWalk?: (walk: RtComposedItinerary) => void;
   backendAssist: boolean;
   ranking: RankingCriteria;
+  /** Where the rider can board and when, instead of the walk from `origin`. */
+  entryStops?: ReachableStop[];
 }
 
 /** Plan with the rider's settings. Writes nothing to the store. */
@@ -141,7 +144,7 @@ async function planJourneys(
   // left, and without that the rider gets a clear error, not an empty list.
   const osmLookup = makeOsmTransferLookup(raptorIndex.footTransfers);
   const resolveOpts = { maxWalkSecs, walkSpeedMps, osmLookup };
-  const originStops = resolveToEntryStops(origin, allStops, resolveOpts);
+  const originStops = opts.entryStops ?? resolveToEntryStops(origin, allStops, resolveOpts);
   const destStops = resolveToEntryStops(destination, allStops, {
     ...resolveOpts,
     role: "destination",
@@ -200,6 +203,7 @@ async function planJourneys(
     destination: endpointCoord(destination),
     departureTime,
     ranking: opts.ranking,
+    entryStops: opts.entryStops,
     originStopId: origin.kind === "stop" ? origin.stopId : undefined,
     destStopId: destination.kind === "stop" ? destination.stopId : undefined,
     originStopIds: origin.kind === "stopGroup" ? [...origin.stopIds] : undefined,
@@ -218,6 +222,7 @@ export async function findJourneysOnDevice(
   destination: BaseEndpoint,
   departureTime: Date,
   signal: AbortSignal,
+  entryStops?: ReachableStop[],
 ): Promise<RtComposedItinerary[]> {
   const data = captureCityData();
   const { raptorIndex, loadedCityId } = useGtfsDataStore.getState();
@@ -230,6 +235,7 @@ export async function findJourneysOnDevice(
       isCurrent: () => !signal.aborted,
       backendAssist: false,
       ranking: useRoutingStore.getState().ranking,
+      entryStops,
     });
     data.assertCurrent();
     return signal.aborted ? [] : itineraries;

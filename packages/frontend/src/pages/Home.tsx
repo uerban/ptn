@@ -46,6 +46,7 @@ import { useGuidanceSession } from "../components/Guidance/GuidanceSession.tsx";
 import { TextModeButton } from "../presentation/TextModeButton.tsx";
 import { SpecialServicesList } from "../components/ServiceNotices/SpecialServicesList.tsx";
 import { WhatsNewCard } from "../components/WhatsNew/WhatsNewCard.tsx";
+import { ReplanBanner } from "../components/Guidance/ReplanBanner.tsx";
 import { GuidanceAlerts } from "../components/Guidance/GuidanceAlerts.tsx";
 import { ETACards, type EtaStopInfo } from "../components/Map/ETACards.tsx";
 import { MapObstacle } from "../components/Map/MapObstacle.tsx";
@@ -468,6 +469,7 @@ export function HomePage({ onBackToText, onSwitchToMap, contextStop }: HomePageP
       {/* Rider mode dashboard */}
       {guidancePhase === "riderMode" && (
         <MapObstacle id="rider-dashboard" className="absolute bottom-0 left-0 right-0 z-25">
+          <ReplanBanner />
           <RiderDashboard
             leg={currentLeg ?? {
               mode: "BUS",

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Itinerary, Leg } from "@pt/shared";
 import { useTranslation } from "../../../i18n/index.ts";
 import { useFirstRideLive, useRetainRoutes } from "../../../hooks/useLiveRt.ts";
+import { planUntilUsable } from "../../../services/usableJourneys.ts";
 import { serverTime } from "../../../services/serverTime.ts";
 import { useRtStore } from "../../../stores/rtStore.ts";
 import { deriveItineraryDisplay, firstRideBoardable } from "./itineraryDisplay.ts";
@@ -21,25 +22,12 @@ interface Props {
 /** A list asked for a time longer ago than this is being looked back at, not missed. */
 const LOOKING_BACK_MS = 10 * 60_000;
 
-/** How many cancelled or unreachable first rides one search looks past. */
-const MAX_PLANS = 3;
-
 type TripDelayOf = Parameters<typeof firstRideBoardable>[3];
 
 const canTake = (it: Itinerary, nowMs: number, runSpeedRatio: number | undefined, delayOf: TripDelayOf) =>
   !it.cancelled && !it.timingUnreliable && firstRideBoardable(it, nowMs, runSpeedRatio, delayOf, true);
 
 const firstRideOf = (it: Itinerary) => it.legs.find((leg) => leg.mode !== "WALK");
-
-/** The latest moment a rider could leave for the earliest first ride here. */
-function lastLeaveMs(plans: readonly Itinerary[]): number {
-  return Math.min(...plans.flatMap((plan) => {
-    const index = plan.legs.findIndex((leg) => leg.mode !== "WALK");
-    if (index < 0) return [];
-    const walkSeconds = plan.legs.slice(0, index).reduce((sum, leg) => sum + leg.durationSeconds, 0);
-    return [Date.parse(plan.legs[index].departureTime) - walkSeconds * 1000];
-  }));
-}
 
 /**
  * When the first journey shown can no longer be caught, the best way from now
@@ -80,24 +68,13 @@ export function MissedDepartureHelp({
     if (!needed) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void (async () => {
-      let atMs = Math.max(serverTime.now(), departAtMs ?? 0);
-      let next: Itinerary[] = [];
-      try {
-        // The planner does not know about cancellations, so a cancelled ride
-        // can hide every other way: then look again from just after it.
-        for (let i = 0; i < MAX_PLANS && Number.isFinite(atMs); i++) {
-          next = await findJourneysFrom(new Date(atMs), signal);
-          if (signal.aborted) return;
-          const delayOf = useRtStore.getState().getTripDelay;
-          if (next.some((it) => canTake(it, serverTime.now(), runSpeedRatio, delayOf))) break;
-          atMs = Math.max(atMs, lastLeaveMs(next)) + 60_000;
-        }
-      } catch {
-        next = []; // The list stays as it was when this cannot be planned.
-      }
+    const keep = (next: Itinerary[]) => {
       if (!signal.aborted) setFound({ itineraries, find: findJourneysFrom, plans: next });
-    })();
+    };
+    // The list stays as it was when this cannot be planned.
+    planUntilUsable((at) => findJourneysFrom(at, signal), Math.max(serverTime.now(), departAtMs ?? 0),
+      (it) => canTake(it, serverTime.now(), runSpeedRatio, useRtStore.getState().getTripDelay), signal)
+      .then(keep, () => keep([]));
     return () => controller.abort();
   }, [needed, itineraries, findJourneysFrom, departAtMs, runSpeedRatio]);
 

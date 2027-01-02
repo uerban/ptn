@@ -3,6 +3,7 @@ import type { Leg } from "@pt/shared";
 import { useGuidanceStore } from "../../stores/guidanceStore.ts";
 import { usePresentationText } from "../../i18n/presentationStrings.ts";
 import { Icon } from "../Icon.tsx";
+import { ReplanBanner } from "./ReplanBanner.tsx";
 import { GuidanceAlerts } from "./GuidanceAlerts.tsx";
 import { StepList } from "./StepList.tsx";
 import { RiderDashboard } from "./RiderDashboard.tsx";
@@ -69,6 +70,7 @@ export function TextGuidance({ onShowMap }: { onShowMap: () => void }) {
             <StepList onLegTap={NO_LEG_TAP} onClose={handleStop} />
           </>
         )}
+        {phase === "riderMode" && <ReplanBanner />}
         {phase === "riderMode" && (
           <RiderDashboard
             leg={currentLeg ?? placeholderLeg()}

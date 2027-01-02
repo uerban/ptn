@@ -241,6 +241,22 @@ export function computeRideProgress(
   };
 }
 
+/** The pattern and trip of a ride in this timetable, or null when they do not match it. */
+export function plannedTrip(leg: Leg, index: RaptorIndex) {
+  const { boardStopIdx: board, alightStopIdx: alight, patternStopIds: pattern } = leg;
+  if (!leg.from.stopId || board === undefined || alight === undefined || !leg.routeId) return null;
+  const candidates = (index.patternsAtStop?.get(leg.from.stopId) ?? []).map(i => index.patterns?.[i]);
+  candidates.push(index.routes[index.routeIdToIdx.get(leg.routeId) ?? -1]);
+  for (const candidate of candidates) {
+    if (!candidate || candidate.id !== leg.routeId || candidate.stopIds[board] !== leg.from.stopId ||
+        candidate.stopIds[alight] !== leg.to.stopId || (pattern && (pattern.length !== candidate.stopIds.length ||
+        pattern.some((id, i) => id !== candidate.stopIds[i])))) continue;
+    const trip = candidate.trips.find(t => t.tripId === leg.tripId);
+    if (trip && trip.departureSecs[board] >= 0 && trip.departureSecs[alight] >= 0) return { stopIds: candidate.stopIds, trip };
+  }
+  return null;
+}
+
 /** Resolve the selected trip's served occurrences, including merged-pattern skips. */
 function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): { id: string; arrivalOffsetSecs?: number; alightingRestricted?: boolean }[] | null {
   if (!leg || !leg.from.stopId || !leg.to.stopId) return null;
@@ -249,23 +265,14 @@ function rideStopIds(leg: Leg | undefined, index: RaptorIndex | null): { id: str
   if (!index || !leg.routeId || !leg.tripId) return pattern?.[board] === leg.from.stopId && pattern[alight] === leg.to.stopId
     ? pattern.slice(board, alight + 1).map(id => ({ id })) : null;
 
-  const route = index.routes[index.routeIdToIdx.get(leg.routeId) ?? -1];
-  const candidates = (index.patternsAtStop?.get(leg.from.stopId) ?? []).map(i => index.patterns?.[i]);
-  candidates.push(route);
-  for (const candidate of candidates) {
-    if (!candidate || candidate.id !== leg.routeId || candidate.stopIds[board] !== leg.from.stopId ||
-        candidate.stopIds[alight] !== leg.to.stopId || (pattern && (pattern.length !== candidate.stopIds.length ||
-        pattern.some((id, i) => id !== candidate.stopIds[i])))) continue;
-    const trip = candidate.trips.find(t => t.tripId === leg.tripId);
-    if (trip && trip.departureSecs[board] >= 0 && trip.departureSecs[alight] >= 0) {
-      return candidate.stopIds.slice(board, alight + 1).flatMap((id, i) => {
-        const pos = board + i;
-        const seconds = trip.departureSecs[pos];
-        return seconds >= 0 ? [{ id, arrivalOffsetSecs: seconds - (trip.dwellSecs?.[pos] ?? 0) - trip.departureSecs[board], alightingRestricted: Boolean(trip.dropOffTypes?.[pos]) }] : [];
-      });
-    }
-  }
-  return null;
+  const planned = plannedTrip(leg, index);
+  if (!planned) return null;
+  const { stopIds, trip } = planned;
+  return stopIds.slice(board, alight + 1).flatMap((id, i) => {
+    const pos = board + i;
+    const seconds = trip.departureSecs[pos];
+    return seconds >= 0 ? [{ id, arrivalOffsetSecs: seconds - (trip.dwellSecs?.[pos] ?? 0) - trip.departureSecs[board], alightingRestricted: Boolean(trip.dropOffTypes?.[pos]) }] : [];
+  });
 }
 
 /** Read the current ride's named stops from the same city generation. */
