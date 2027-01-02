@@ -9,6 +9,7 @@ import {
 import type { StartMode } from "../../services/onboardingRecord.ts";
 import { activateSetupCity, chooseSetupCity, completeSetup } from "../../setup/completeSetup.ts";
 import { useSetupText } from "../../setup/setupStrings.ts";
+import { reloadForLostFile } from "../../utils/lostFile.ts";
 import type { SetupMode } from "../../setup/startupPlan.ts";
 import type { CatalogStatus } from "../../setup/cityList.ts";
 import { CitySelection } from "./CitySelection.tsx";
@@ -169,7 +170,8 @@ export function SetupShell(props: SetupShellProps) {
       // A city setup did not ask about is selected only now, with no request.
       if (city) await activateSetupCity(city);
       await completeSetup({ ...choice, startMode });
-    } catch {
+    } catch (error) {
+      if (reloadForLostFile(error)) return; // Setup opens on this step again.
       setCommitting(false);
       setError(text("setup.saveFailed"));
       return;

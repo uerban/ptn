@@ -66,7 +66,7 @@ export function App() {
           <Route
             path="/"
             element={
-              <ErrorBoundary fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="home">
+              <ErrorBoundary reloadLostFile fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="home">
                 <Suspense fallback={<div className="flex-1 bg-surface-overlay" aria-label="Loading" />}>
                   <HomePage />
                 </Suspense>
@@ -76,7 +76,7 @@ export function App() {
           <Route
             path="/search"
             element={
-              <ErrorBoundary fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="search">
+              <ErrorBoundary reloadLostFile fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="search">
                 <Suspense fallback={<div className="p-4">Loading...</div>}>
                   <SearchPage />
                 </Suspense>
@@ -86,7 +86,7 @@ export function App() {
           <Route
             path="/settings"
             element={
-              <ErrorBoundary fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="settings">
+              <ErrorBoundary reloadLostFile fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="settings">
                 <Suspense fallback={<div className="p-4">Loading...</div>}>
                   <SettingsPage />
                 </Suspense>
@@ -96,7 +96,7 @@ export function App() {
           <Route
             path="/updates"
             element={
-              <ErrorBoundary fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="updates">
+              <ErrorBoundary reloadLostFile fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="updates">
                 <Suspense fallback={<div className="p-4">Loading...</div>}>
                   <CityUpdatesPage />
                 </Suspense>
@@ -106,7 +106,7 @@ export function App() {
           <Route
             path="/line/:routeId"
             element={
-              <ErrorBoundary fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="line">
+              <ErrorBoundary reloadLostFile fallback={({ reset }) => <RouteErrorFallback onReset={reset} />} context="line">
                 <Suspense fallback={<div className="p-4">Loading...</div>}>
                   <LinePreviewPage />
                 </Suspense>
