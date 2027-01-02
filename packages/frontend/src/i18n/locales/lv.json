@@ -374,6 +374,7 @@
   "guidance.replan_get_off": "Izkāpiet pieturā {stop}",
   "guidance.replan_on_foot": "Labākais variants tagad: kājām, ierašanās {arrival}",
   "guidance.replan_switch": "Mainīt",
+  "guidance.or_take": "Vai izvēlieties",
   "guidance.navigation_steps": "Maršruta soļi",
   "guidance.rider_dashboard": "Pasažiera panelis",
   "guidance.stop_navigation": "Apturēt navigāciju",

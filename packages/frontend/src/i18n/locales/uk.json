@@ -384,6 +384,7 @@
   "guidance.replan_get_off": "Вийдіть на зупинці {stop}",
   "guidance.replan_on_foot": "Найкращий варіант зараз: пішки, прибуття о {arrival}",
   "guidance.replan_switch": "Змінити",
+  "guidance.or_take": "Або оберіть",
   "guidance.navigation_steps": "Кроки маршруту",
   "guidance.rider_dashboard": "Панель пасажира",
   "guidance.stop_navigation": "Зупинити навігацію",

@@ -397,6 +397,7 @@
   "guidance.replan_get_off": "Get off at {stop}",
   "guidance.replan_on_foot": "Best way now: on foot, arrive {arrival}",
   "guidance.replan_switch": "Switch",
+  "guidance.or_take": "Or take",
   "guidance.navigation_steps": "Navigation steps",
   "guidance.rider_dashboard": "Rider dashboard",
   "guidance.stop_navigation": "Stop navigation",

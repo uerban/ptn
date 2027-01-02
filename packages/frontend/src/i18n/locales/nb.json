@@ -374,6 +374,7 @@
   "guidance.replan_get_off": "Gå av på {stop}",
   "guidance.replan_on_foot": "Beste vei nå: til fots, framme {arrival}",
   "guidance.replan_switch": "Bytt",
+  "guidance.or_take": "Eller ta",
   "guidance.navigation_steps": "Trinn i reisen",
   "guidance.rider_dashboard": "Passasjerpanel",
   "guidance.stop_navigation": "Stopp navigeringen",

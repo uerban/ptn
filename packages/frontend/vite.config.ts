@@ -272,6 +272,9 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
+        // Put the smallest shared modules in with others: each separate file
+        // costs a request and its own compression overhead.
+        experimentalMinChunkSize: 1500,
         manualChunks: {
           // Shared guidance lifecycle/client boundary. Count this eager chunk
           // in the first-paint budget as well as total JS; the worker and

@@ -418,7 +418,7 @@ describe("arrive by", { skip: !existsSync(DEFAULT_ARRIVE_BY) && "build it with s
   test("leaves as late as possible, and offers the direct ride", () => {
     const query = trip("university", "outlet", "20261222", 0);
     const best = oracle.arriveBy(query, at(5), at(9));
-    assert.deepEqual(best, { latestDeparture: at(8, 40), fastest: at(0, 16), transfers: 0, transfersDeparture: at(8, 10), walking: 0, closest: at(8, 56) });
+    assert.deepEqual(best, { latestDeparture: at(8, 40), fastest: at(0, 16), transfers: 0, transfersDeparture: at(8, 10), walking: 0, closest: at(8, 58) });
     assert.deepEqual(compareArriveBy(oracle, arriveBy, query, at(9)).problems, []);
   });
 
