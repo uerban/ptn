@@ -374,6 +374,7 @@
   "guidance.replan_get_off": "Wysiądź na przystanku {stop}",
   "guidance.replan_on_foot": "Najlepsza opcja teraz: pieszo, na miejscu {arrival}",
   "guidance.replan_switch": "Zmień",
+  "guidance.or_take": "Albo wybierz",
   "guidance.navigation_steps": "Kroki trasy",
   "guidance.rider_dashboard": "Panel pasażera",
   "guidance.stop_navigation": "Zatrzymaj nawigację",

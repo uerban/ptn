@@ -375,6 +375,7 @@
   "guidance.replan_get_off": "Gå av vid {stop}",
   "guidance.replan_on_foot": "Bästa vägen nu: till fots, framme {arrival}",
   "guidance.replan_switch": "Byt",
+  "guidance.or_take": "Eller ta",
   "guidance.navigation_steps": "Ruttens steg",
   "guidance.rider_dashboard": "Resenärsvy",
   "guidance.stop_navigation": "Stoppa navigeringen",

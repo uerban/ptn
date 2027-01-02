@@ -374,6 +374,7 @@
   "guidance.replan_get_off": "Väljuge peatuses {stop}",
   "guidance.replan_on_foot": "Parim viis praegu: jalgsi, kohal {arrival}",
   "guidance.replan_switch": "Vaheta",
+  "guidance.or_take": "Või vali",
   "guidance.navigation_steps": "Marsruudi sammud",
   "guidance.rider_dashboard": "Reisija töölaud",
   "guidance.stop_navigation": "Peata navigeerimine",

@@ -1,10 +1,11 @@
-import { useMemo, useRef, useCallback, useEffect } from "react";
+import { Fragment, useMemo, useRef, useCallback, useEffect } from "react";
 import { useGuidanceStore } from "../../stores/guidanceStore.ts";
 import { useRtStore } from "../../stores/rtStore.ts";
 import { useCityStore } from "../../stores/cityStore.ts";
 import { useAutoFocus } from "../../hooks/useFocusManagement.ts";
 import { useSheetResize } from "../../hooks/useSheetResize.ts";
 import { LegRow } from "./LegRow.tsx";
+import { RideAlternatives } from "./RideAlternatives.tsx";
 import { computeConnectionStatus, type ConnectionStatus } from "./connectionStatus.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { Timebar } from "./Timebar.tsx";
@@ -147,6 +148,9 @@ export function StepList({ onLegTap, onClose }: StepListProps) {
 
   if (phase === "idle" || !itinerary) return null;
 
+  const nextRideIndex = itinerary.legs.findIndex((leg, i) => i >= currentLegIndex && leg.mode !== "WALK" &&
+    Date.parse(leg.departureTime) > referenceNowMs);
+
   // Arrival and length as the card showed them: counted from the leave time.
   const span = display ? shownTripSpan(itinerary, display) : itinerary;
   const arrivalTime = new Date(span.arrivalTime);
@@ -233,8 +237,8 @@ export function StepList({ onLegTap, onClose }: StepListProps) {
         onKeyDown={handleLegListKeyDown}
       >
         {(display?.legs ?? itinerary.legs).map((leg, i) => (
+          <Fragment key={i}>
           <LegRow
-            key={i}
             leg={leg}
             status={legStatuses[i] ?? "future"}
             walkingProgress={i === currentLegIndex ? walkingProgress : null}
@@ -243,6 +247,10 @@ export function StepList({ onLegTap, onClose }: StepListProps) {
             serviceAlerts={legAlerts[i]}
             onTap={() => onLegTap(i)}
           />
+          {leg.mode !== "WALK" && i >= currentLegIndex && (
+            <RideAlternatives legIndex={i} nowMs={referenceNowMs} isNext={i === nextRideIndex} />
+          )}
+          </Fragment>
         ))}
       </div>
     </div>

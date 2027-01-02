@@ -379,6 +379,7 @@
   "guidance.replan_get_off": "Išlipkite stotelėje {stop}",
   "guidance.replan_on_foot": "Geriausias variantas dabar: pėsčiomis, atvyksite {arrival}",
   "guidance.replan_switch": "Pakeisti",
+  "guidance.or_take": "Arba rinkitės",
   "guidance.navigation_steps": "Maršruto žingsniai",
   "guidance.rider_dashboard": "Keleivio skydelis",
   "guidance.stop_navigation": "Stabdyti navigaciją",

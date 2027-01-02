@@ -153,6 +153,23 @@ test.describe("Replanning during guidance @mock-api", () => {
     expect(remotePlans).toEqual([]);
   });
 
+  test("offers another line for one part of the route and takes it", async ({ page }) => {
+    const { cards, remotePlans } = await search(page, "university", "outlet", "07:55");
+    await startFirst(page, cards);
+    const steps = page.getByTestId("guidance-step-list");
+    const other = page.getByTestId("ride-alternatives");
+    // Only from the hospital does another line do the same part.
+    await expect(other).toHaveCount(1);
+    await expect(other.getByRole("button")).toHaveText([/^36 08:10 → 08:18$/]);
+    await other.getByRole("button").click();
+    await expect(steps.getByTestId("leg-row").nth(1)).toContainText("36");
+    await expect(steps).toContainText(/Arrive 08:18/);
+    await expect(other.getByRole("button")).toHaveText([/^34 08:09 → 08:16$/]);
+    await other.getByRole("button").click();
+    await expect(steps).toContainText(/Arrive 08:16/);
+    expect(remotePlans).toEqual([]);
+  });
+
   test("offers a late bus the server knows about, once the rider allowed asking it", async ({ page }) => {
     const { cards } = await search(page, "bridge", "station", "07:55");
     await decideAfterSetup(page, { "operator.remote-routing": "allowed" });

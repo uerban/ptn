@@ -384,6 +384,7 @@
   "guidance.replan_get_off": "Выйдзіце на прыпынку {stop}",
   "guidance.replan_on_foot": "Найлепшы варыянт цяпер: пешшу, прыбыццё а {arrival}",
   "guidance.replan_switch": "Змяніць",
+  "guidance.or_take": "Або выберыце",
   "guidance.navigation_steps": "Крокі маршруту",
   "guidance.rider_dashboard": "Панэль пасажыра",
   "guidance.stop_navigation": "Спыніць навігацыю",

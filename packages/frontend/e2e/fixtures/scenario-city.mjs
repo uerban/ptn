@@ -39,7 +39,7 @@ export const WALKS = [
 ];
 
 const ROUTES = [
-  ["7", "7", 11], ["5", "5", 3], ["6", "6", 3], ["33", "33", 3], ["34", "34", 3], ["35", "35", 3],
+  ["7", "7", 11], ["5", "5", 3], ["6", "6", 3], ["33", "33", 3], ["34", "34", 3], ["35", "35", 3], ["36", "36", 3],
   ["13", "13", 3], ["26", "26", 3], ["88", "88", 3], ["89", "89", 3], ["N1", "N1", 3],
 ];
 
@@ -54,6 +54,8 @@ const LINES = [
   { route: "5", every: 30, from: 310, to: 1390, stops: [["university", 0], ["square", 10], ["outlet", 22]] },
   { route: "33", every: 10, from: 300, to: 1430, stops: [["university", 0], ["hospital", 6]] },
   { route: "34", every: 10, from: 309, to: 1429, stops: [["hospital", 0], ["outlet", 7]] },
+  // Does the same part as line 34, a minute later and a minute slower.
+  { route: "36", every: 10, from: 310, to: 1430, stops: [["hospital", 0], ["outlet", 8]] },
   // Leaves one minute after line 33 arrives: too soon to change.
   { route: "35", every: 10, from: 307, to: 1427, stops: [["hospital", 0], ["lake", 8]] },
   { route: "6", every: 30, from: 315, to: 1395, stops: [["station", 0], ["square", 12], ["university", 25]] },

@@ -373,6 +373,7 @@
   "guidance.replan_get_off": "Jää pois pysäkillä {stop}",
   "guidance.replan_on_foot": "Paras reitti nyt: kävellen, perillä {arrival}",
   "guidance.replan_switch": "Vaihda",
+  "guidance.or_take": "Tai valitse",
   "guidance.navigation_steps": "Reitin vaiheet",
   "guidance.rider_dashboard": "Matkustajanäkymä",
   "guidance.stop_navigation": "Lopeta opastus",
