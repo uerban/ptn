@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import {EventEmitter} from "node:events";
 import {test} from "node:test";
-import {navigate} from "./hosting-navigation.mjs";
+import {navigate, survivingNetworkChange} from "./hosting-navigation.mjs";
 
 test("retries transient network changes and returns the navigation response", async () => {
   let calls = 0;
@@ -12,6 +13,30 @@ test("retries transient network changes and returns the navigation response", as
   }};
   assert.equal(await navigate(page, "https://localhost/search"), response);
   assert.equal(calls, 3);
+});
+
+test("retries when the browser's error page interrupts the next attempt", async () => {
+  let calls = 0;
+  await navigate({async goto() {
+    if (++calls === 1) throw new Error("page.goto: net::ERR_NETWORK_CHANGED");
+    if (calls === 2) throw new Error('page.goto: Navigation to "https://localhost" is interrupted by another navigation to "chrome-error://chromewebdata/"');
+  }}, "https://localhost");
+  assert.equal(calls, 3);
+});
+
+test("starts again once, only after a request was lost to a network change", async () => {
+  const request = errorText => ({url: () => "https://localhost/a.js", failure: () => ({errorText})});
+  for (const [errorText, runs] of [["net::ERR_NETWORK_CHANGED", 2], ["net::ERR_ABORTED", 1]]) {
+    const page = new EventEmitter();
+    let calls = 0;
+    await assert.rejects(survivingNetworkChange(page, async () => {
+      calls++;
+      page.emit("requestfailed", request(errorText));
+      throw new Error("no journey");
+    }), /no journey/);
+    assert.equal(calls, runs);
+    assert.equal(page.listenerCount("requestfailed"), 0);
+  }
 });
 
 test("persistent network changes fail after three attempts", async () => {

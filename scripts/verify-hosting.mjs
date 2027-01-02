@@ -6,7 +6,7 @@ import {readFile, mkdir, writeFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 import {resolve} from "node:path";
 import {installBrowserProbe} from "./hosting-browser-probe.mjs";
-import {navigate} from "./hosting-navigation.mjs";
+import {navigate, survivingNetworkChange} from "./hosting-navigation.mjs";
 const require = createRequire(new URL("../packages/frontend/package.json", import.meta.url));
 const {chromium} = require("@playwright/test");
 const [baseURL, probeFile, outputDirectory] = process.argv.slice(2);
@@ -56,18 +56,21 @@ try {
     assert.equal((await context.request.get(`${baseURL}${path}`)).status(), 404, path);
   }
   const params = new URLSearchParams({fromStopId: probe.fromStopId, toStopId: probe.toStopId});
-  await navigate(page, `${baseURL}/search?${params}`);
-  // A fresh install opens onboarding: either a city picker, or (when the
-  // city is preselected) the plan-mode/privacy step. Accept both.
-  const chooseCity = page.getByRole("button", {name: /^Vilnius/}).first();
-  // Setup confirms the selected privacy level ("Continue with Recommended",
-  // the default); older builds read "Continue to the map".
-  const recommended = page.getByRole("button", {name: /^(Continue with Recommended|Continue to the map|Start with recommended settings)$/});
-  await chooseCity.or(recommended).first().waitFor({timeout: 30_000});
-  if (await chooseCity.isVisible()) await chooseCity.click();
-  await recommended.waitFor({timeout: 30_000}).catch(() => {});
-  if (await recommended.isVisible()) await recommended.click();
-  await page.locator("[data-testid='itinerary-card']").first().waitFor({timeout: 120_000});
+  await survivingNetworkChange(page, async () => {
+    errors.length = 0;
+    await navigate(page, `${baseURL}/search?${params}`);
+    // A fresh install opens onboarding: either a city picker, or (when the
+    // city is preselected) the plan-mode/privacy step. Accept both.
+    const chooseCity = page.getByRole("button", {name: /^Vilnius/}).first();
+    // Setup confirms the selected privacy level ("Continue with Recommended",
+    // the default); older builds read "Continue to the map".
+    const recommended = page.getByRole("button", {name: /^(Continue with Recommended|Continue to the map|Start with recommended settings)$/});
+    await chooseCity.or(recommended).first().waitFor({timeout: 30_000});
+    if (await chooseCity.isVisible()) await chooseCity.click();
+    await recommended.waitFor({timeout: 30_000}).catch(() => {});
+    if (await recommended.isVisible()) await recommended.click();
+    await page.locator("[data-testid='itinerary-card']").first().waitFor({timeout: 120_000});
+  });
   await page.waitForFunction(() => globalThis.__PTN_HOST_CHECK__.transitResults > 0);
   assert(page.workers().some(worker => /ptRouter\.worker/.test(worker.url())), "no on-device router worker");
   assert.deepEqual(serverPlans, [], "browser sent a route query to the server");
