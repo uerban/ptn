@@ -232,6 +232,7 @@
   "route.leave_now_tight": "Izejiet tagad · pieturā būsiet pēdējā brīdī",
   "route.leave_hurry": "Izejiet tagad un steidzieties · ejiet ātri vai skrieniet, lai paspētu",
   "route.likely_miss": "Visticamāk, jūs nepaspēsiet uz šo atiešanu",
+  "route.best_way_now": "Labākais variants tagad: {line} plkst. {time}, ierašanās {arrival}",
   "route.likely_miss_next": "Visticamāk, jūs nepaspēsiet uz šo atiešanu · nākamā pēc ~{n} min",
   "route.cancelled": "Šī atiešana ir atcelta",
   "route.cancelled_next": "Šī atiešana ir atcelta · nākamā pēc ~{n} min",

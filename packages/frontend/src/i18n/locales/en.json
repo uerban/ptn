@@ -253,6 +253,7 @@
   "route.leave_now_tight": "Leave now · no time to spare at the stop",
   "route.leave_hurry": "Leave now and hurry · walk fast or run to make it",
   "route.likely_miss": "You'll likely miss this departure",
+  "route.best_way_now": "Best way now: {line} at {time}, arrive {arrival}",
   "route.likely_miss_next": "You'll likely miss this departure · next in ~{n} min",
   "route.cancelled": "This departure is cancelled",
   "route.cancelled_next": "This departure is cancelled · next in ~{n} min",

@@ -232,6 +232,7 @@
   "route.leave_now_tight": "Dra nå · du rekker holdeplassen i siste liten",
   "route.leave_hurry": "Dra nå og skynd deg · gå fort eller løp for å rekke det",
   "route.likely_miss": "Du rekker sannsynligvis ikke denne avgangen",
+  "route.best_way_now": "Beste vei nå: {line} kl. {time}, framme {arrival}",
   "route.likely_miss_next": "Du rekker sannsynligvis ikke denne avgangen · neste om ~{n} min",
   "route.cancelled": "Denne avgangen er innstilt",
   "route.cancelled_next": "Denne avgangen er innstilt · neste om ~{n} min",

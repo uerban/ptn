@@ -11,7 +11,7 @@ import {
 } from "../services/searchOrchestrator.ts";
 import type { RtComposedItinerary } from "../services/rtOverlay.ts";
 import { resolveToEntryStops } from "../services/resolveEndpoint.ts";
-import { makeOsmTransferLookup } from "../services/raptorIndex.ts";
+import { makeOsmTransferLookup, type RaptorIndex } from "../services/raptorIndex.ts";
 import { useGtfsDataStore } from "./gtfsDataStore.ts";
 import { useCityStore } from "./cityStore.ts";
 import { useRtStore } from "./rtStore.ts";
@@ -99,6 +99,146 @@ interface RoutingState {
   clear: () => void;
 }
 
+interface PlanJourneysOptions {
+  signal?: AbortSignal;
+  isCurrent: () => boolean;
+  remote?: boolean;
+  onLateWalk?: (walk: RtComposedItinerary) => void;
+  backendAssist: boolean;
+  ranking: RankingCriteria;
+}
+
+/** Plan with the rider's settings. Writes nothing to the store. */
+async function planJourneys(
+  data: ReturnType<typeof captureCityData>,
+  raptorIndex: RaptorIndex,
+  origin: BaseEndpoint,
+  destination: BaseEndpoint,
+  departureTime: Date,
+  opts: PlanJourneysOptions,
+): Promise<{ itineraries: RtComposedItinerary[]; noStops: boolean; serverSentRoutes: boolean }> {
+  const allStops = await data.gtfsStops.toArray();
+
+  const {
+    mobilityProfile,
+    walkSpeedMps,
+    maxWalkSecs,
+    runToCatch,
+  } = useSettingsStore.getState();
+
+  const settings = useSettingsStore.getState();
+  const modeExclusions = effectiveExcludedModes(settings, useCityStore.getState().activeCity.defaultExcludedModes);
+  // The server cannot leave modes out and refuses to try. A city default
+  // for a mode that does not run here changes nothing, so it is no reason to.
+  const excludedModes = opts.remote
+    ? modeExclusions.filter((mode) => settings.excludedModes.includes(mode) || raptorIndex.routes.some((route) => route.mode === mode))
+    : modeExclusions;
+
+  // Privacy seam: resolve each endpoint to its candidate entry stops before
+  // any coord reaches the orchestrator. Future milestones apply coarsening
+  // / redaction at this boundary. An empty resolution means the endpoint
+  // has no stops within the walk budget: only walking the whole way is
+  // left, and without that the rider gets a clear error, not an empty list.
+  const osmLookup = makeOsmTransferLookup(raptorIndex.footTransfers);
+  const resolveOpts = { maxWalkSecs, walkSpeedMps, osmLookup };
+  const originStops = resolveToEntryStops(origin, allStops, resolveOpts);
+  const destStops = resolveToEntryStops(destination, allStops, {
+    ...resolveOpts,
+    role: "destination",
+  });
+  const noStops = originStops.length === 0 || destStops.length === 0;
+  const cityId = useCityStore.getState().activeCity.id;
+
+  const remotePlanner = opts.remote
+    ? makeRemoteStopPlanner((request) => api.plan(request, opts.signal))
+    : undefined;
+  let serverSentRoutes = false;
+  const config: SearchConfig = {
+    signal: opts.signal,
+    assertCurrent: () => {
+      if (!opts.isCurrent()) throw new StaleWasmInitError();
+    },
+    raptorIndex,
+    cityId,
+    // Without stops at both ends no ride can be planned; only walking is tried.
+    allStops: noStops ? [] : allStops,
+    directWalkRoute: (from, to) => walkGraphClient.routeFor(cityId, from, to, walkProfileFor(mobilityProfile)),
+    onLateWalk: opts.onLateWalk && ((walk) => { if (opts.isCurrent()) opts.onLateWalk?.(walk); }),
+    getDelay: (tripId: string) => {
+      // Stitch the trip delay together with its `receivedAt` stamp so
+      // `applyRtOverlay`'s 120s freshness guard can drop stale entries.
+      // Missing `receivedAt` (legacy/seeded data) is treated as fresh.
+      const rtState = useRtStore.getState();
+      const delay = rtState.getTripDelay(tripId);
+      if (!delay) return null;
+      const receivedAt = rtState.getReceivedAt(tripId);
+      return { ...delay, receivedAt: receivedAt ?? undefined };
+    },
+    osrm: osrmClient,
+    walkSpeedMps,
+    maxWalkSecs,
+    mobilityProfile,
+    runToCatch,
+    excludedModes: excludedModes.length > 0 ? excludedModes : undefined,
+    excludedRouteIds: excludedRouteIdsForCity(raptorIndex, useCityStore.getState().activeCity, useSettingsStore.getState()),
+    feedTz: useCityStore.getState().activeCity.tz,
+    backendAssist: {
+      enabled: opts.backendAssist,
+      plan: api.plan.bind(api),
+    },
+    stopPlanner: remotePlanner && (async (query, date) => {
+      const journeys = await remotePlanner(query, date);
+      serverSentRoutes = journeys.length > 0;
+      return journeys;
+    }),
+  };
+
+  const orchestrator = new SearchOrchestrator(config);
+
+  const itineraries = await orchestrator.search({
+    origin: endpointCoord(origin),
+    destination: endpointCoord(destination),
+    departureTime,
+    ranking: opts.ranking,
+    originStopId: origin.kind === "stop" ? origin.stopId : undefined,
+    destStopId: destination.kind === "stop" ? destination.stopId : undefined,
+    originStopIds: origin.kind === "stopGroup" ? [...origin.stopIds] : undefined,
+    destStopIds: destination.kind === "stopGroup" ? [...destination.stopIds] : undefined,
+  });
+  return { itineraries, noStops, serverSentRoutes };
+}
+
+/**
+ * Journeys from `departureTime` beside the list on screen, planned on the
+ * device only: nothing is sent, and the list and its errors stay as they are.
+ * Empty when they cannot be planned now.
+ */
+export async function findJourneysOnDevice(
+  origin: BaseEndpoint,
+  destination: BaseEndpoint,
+  departureTime: Date,
+  signal: AbortSignal,
+): Promise<RtComposedItinerary[]> {
+  const data = captureCityData();
+  const { raptorIndex, loadedCityId } = useGtfsDataStore.getState();
+  if (!raptorIndex || (loadedCityId != null && loadedCityId !== useCityStore.getState().activeCity.id)) return [];
+  const releaseWalkGraph = walkGraphClient.retainForSearch();
+  signal.addEventListener("abort", releaseWalkGraph, { once: true });
+  try {
+    const { itineraries } = await planJourneys(data, raptorIndex, origin, destination, departureTime, {
+      signal,
+      isCurrent: () => !signal.aborted,
+      backendAssist: false,
+      ranking: useRoutingStore.getState().ranking,
+    });
+    data.assertCurrent();
+    return signal.aborted ? [] : itineraries;
+  } finally {
+    signal.removeEventListener("abort", releaseWalkGraph);
+    releaseWalkGraph();
+  }
+}
+
 /** Only the newest search may write its outcome to the store. */
 let latestSearchToken = 0;
 
@@ -132,95 +272,13 @@ export const useRoutingStore = create<RoutingState>()((set, get) => ({
     // A search given up on may never settle; do not keep the graph for it.
     signal?.addEventListener("abort", releaseWalkGraph, { once: true });
     try {
-      const allStops = await data.gtfsStops.toArray();
-      const backendAssist = get().backendAssist;
-
-      const {
-        mobilityProfile,
-        walkSpeedMps,
-        maxWalkSecs,
-        runToCatch,
-      } = useSettingsStore.getState();
-
-      const settings = useSettingsStore.getState();
-      const modeExclusions = effectiveExcludedModes(settings, useCityStore.getState().activeCity.defaultExcludedModes);
-      // The server cannot leave modes out and refuses to try. A city default
-      // for a mode that does not run here changes nothing, so it is no reason to.
-      const excludedModes = opts?.remote
-        ? modeExclusions.filter((mode) => settings.excludedModes.includes(mode) || raptorIndex.routes.some((route) => route.mode === mode))
-        : modeExclusions;
-
-      // Privacy seam: resolve each endpoint to its candidate entry stops before
-      // any coord reaches the orchestrator. Future milestones apply coarsening
-      // / redaction at this boundary. An empty resolution means the endpoint
-      // has no stops within the walk budget: only walking the whole way is
-      // left, and without that the rider gets a clear error, not an empty list.
-      const osmLookup = makeOsmTransferLookup(raptorIndex.footTransfers);
-      const resolveOpts = { maxWalkSecs, walkSpeedMps, osmLookup };
-      const originStops = resolveToEntryStops(origin, allStops, resolveOpts);
-      const destStops = resolveToEntryStops(destination, allStops, {
-        ...resolveOpts,
-        role: "destination",
-      });
-      const noStops = originStops.length === 0 || destStops.length === 0;
-      const cityId = useCityStore.getState().activeCity.id;
-
-      const remotePlanner = opts?.remote
-        ? makeRemoteStopPlanner((request) => api.plan(request, signal))
-        : undefined;
-      let serverSentRoutes = false;
-      const config: SearchConfig = {
+      const { itineraries, noStops, serverSentRoutes } = await planJourneys(data, raptorIndex, origin, destination, departureTime, {
         signal,
-        assertCurrent: () => {
-          if (!isCurrent()) throw new StaleWasmInitError();
-        },
-        raptorIndex,
-        cityId,
-        // Without stops at both ends no ride can be planned; only walking is tried.
-        allStops: noStops ? [] : allStops,
-        directWalkRoute: (from, to) => walkGraphClient.routeFor(cityId, from, to, walkProfileFor(mobilityProfile)),
-        onLateWalk: opts?.onLateWalk && ((walk) => { if (isCurrent()) opts.onLateWalk?.(walk); }),
-        getDelay: (tripId: string) => {
-          // Stitch the trip delay together with its `receivedAt` stamp so
-          // `applyRtOverlay`'s 120s freshness guard can drop stale entries.
-          // Missing `receivedAt` (legacy/seeded data) is treated as fresh.
-          const rtState = useRtStore.getState();
-          const delay = rtState.getTripDelay(tripId);
-          if (!delay) return null;
-          const receivedAt = rtState.getReceivedAt(tripId);
-          return { ...delay, receivedAt: receivedAt ?? undefined };
-        },
-        osrm: osrmClient,
-        walkSpeedMps,
-        maxWalkSecs,
-        mobilityProfile,
-        runToCatch,
-        excludedModes: excludedModes.length > 0 ? excludedModes : undefined,
-        excludedRouteIds: excludedRouteIdsForCity(raptorIndex, useCityStore.getState().activeCity, useSettingsStore.getState()),
-        feedTz: useCityStore.getState().activeCity.tz,
-        backendAssist: {
-          enabled: backendAssist,
-          plan: api.plan.bind(api),
-        },
-        stopPlanner: remotePlanner && (async (query, date) => {
-          const journeys = await remotePlanner(query, date);
-          serverSentRoutes = journeys.length > 0;
-          return journeys;
-        }),
-      };
-
-      const orchestrator = new SearchOrchestrator(config);
-      const ranking = get().ranking;
-
-      const itineraries = await orchestrator.search({
-        origin: endpointCoord(origin),
-        destination: endpointCoord(destination),
-        departureTime,
-        ranking,
-        originStopId: origin.kind === "stop" ? origin.stopId : undefined,
-        destStopId: destination.kind === "stop" ? destination.stopId : undefined,
-        originStopIds: origin.kind === "stopGroup" ? [...origin.stopIds] : undefined,
-        destStopIds: destination.kind === "stopGroup" ? [...destination.stopIds] : undefined,
+        isCurrent,
+        remote: opts?.remote,
+        onLateWalk: opts?.onLateWalk,
+        backendAssist: get().backendAssist,
+        ranking: get().ranking,
       });
 
       data.assertCurrent();

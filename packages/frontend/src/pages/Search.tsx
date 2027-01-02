@@ -16,7 +16,7 @@ import { useTranslation } from "../i18n/index.ts";
 import { searchResultSubtext } from "../services/searchResultSubtext.ts";
 import { pluralize } from "../i18n/plurals.ts";
 import { useSettingsStore } from "../stores/settingsStore.ts";
-import { useRoutingStore } from "../stores/routingStore.ts";
+import { findJourneysOnDevice, useRoutingStore } from "../stores/routingStore.ts";
 import { StaleWasmInitError } from "../services/raptorWasm.ts";
 import { useGtfsDataStore } from "../stores/gtfsDataStore.ts";
 import { useCityStore } from "../stores/cityStore.ts";
@@ -884,6 +884,14 @@ export function SearchPage() {
     () => (paginationTime ?? new Date()).toISOString(),
     [paginationTime, fromLat, fromLon, toLat, toLon],
   );
+  // For a rider who will miss the first journey shown: the ways from now on.
+  const findJourneysFrom = useCallback(async (at: Date, signal: AbortSignal): Promise<Itinerary[]> => {
+    if (!fromEndpoint || !toEndpoint) return [];
+    const found = await findJourneysOnDevice(fromEndpoint, toEndpoint, at, signal);
+    return convertRaptorResults(found, at, { lat: fromEndpoint.lat, lon: fromEndpoint.lon },
+      { lat: toEndpoint.lat, lon: toEndpoint.lon }, feedTz, serviceDateYmdFor(at, feedTz), endpointLabels);
+  }, [fromEndpoint, toEndpoint, feedTz, endpointLabels]);
+
   const transitousQueryKey =
     fromLat != null && fromLon != null && toLat != null && toLon != null
       ? `${fromLat}:${fromLon}:${toLat}:${toLon}:${transitousDepartAtIso}`
@@ -1639,6 +1647,7 @@ export function SearchPage() {
         onLater={handleLater}
         onNext={handleNext}
         departAt={paginationTime}
+        findJourneysFrom={routingMode === "remote-primary" ? undefined : findJourneysFrom}
         origin={fromEndpoint}
         destination={toEndpoint}
         feedTz={feedTz}

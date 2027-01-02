@@ -236,6 +236,7 @@
   "route.leave_now_tight": "Eikite dabar · į stotelę suspėsite paskutinę minutę",
   "route.leave_hurry": "Eikite dabar ir paskubėkite · reikės eiti greitai arba bėgti, kad suspėtumėte",
   "route.likely_miss": "Tikriausiai nespėsite į šį išvykimą",
+  "route.best_way_now": "Geriausias variantas dabar: {line} {time}, atvyksite {arrival}",
   "route.likely_miss_next": "Tikriausiai nespėsite į šį išvykimą · kitas po ~{n} min",
   "route.cancelled": "Šis išvykimas atšauktas",
   "route.cancelled_next": "Šis išvykimas atšauktas · kitas po ~{n} min",

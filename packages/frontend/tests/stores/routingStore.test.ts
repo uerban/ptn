@@ -51,6 +51,29 @@ afterEach(async () => {
   expect(walkGraphClient.hasActiveSearch()).toBe(false);
 });
 
+describe("findJourneysOnDevice", () => {
+  it("plans without touching the list, its errors or the server", async () => {
+    const { api } = await import("../../src/services/api.ts");
+    const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");
+    const { findJourneysOnDevice, useRoutingStore } = await import("../../src/stores/routingStore.ts");
+    const { SearchOrchestrator } = await import("../../src/services/searchOrchestrator.ts");
+    await useGtfsDataStore.getState().init("vilnius");
+    const journeys = [{ departureSecs: 1 }] as never;
+    const search = vi.spyOn(SearchOrchestrator.prototype, "search").mockResolvedValue(journeys);
+    const endpoint: BaseEndpoint = { kind: "stop", stopId: "s1", name: "Stop A", lat: 54.68, lon: 25.28 };
+    const shown = { results: [], error: "shown", loading: true };
+    useRoutingStore.setState({ ...shown, backendAssist: true });
+    try {
+      expect(await findJourneysOnDevice(endpoint, endpoint, new Date(), new AbortController().signal)).toBe(journeys);
+      expect(useRoutingStore.getState()).toMatchObject(shown);
+      expect(api.plan).not.toHaveBeenCalled();
+    } finally {
+      search.mockRestore();
+      useRoutingStore.setState({ backendAssist: false });
+    }
+  });
+});
+
 describe("useRoutingStore.search", () => {
   it("releases the walking graph when a search is given up on before it settles", async () => {
     const { useGtfsDataStore } = await import("../../src/stores/gtfsDataStore.ts");

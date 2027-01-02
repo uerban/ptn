@@ -233,6 +233,7 @@
   "route.leave_now_tight": "Wyrusz teraz · dotrzesz na przystanek w ostatniej chwili",
   "route.leave_hurry": "Wyrusz teraz i się pospiesz · zdążysz szybkim marszem lub biegiem",
   "route.likely_miss": "Prawdopodobnie nie zdążysz na ten odjazd",
+  "route.best_way_now": "Najlepsza opcja teraz: {line} o {time}, na miejscu {arrival}",
   "route.likely_miss_next": "Prawdopodobnie nie zdążysz na ten odjazd · następny za ~{n} min",
   "route.cancelled": "Ten odjazd jest odwołany",
   "route.cancelled_next": "Ten odjazd jest odwołany · następny za ~{n} min",
