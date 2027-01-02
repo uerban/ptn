@@ -8,6 +8,7 @@ import { useGetOffAlarm } from "../../hooks/useGetOffAlarm.ts";
 import { useGuidanceDisplay } from "../../hooks/useGuidanceDisplay.ts";
 import { useNextDepartureAfter } from "../../hooks/useNextDepartureAfter.ts";
 import { notifyIfBackground } from "../../services/tripNotifications.ts";
+import { ReplanBanner } from "./ReplanBanner.tsx";
 import { GetOffAlarm } from "./GetOffAlarm.tsx";
 import {
   DepartureReminderBanner,
@@ -124,6 +125,7 @@ export function GuidanceAlerts() {
       {context && (
         <DepartureReminderBanner reminder={reminder} context={context} onDismiss={dismiss} />
       )}
+      <ReplanBanner />
       <GetOffAlarm alarm={getOffAlarm} />
     </>
   );

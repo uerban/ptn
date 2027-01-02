@@ -117,6 +117,60 @@ test("a cancelled first ride offers the best way from now @mock-api", async ({ p
   await expect(page.getByTestId("trip-start-confirm").or(page.getByTestId("guidance-step-list")).first()).toBeVisible();
 });
 
+test.describe("Replanning during guidance @mock-api", () => {
+  test.skip(process.env.E2E_PREVIEW === "1" || !!process.env.E2E_BASE_URL, "Live data is set through the dev server's modules");
+
+  /** Report one trip, as a realtime poll would. */
+  const report = (page: Page, route: string, tripId: string, update: { delaySeconds?: number; cancelled?: boolean }) =>
+    page.evaluate(async ({ route, tripId, update }) => {
+      const store = "/src/stores/rtStore.ts";
+      const { useRtStore } = await import(/* @vite-ignore */ store);
+      useRtStore.setState({ updates: new Map([[route, [
+        { tripId, delaySeconds: 0, cancelled: false, ...update, receivedAt: Date.now() }]]]) });
+    }, { route, tripId, update });
+
+  async function startFirst(page: Page, cards: ReturnType<Page["getByTestId"]>) {
+    await expect(cards.first()).toBeVisible({ timeout: 20_000 });
+    await cards.first().click();
+    const explainer = page.getByTestId("trip-start-confirm");
+    await expect(explainer.or(page.getByTestId("guidance-step-list")).first()).toBeVisible();
+    if (await explainer.isVisible()) await explainer.click();
+    await expect(page.getByTestId("guidance-step-list")).toBeVisible();
+  }
+
+  test("offers the next way when the ride ahead is cancelled", async ({ page }) => {
+    const { cards, remotePlans } = await search(page, "bridge", "station", "07:55");
+    await startFirst(page, cards);
+    const replan = page.getByTestId("guidance-replan");
+    await expect(replan).toHaveCount(0);
+    await report(page, "7", "7-weekday-480", { cancelled: true });
+    await expect(replan).toContainText("7 is not running");
+    await expect(replan).toContainText(/7 at 08:10.*arrive 08:19/);
+    await replan.getByRole("button", { name: "Switch" }).click();
+    await expect(replan).toHaveCount(0);
+    await expect(page.getByTestId("guidance-step-list")).toContainText("08:19");
+    expect(remotePlans).toEqual([]);
+  });
+
+  test("keeps the ride under way and plans the rest when a late bus loses the change", async ({ page }) => {
+    const { cards, remotePlans } = await search(page, "university", "outlet", "08:00");
+    await startFirst(page, cards);
+    await page.clock.setFixedTime(new Date(`${TUESDAY}T08:02:00+02:00`));
+    // Line 33 now reaches the hospital at 08:11; line 34 left at 08:09.
+    await report(page, "33", "33-weekday-480", { delaySeconds: 300 });
+    await page.clock.setFixedTime(new Date(`${TUESDAY}T08:06:00+02:00`));
+    const replan = page.getByTestId("guidance-replan");
+    await expect(replan).toContainText("You'll likely miss 34", { timeout: 15_000 });
+    await expect(replan).toContainText("Get off at Hospital");
+    await expect(replan).toContainText(/34 at 08:19.*arrive 08:26/);
+    await replan.getByRole("button", { name: "Switch" }).click();
+    await expect(replan).toHaveCount(0);
+    await expect(page.getByTestId("guidance-step-list")).toContainText("33");
+    await expect(page.getByTestId("guidance-step-list")).toContainText("08:26");
+    expect(remotePlans).toEqual([]);
+  });
+});
+
 /** Ask to arrive by a time and wait for the finished answer. */
 async function arriveBy(page: Page, time: string, date = TUESDAY) {
   const when = page.getByTestId("when-summary");

@@ -48,6 +48,21 @@ const mockItinerary: Itinerary = {
 };
 
 describe("guidanceStore", () => {
+  it("switches the journey and keeps a rider on board their vehicle", () => {
+    const store = useGuidanceStore.getState();
+    store.startNavigation(mockItinerary);
+    const legIndex = mockItinerary.legs.findIndex((leg) => leg.tripId);
+    const tripId = mockItinerary.legs[legIndex].tripId!;
+    store.enterRiderMode("manual" as never, tripId);
+    const next = { ...mockItinerary, legs: [...mockItinerary.legs] };
+    store.switchJourney(next, legIndex);
+    expect(useGuidanceStore.getState()).toMatchObject({ phase: "riderMode", riderTripId: tripId, currentLegIndex: legIndex });
+    expect(useGuidanceStore.getState().itinerary).toBe(next);
+
+    store.switchJourney({ ...next, legs: next.legs.map((leg) => ({ ...leg, tripId: leg.tripId && "other" })) }, legIndex);
+    expect(useGuidanceStore.getState()).toMatchObject({ phase: "navigating", riderTripId: null });
+  });
+
   beforeEach(() => {
     useGuidanceStore.getState().reset();
     parkRtPolling();

@@ -92,6 +92,8 @@ export interface SearchConfig {
 }
 
 export interface SearchQuery {
+  /** Where the rider can board and when, instead of the walk from `origin`. */
+  entryStops?: ReachableStop[];
   origin: LatLon;
   destination: LatLon;
   departureTime: Date;
@@ -122,7 +124,7 @@ export const STREET_WALKS_WAIT_MS = 2_000;
 
 /** The endpoint fields of a query: what entry and exit stops are found from. */
 export type EndpointStopsQuery = Pick<SearchQuery,
-  "origin" | "destination" | "originStopId" | "destStopId" | "originStopIds" | "destStopIds">;
+  "origin" | "destination" | "originStopId" | "destStopId" | "originStopIds" | "destStopIds" | "entryStops">;
 
 export interface EndpointStops {
   readonly entryStops: ReachableStop[];
@@ -251,7 +253,7 @@ export class SearchOrchestrator {
       ...(this.config.cityId ? { graphExpected: true } : {}),
     };
     const [entryStops, exitStops] = await Promise.all([
-      findReachableStops(
+      query.entryStops ?? findReachableStops(
         query.origin, allStops,
         { ...baseIsoOptions, originStopId: query.originStopId, originStopIds: query.originStopIds, role: "origin" },
         osrm, this.config.mobilityProfile,
@@ -289,7 +291,7 @@ export class SearchOrchestrator {
     // Walking the whole way, worked out beside the timetable search. It may
     // take as long as the two walks a journey can already have. A stop group
     // stands for several places, so it has no one point to walk from or to.
-    const directWalk = directWalkRoute && !query.originStopIds && !query.destStopIds
+    const directWalk = directWalkRoute && !query.entryStops && !query.originStopIds && !query.destStopIds
       ? findDirectWalk(query.origin, query.destination, walkSpeedMps, 2 * maxWalkSecs, directWalkRoute)
       : Promise.resolve(null);
     const walkOnly = async (): Promise<RtComposedItinerary[]> => {

@@ -29,6 +29,8 @@ interface GuidanceState {
 
   /** `resume` continues a journey saved before a reload, from `legIndex`. */
   startNavigation: (itinerary: Itinerary, legIndex?: number, resume?: boolean) => void;
+  /** Follow `itinerary` from `legIndex` instead. A rider on board stays on board. */
+  switchJourney: (itinerary: Itinerary, legIndex: number) => void;
   stopNavigation: () => void;
   advanceLeg: () => void;
   enterRiderMode: (activation: RiderModeActivation, tripId: string) => void;
@@ -66,6 +68,7 @@ const initialState = {
 
 /** The city the journey was started in; the rider may look at another meanwhile. */
 let tripCityId = "";
+export const guidanceCityId = () => tripCityId;
 
 export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
   ...initialState,
@@ -98,6 +101,14 @@ export const useGuidanceStore = create<GuidanceState>()((set, get) => ({
       useRtStore.getState().subscribeRoutes(routeIds);
     }
     useRtStore.getState().setMode("navigating");
+  },
+
+  switchJourney: (itinerary, legIndex) => {
+    const { phase, riderModeActivation, riderTripId, transitProgress, startNavigation } = get();
+    startNavigation(itinerary, legIndex, true);
+    if (phase === "riderMode" && riderTripId && itinerary.legs[legIndex]?.tripId === riderTripId) {
+      set({ phase, riderModeActivation, riderTripId, transitProgress });
+    }
   },
 
   stopNavigation: () => {
